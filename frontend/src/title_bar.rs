@@ -95,22 +95,22 @@ pub fn is_compact(window: &Window) -> bool {
     window.viewport_size().width < px(COMPACT_WIDTH)
 }
 
-/// Moves the window buttons to their place above the sidebar, or beside the header of the page.
-pub fn place_buttons(has_sidebar: bool, window: &Window) {
+/// Moves the window buttons to their place above the sidebar at 1, or beside the header of the page at 0.
+pub fn place_buttons(sidebar: f32, window: &Window) {
     if WindowTop::of(window) == WindowTop::Buttons {
-        window.set_traffic_light_position(buttons_place(has_sidebar));
+        window.set_traffic_light_position(buttons_place(sidebar));
     }
 }
 
-fn buttons_place(has_sidebar: bool) -> Point<Pixels> {
-    let middle = if has_sidebar { MIDDLE_ABOVE_SIDEBAR } else { MIDDLE };
+fn buttons_place(sidebar: f32) -> Point<Pixels> {
+    let middle = MIDDLE + (MIDDLE_ABOVE_SIDEBAR - MIDDLE) * sidebar;
     point(px(BUTTONS_LEFT), px(middle - BUTTON_HEIGHT / 2.0))
 }
 
 pub fn window_options() -> WindowOptions {
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            traffic_light_position: Some(buttons_place(true)),
+            traffic_light_position: Some(buttons_place(1.0)),
             ..TitleBar::title_bar_options()
         }),
         ..TitleBar::window_options()

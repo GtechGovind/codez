@@ -206,7 +206,7 @@ fn a_working_session_stays(cx: &mut TestAppContext) {
         assert_eq!(app.current.as_ref(), Some(&setup.ids[1]));
         let toasts: Vec<_> = app.toasts.iter().map(|toast| toast.text.as_ref()).collect();
         assert_eq!(toasts, ["This session is working. Stop it first."; 3]);
-        app.stop();
+        app.stop(cx);
     });
 }
 

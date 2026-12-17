@@ -3,7 +3,7 @@
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{Context, FontWeight, component::tooltip::Tooltip, div, prelude::*, px};
 
-use super::{Sidebar, clock::Clock};
+use super::{Sidebar, clock::Clock, pressed};
 use crate::{
     app::Route,
     theme::{TextStyles, colors, radius},
@@ -50,7 +50,7 @@ impl Sidebar {
         let app = self.app.read(cx);
         let costs = Costs::of(&app.sessions, clock);
         let colors = colors(cx);
-        let hovered = colors.on_shell;
+        let (hovered, pressed) = (colors.on_shell, pressed(colors.on_shell));
         let bars = costs.bars().into_iter().enumerate().map(|(day, share)| {
             let color = if day == DAYS - 1 { colors.ember } else { colors.past_day };
             // A day without cost still shows a short bar.
@@ -68,6 +68,7 @@ impl Sidebar {
             .cursor_pointer()
             .when(app.route == Route::Usage, |costs| costs.bg(hovered))
             .hover(move |costs| costs.bg(hovered))
+            .active(move |costs| costs.bg(pressed))
             .tooltip(|window, cx| Tooltip::new("Cost today. Click to see your usage").build(window, cx))
             .on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.show(Route::Usage, cx));

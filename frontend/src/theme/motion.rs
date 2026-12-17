@@ -6,7 +6,7 @@
 //! When animations are off in Windows or motion is reduced in macOS, GPUI shows the end of every
 //! animation at once, so no code has to check it.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui_kit::{
     Animation, App, Hsla, Styled, Window,
@@ -82,6 +82,17 @@ pub fn rise<E: Styled>(element: E, t: f32) -> E {
 /// Moves a value to where it should be now. The first value is taken at once.
 pub fn glide(id: impl Into<TransitionId>, to: f32, time: Duration, window: &mut Window, cx: &mut App) -> f32 {
     transition(id, to, Transition::new(time).ease(ease), window, cx)
+}
+
+/// How much of `time` has passed since `start`, from 0 to 1, for a row of a virtual list: it forgets what
+/// the helpers above remember when it scrolls away, so it keeps the `Instant` itself. Give it to [`ease`].
+pub fn passed(start: Instant, time: Duration, window: &Window, cx: &App) -> f32 {
+    let passed = start.elapsed().as_secs_f32() / time.as_secs_f32();
+    if passed >= 1.0 || cx.reduce_motion() {
+        return 1.0;
+    }
+    window.request_animation_frame();
+    passed
 }
 
 /// [`glide`] for a colour.

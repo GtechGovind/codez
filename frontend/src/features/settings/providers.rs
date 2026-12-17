@@ -307,6 +307,6 @@ fn with_tile(sign: impl IntoElement, title: &'static str, detail: Div, cx: &App)
         .bg(colors(cx).card)
         .child(sign);
     let detail = detail.text_caption().line_height(scaled(19.4));
-    let text = div().flex().flex_col().flex_1().min_w_0().gap(px(2.0)).child(title).child(detail);
-    div().flex().items_center().gap(px(12.0)).min_w_0().child(tile).child(text)
+    let text = div().flex().flex_col().flex_1().min_w_0().gap(px(3.0)).child(title).child(detail);
+    div().flex().items_center().gap(px(14.0)).min_w_0().child(tile).child(text)
 }

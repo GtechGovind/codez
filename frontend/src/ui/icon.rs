@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 
 use gpui_kit::{
-    Animation, AnimationExt, App, Bounds, Hsla, Pixels, SharedString, Svg, Transformation,
-    TransformationMatrix, Window, div, percentage, prelude::*, px, svg, white,
+    Animation, AnimationExt, App, Bounds, ElementId, Hsla, IntoElement, Pixels, SharedString, Svg,
+    Transformation, TransformationMatrix, Window, div, percentage, prelude::*, px, svg, white,
 };
 
 use crate::theme::{colors, motion};
@@ -103,6 +103,37 @@ impl IconName {
 
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Svg {
     svg().flex_none().size(px(size)).path(name.path()).text_color(color)
+}
+
+/// The arrow of something that folds. It turns, and at rest it is one of the two icons.
+#[derive(IntoElement)]
+pub struct Chevron {
+    id: ElementId,
+    is_folded: bool,
+    size: f32,
+    color: Hsla,
+}
+
+impl Chevron {
+    pub fn new(id: impl Into<ElementId>, is_folded: bool, size: f32, color: Hsla) -> Self {
+        Self { id: id.into(), is_folded, size, color }
+    }
+}
+
+impl RenderOnce for Chevron {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let folded = if self.is_folded { 1.0 } else { 0.0 };
+        let folded = motion::glide(self.id, folded, motion::STANDARD, window, cx);
+        let icon = |name| icon(name, self.size, self.color);
+        if folded <= 0.0 {
+            icon(IconName::ChevronDown)
+        } else if folded >= 1.0 {
+            icon(IconName::ChevronRight)
+        } else {
+            let turn = Transformation::rotate(percentage(1.0 - 0.25 * folded));
+            icon(IconName::ChevronDown).with_transformation(turn)
+        }
+    }
 }
 
 /// For what is painted without elements.

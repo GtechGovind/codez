@@ -1,9 +1,9 @@
 //! How a task ended: the green pill, the red card, or the stopped row.
 
-use gpui_kit::{AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, div, prelude::*, px};
+use gpui_kit::{AnyElement, ClickEvent, Context, Div, FontWeight, Window, div, prelude::*, px};
 
 use super::{
-    check::drawn_check,
+    check::check_at,
     state::{Command, CommandResult, Ending, Entry, Failure, SessionState},
     view::SessionPage,
     words,
@@ -19,29 +19,40 @@ pub fn ending_row(
     page: &SessionPage,
     entry: usize,
     ending: &Ending,
+    window: &Window,
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
     let is_last = page.app.read(cx).session().is_some_and(|session| entry + 1 == session.entries.len());
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
-            done_pill(page, entry, words::done_summary(*seconds, *commands, *cost_usd), cx)
+            done_pill(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
+                .into_any_element()
         }
         Ending::Stopped { seconds } => stopped_row(page, entry, *seconds, is_last, cx).into_any_element(),
         Ending::Failed { message } => failed_card(page, message, is_last, cx).into_any_element(),
     }
 }
 
-fn done_pill(page: &SessionPage, entry: usize, summary: String, cx: &mut Context<SessionPage>) -> AnyElement {
+fn done_pill(
+    page: &SessionPage,
+    entry: usize,
+    summary: String,
+    window: &Window,
+    cx: &mut Context<SessionPage>,
+) -> Div {
     let colors = colors(cx).clone();
     // It pops in once, when the task ends in front of the user.
-    let is_new = page.is_new_ending(entry);
-    let check = match is_new {
-        true => drawn_check(("done-check", entry), 14.0, colors.done, motion::payoff()).into_any_element(),
-        false => icon(IconName::Check, 14.0, colors.done).into_any_element(),
+    let popped =
+        page.arrival(entry).map_or(1.0, |at| motion::spring(motion::passed(at, motion::PAYOFF, window, cx)));
+    let check = match popped == 1.0 {
+        true => icon(IconName::Check, 14.0, colors.done).into_any_element(),
+        false => check_at(14.0, colors.done, popped).into_any_element(),
     };
     let pill = div()
         .relative()
+        .opacity(popped.min(1.0))
+        .top(px(6.0 * (1.0 - popped)))
         .flex()
         .items_center()
         .gap(px(9.0))
@@ -60,14 +71,7 @@ fn done_pill(page: &SessionPage, entry: usize, summary: String, cx: &mut Context
                 .child(div().font_weight(FontWeight::SEMIBOLD).text_color(colors.ink).child("Done"))
                 .child(summary),
         );
-    let row = div().flex().w_full();
-    if !is_new {
-        return row.child(pill).into_any_element();
-    }
-    let pop = pill.with_animation(("done", entry), motion::payoff(), |pill, t| {
-        pill.opacity(t.min(1.0)).top(px(6.0 * (1.0 - t)))
-    });
-    row.child(pop).into_any_element()
+    div().flex().w_full().child(pill)
 }
 
 fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Context<SessionPage>) -> Div {

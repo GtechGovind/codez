@@ -11,12 +11,12 @@ use std::{
 };
 
 use gpui_kit::{
-    AnimationExt, App, ClickEvent, ClipboardItem, Context, Div, Entity, FollowMode, FontWeight, Hsla,
-    ListAlignment, ListOffset, ListState, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
+    App, ClickEvent, ClipboardItem, Context, Div, Entity, FollowMode, FontWeight, Hsla, ListAlignment,
+    ListOffset, ListState, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use crate::{
-    app::{AppEvent, AppState},
+    app::{AppEvent, AppState, SessionState},
     theme::{
         TextStyles, colors, mix, motion, radius,
         tokens::{hex, terminal},
@@ -249,6 +249,7 @@ impl OutputPane {
 
     /// Stops the task, and the command with it.
     fn stop_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let is_stopping = self.app.read(cx).session().is_some_and(SessionState::is_stopping);
         div()
             .id("stop-command")
             .flex()
@@ -264,11 +265,12 @@ impl OutputPane {
             .font_weight(FontWeight::MEDIUM)
             .text_color(hex(terminal::ERROR))
             .cursor_pointer()
+            .when(is_stopping, |button| button.opacity(0.5))
             .hover(|button| button.bg(hex(terminal::CONTROL)))
             .active(|button| button.bg(hex(terminal::RAISED)))
             .on_mouse_down(MouseButton::Left, take_press)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.app.read(cx).stop()))
-            .child("Stop")
+            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.app.update(cx, AppState::stop)))
+            .child(if is_stopping { "Stopping…" } else { "Stop" })
     }
 }
 
@@ -349,7 +351,6 @@ impl Render for OutputPane {
         let edge = mix(hex(terminal::EDGE), theme.sheet_edge, page);
         let text = mix(hex(terminal::TEXT), theme.ink, page);
         div()
-            .relative()
             .flex()
             .flex_col()
             .size_full()
@@ -360,12 +361,10 @@ impl Render for OutputPane {
             .text_color(text)
             .overflow_hidden()
             .child(self.bar(page, cx))
-            .map(|pane| match is_terminal {
+            // While another session is read from disk, the old commands have nothing to show.
+            .when(self.app.read(cx).session().is_some(), |pane| match is_terminal {
                 true => pane.child(self.terminal(cx).opacity(1.0 - page)),
                 false => pane.child(self.files(cx).opacity(page)),
-            })
-            .with_animation("slide-in", motion::gentle(), |pane, t| {
-                pane.left(px(32.0 * (1.0 - t))).opacity(t)
             })
     }
 }

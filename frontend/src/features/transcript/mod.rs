@@ -233,10 +233,12 @@ impl TranscriptView {
     }
 
     fn fold(&self, fold: Fold, cx: &Context<Self>) -> Div {
-        let (chevron, hint) = match self.state.is_unfolded {
-            true => (IconName::ChevronDown, "Click to fold the older turns"),
-            false => (IconName::ChevronRight, "Click to show the older turns"),
+        let is_folded = !self.state.is_unfolded;
+        let hint = match is_folded {
+            true => "Click to show the older turns",
+            false => "Click to fold the older turns",
         };
+        let (hovered, pressed) = (colors(cx).fill, colors(cx).line);
         let secondary = colors(cx).secondary;
         let turns = div()
             .font_weight(FontWeight::MEDIUM)
@@ -259,8 +261,10 @@ impl TranscriptView {
             .border_color(colors(cx).line)
             .bg(colors(cx).group)
             .cursor_pointer()
+            .hover(move |row| row.bg(hovered))
+            .active(move |row| row.bg(pressed))
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_fold(cx)))
-            .child(ui::icon(chevron, 14.0, secondary))
+            .child(ui::Chevron::new("chevron", is_folded, 14.0, secondary))
             .child(div().flex_1().min_w_0().child(title).child(caption(hint, cx)));
         div().pb(px(24.0)).child(row)
     }
@@ -282,6 +286,7 @@ impl TranscriptView {
             .line_height(scaled(22.0))
             .w(px(72.0))
             .font_weight(FontWeight::MEDIUM);
+        let (hovered, pressed) = (colors(cx).fill, colors(cx).line);
         div()
             .id(("message", index))
             .flex()
@@ -290,6 +295,8 @@ impl TranscriptView {
             .p(px(14.0))
             .bg(colors(cx).group)
             .cursor_pointer()
+            .hover(move |row| row.bg(hovered))
+            .active(move |row| row.bg(pressed))
             .when(!is_first, |row| row.border_t_1().border_color(colors(cx).line))
             .when(is_first, |row| row.rounded_t(radius::GROUP))
             .when(is_last, |row| row.rounded_b(radius::GROUP))
