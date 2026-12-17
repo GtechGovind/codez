@@ -33,14 +33,14 @@
 
 **Code:** `frontend/src/features/session/context.rs`, `frontend/src/ui/context_ring.rs`
 
-**Status:** Partly done: waits for the backend
+**Status:** Done, manual checks left
 
 **Result (17 Dec 2026, Windows 11):** TC1 to TC3 and TC5 pass. TC4 is blocked: the backend cannot
 save a trimmed transcript, so "Trim" is hidden. The split by kind is an estimate, and the
 details say so. The code is in the folder `context/`.
 
 **Change (17 Dec 2026):** Govind removed the context meter from the header, because it repeated the one
-by the composer. The design images still show it.
+by the composer. The older design images still show it.
 
 **Change (17 Dec 2026):** What does not work yet is hidden: "Trim", "Trim command output" and
 "Auto-summarize". In a narrow session only the ring shows, and the details have the numbers.

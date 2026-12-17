@@ -5,8 +5,10 @@ The window for Codez, built with GPUI. The backend stories live in [../backend](
 - [gpui-fit.md](gpui-fit.md): can we build the design in GPUI? Yes. It says what matches exactly and
   what changes slightly.
 - [architecture.md](architecture.md): folder structure, modules and how data flows
-- [design/](design/): one PNG per artboard. The live canvas is
-  https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u
+- Design: the [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u). It was brought in line with
+  the app on 17 Dec 2026.
+- [design/](design/): one PNG per artboard of the first design, before that update. Where a PNG and the
+  canvas differ, the canvas is right.
 - `stories/`: one file per story. Each one links its design.
 
 ## Stories
@@ -19,9 +21,9 @@ Suggested order: F1 to F4 make a usable app. F5 to F15 complete it.
 | F2 | [Get started in three steps](stories/F02-get-started.md) | Done, manual checks left |
 | F3 | [Find my sessions](stories/F03-find-my-sessions.md) | Done, manual checks left |
 | F4 | [Ask and watch it work](stories/F04-ask-and-watch.md) | Done, manual checks left |
-| F5 | [See command output](stories/F05-see-command-output.md) | Partly done: waits for the backend |
+| F5 | [See command output](stories/F05-see-command-output.md) | Done, manual checks left |
 | F6 | [See the result](stories/F06-see-the-result.md) | Done, manual checks left |
-| F7 | [Know my context and cost](stories/F07-know-my-context.md) | Partly done: waits for the backend |
+| F7 | [Know my context and cost](stories/F07-know-my-context.md) | Done, manual checks left |
 | F8 | [Pick a model](stories/F08-pick-a-model.md) | Done, manual checks left |
 | F9 | [Read and edit the transcript](stories/F09-edit-the-transcript.md) | Done, manual checks left |
 | F10 | [Do anything from the keyboard](stories/F10-use-the-keyboard.md) | Done, manual checks left |
@@ -33,8 +35,8 @@ Suggested order: F1 to F4 make a usable app. F5 to F15 complete it.
 
 ## Rules for every story
 
-- Match the design PNG. Where GPUI cannot, follow [gpui-fit.md](gpui-fit.md).
+- Match the canvas, not the older PNG. Where GPUI cannot, follow [gpui-fit.md](gpui-fit.md).
 - What Codez cannot do yet is built or hidden. It is never drawn greyed, with "Coming soon" or with a
-  LATER badge, also where the design shows one. The story says what is left out.
+  LATER badge, also where an older PNG shows one. The story says what is left out.
 - The window only calls `Backend` and shows its events. No agent logic in the frontend.
 - Tests check the state of a screen without a window. Manual TCs are run on Windows 11.
