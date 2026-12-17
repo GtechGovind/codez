@@ -16,7 +16,8 @@ cp frontend/assets/icons/Codez.icns "$app/Contents/Resources/Codez.icns"
 sed "s/@VERSION@/$version/" scripts/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"
 
-# Ad hoc: good for this Mac only. Every build counts as a new program, see "On a Mac" in README.md.
-codesign --force --sign - --identifier io.github.gtechgovind.codez "$app"
+# Without a certificate it is signed ad hoc: good for this Mac only, and every build counts as a new program,
+# see "On a Mac" in README.md.
+codesign --force --sign "${CODEZ_SIGN_IDENTITY:--}" --identifier io.github.gtechgovind.codez "$app"
 codesign --verify --strict "$app"
 echo "$app"

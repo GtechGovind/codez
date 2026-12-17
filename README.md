@@ -30,12 +30,12 @@ scripts/mac-app.sh          # builds target/release/Codez.app; arguments go to c
 Drag `Codez.app` to your Applications folder and open it like any app. It needs macOS 12 or newer. It is
 signed only for the Mac that built it, so on another Mac build it there.
 
-- **macOS asks for your keys again after every build.** The app has no developer certificate, so macOS
-  knows it by its exact content, and a new build is a stranger. If you saved an API key with another
-  build, or with `cargo run`, macOS says at the next start that "codez" or "Codez" wants to use your
-  confidential information in the keychain, once for each saved key. Type the password of your Mac and
-  choose **Always Allow**. It then stays quiet until the next build. With **Deny**, Codez works as if it
-  had no key, until you start it again. Your keys are not lost.
+- **macOS asks once after every build whether Codez may use your key.** The app has no developer certificate,
+  so macOS knows it by its exact content, and a new build is a stranger. It asks when you send the first
+  message, not at the start. Type the password of your Mac and choose **Always Allow**. It then stays quiet
+  until the next build. With **Deny** the task ends with an error, and the key is not lost.
+  With an Apple Development certificate it should not ask after a build: put the name of the certificate in
+  `CODEZ_SIGN_IDENTITY` when you run `mac-app.sh`. This was not tried yet.
 - **macOS can also ask for your folders again**, such as Documents or Desktop, when a command first uses
   them. It asks in the name of Codez, because Codez runs the command.
 - **Commands find the same programs as in your terminal.** An app opened from the Finder gets a short

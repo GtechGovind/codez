@@ -190,7 +190,7 @@ impl Backend {
     }
 
     pub fn has_api_key(&self, model: &str) -> Result<bool> {
-        Ok(self.keys.get(provider_of(model)?)?.is_some())
+        self.keys.has(provider_of(model)?)
     }
 
     pub fn delete_api_key(&self, model: &str) -> Result<()> {
