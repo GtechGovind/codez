@@ -50,8 +50,8 @@ pub struct Colors {
     pub hairline: Hsla,
     /// The border of the page.
     pub sheet_edge: Hsla,
-    /// The border of the bubble in the sidebar that is joined to the page.
-    pub bubble_edge: Hsla,
+    /// The line that ties the chats in the sidebar to their folder.
+    pub thread: Hsla,
     /// Text, and the one primary button.
     pub ink: Hsla,
     pub on_ink: Hsla,
@@ -100,7 +100,7 @@ impl Colors {
             line: hex(0xE5E3DF),
             hairline: hex(0xEFEDE9),
             sheet_edge: hex(0xDFDDD9),
-            bubble_edge: hex(0xDFDDD8),
+            thread: hex(0xD6D3CD),
             ink: hex(0x1D1D1F),
             on_ink: hex(0xFFFFFF),
             soft: hex(0x3A3A3C),
@@ -137,7 +137,7 @@ impl Colors {
             line: hex(0x3A3A3D),
             hairline: hex(0x29292C),
             sheet_edge: hex(0x343437),
-            bubble_edge: hex(0x343437),
+            thread: hex(0x343437),
             ink: hex(0xF2F2F3),
             on_ink: hex(0x1D1D1F),
             soft: hex(0xD1D1D6),

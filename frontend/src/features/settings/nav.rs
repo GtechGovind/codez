@@ -16,21 +16,20 @@ use crate::{
     app::Route,
     features::sidebar::{quiet_text, search_box},
     preferences::ThemeChoice,
-    theme::{TextStyles, colors, radius, tokens::tile},
+    theme::{TextStyles, colors, tokens::tile},
     title_bar::WindowTop,
     ui::{self, IconName, color_tile, icon, round_button, title},
     workspace::{GAP, SIDEBAR_WIDTH},
 };
 
-/// From the right end of a row to the page.
-const REACH: f32 = 2.0 * GAP;
-
 impl SettingsView {
     pub(super) fn nav(&self, pages: &[Page], top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let in_view = self.page_in_view(pages);
         let groups = GROUPS.into_iter().filter_map(|members| {
-            let shown = members.iter().filter(|page| pages.contains(page));
-            let items: Vec<_> = shown.map(|page| self.nav_item(*page, in_view == Some(*page), cx)).collect();
+            let shown = members.iter().filter(|page| pages.contains(page)).enumerate();
+            let item =
+                |(place, page): (usize, &Page)| self.nav_item(*page, place == 0, in_view == Some(*page), cx);
+            let items: Vec<_> = shown.map(item).collect();
             (!items.is_empty()).then(|| div().flex().flex_col().flex_none().gap(px(1.0)).children(items))
         });
         let list = div()
@@ -41,11 +40,8 @@ impl SettingsView {
             .min_h_0()
             .gap(px(14.0))
             .pt(px(16.0))
-            // As wide as the gap before the page, because what is outside of the list is cut off.
-            .mr(px(-REACH))
-            .pr(px(REACH))
             .overflow_y_scroll()
-            .child(ui::bubble())
+            .child(ui::thread())
             .children(groups);
         let nav = div()
             .flex()
@@ -95,12 +91,14 @@ impl SettingsView {
         search_box(cx).flex_none().child(div().flex_1().min_w_0().child(input))
     }
 
-    fn nav_item(&self, page: Page, is_selected: bool, cx: &Context<Self>) -> Stateful<Div> {
+    /// `is_first`: the line of its group starts here.
+    fn nav_item(&self, page: Page, is_first: bool, is_selected: bool, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
-        let hovered = colors.on_shell;
+        let hovered = colors.ink;
+        let open = is_selected.then(|| (page.title().into(), colors.ink));
+        let on_line = if is_first { ui::thread_start(open) } else { ui::thread_stop(open) };
         div()
             .id(page.title())
-            .relative()
             .flex()
             .flex_none()
             .items_center()
@@ -108,16 +106,15 @@ impl SettingsView {
             .h(px(32.0))
             .pl(px(8.0))
             .pr(px(10.0))
-            .rounded(radius::ROW)
             .text_ui()
             .cursor_pointer()
             .map(|item| match is_selected {
-                true => item.font_weight(FontWeight::SEMIBOLD).child(ui::bubble_place(page.title(), REACH)),
-                false => item.hover(move |item| item.bg(hovered)),
+                true => item.font_weight(FontWeight::SEMIBOLD),
+                false => item.text_color(colors.quiet).hover(move |item| item.text_color(hovered)),
             })
             .on_click(cx.listener(move |view, _, _, cx| view.jump_to(page, cx)))
-            .child(page_tile(page))
-            .child(div().relative().flex_1().min_w_0().truncate().child(page.title()))
+            .child(page_tile(page).child(on_line))
+            .child(div().flex_1().min_w_0().truncate().child(page.title()))
             .children(self.nav_detail(page, cx))
     }
 
@@ -126,7 +123,7 @@ impl SettingsView {
         let app = self.app.read(cx);
         let fact = match page {
             Page::Providers => {
-                let dot = div().relative().flex_none().size(px(7.0)).rounded_full().bg(colors(cx).stop_text);
+                let dot = div().flex_none().size(px(7.0)).rounded_full().bg(colors(cx).stop_text);
                 return (!app.rejected.is_empty()).then(|| dot.into_any_element());
             }
             Page::Appearance => theme_label(app.preferences.theme).into(),
@@ -134,7 +131,7 @@ impl SettingsView {
             Page::About => env!("CARGO_PKG_VERSION").into(),
             Page::Agent | Page::Models | Page::Shortcuts => return None,
         };
-        Some(quiet_text(fact, cx).relative().into_any_element())
+        Some(quiet_text(fact, cx).into_any_element())
     }
 }
 
@@ -150,7 +147,7 @@ pub(super) fn theme_label(theme: ThemeChoice) -> &'static str {
     }
 }
 
-fn page_tile(page: Page) -> impl IntoElement {
+fn page_tile(page: Page) -> Div {
     let (color, name) = match page {
         Page::Providers => (tile::BLUE, IconName::Key),
         Page::Models => (tile::PURPLE, IconName::Chip),

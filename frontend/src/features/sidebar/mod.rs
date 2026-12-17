@@ -27,7 +27,6 @@ use crate::{
         tokens::{self, scaled},
     },
     ui::{self, IconName},
-    workspace::GAP,
 };
 use clock::Clock;
 use folders::archived;
@@ -36,9 +35,7 @@ use rename::Rename;
 
 const FOLDER_HEIGHT: f32 = 32.0;
 /// The chats are smaller than their folders, so that they look like parts of them.
-const CHAT_HEIGHT: f32 = 27.0;
-/// From the right end of a row to the page.
-const REACH: f32 = 2.0 * GAP;
+const CHAT_HEIGHT: f32 = 28.0;
 /// Of more folders, the last used are shown.
 pub const FOLDERS_SHOWN: usize = 6;
 /// Of more chats in a folder, the last used are shown.
@@ -167,7 +164,11 @@ impl Sidebar {
             });
         let is_working_unseen = hidden.iter().any(|(_, session)| app.is_working(&session.id));
         let mut rows = vec![folder_row(group, order, is_folded, is_working_unseen, cx).into_any_element()];
-        rows.extend(shown.into_iter().map(|(_, session)| self.session_row(session, clock, cx)));
+        rows.extend(
+            shown
+                .into_iter()
+                .map(|(_, session)| self.session_row(session, ui::folder_color(order), clock, cx)),
+        );
         if !is_folded && !hidden.is_empty() {
             let folder = group.path.to_path_buf();
             let show = cx.listener(move |sidebar, _: &ClickEvent, _, cx| {
@@ -208,7 +209,8 @@ impl Sidebar {
         let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, cx);
         let mut rows = vec![archive.on_click(toggle).into_any_element()];
         if self.is_archive_open {
-            rows.extend(sessions.iter().map(|session| self.session_row(session, clock, cx)));
+            let color = tokens::hex(tokens::tile::GREY);
+            rows.extend(sessions.iter().map(|session| self.session_row(session, color, clock, cx)));
         }
         rows
     }
@@ -317,7 +319,7 @@ fn fold_row(
         .cursor_pointer()
         .font_weight(FontWeight::SEMIBOLD)
         .hover(move |row| row.bg(hovered))
-        .child(tile)
+        .child(tile.relative().child(ui::thread_start(None)))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(end)
         .child(chevron)
@@ -403,14 +405,11 @@ impl Render for Sidebar {
             .flex_col()
             .flex_1()
             .min_h_0()
-            // The list goes up to the page, so that the bubble of the open chat can reach it.
-            .mr(px(-REACH - 1.0))
-            .pr(px(REACH + 1.0))
             .pt(px(6.0))
             .pb(px(20.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .child(ui::bubble())
+            .child(ui::thread())
             .children(rows)
             .when(!hidden.is_empty(), |list| list.child(self.more_folders(hidden.len(), cx)))
             .children(self.archive_rows(clock, cx));

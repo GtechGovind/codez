@@ -1,0 +1,233 @@
+//! The line that ties the rows of a list together, and the ring on it around the row that is open.
+//! The ring moves to the row that is opened next, also from the chats to the settings and back.
+
+use std::time::Instant;
+
+use gpui_kit::{
+    App, BorderStyle, Bounds, Div, Global, Hsla, Pixels, Rgba, SharedString, Window, canvas, div, fill,
+    point, prelude::*, px, quad, size, transparent_black,
+};
+
+use crate::theme::{colors, motion};
+
+const LINE_WIDTH: f32 = 2.0;
+/// Between the line and what is on it.
+const CLEAR: f32 = 3.0;
+
+/// What the ring has to know about the open row: its id, and the colour of the ring.
+pub type Open = (SharedString, Hsla);
+
+/// Goes into the tile that a line starts at. The tile has to be `relative`.
+pub fn thread_start(open: Option<Open>) -> Div {
+    place(true, open)
+}
+
+/// Goes into the dot or the tile of a row further down the line. It has to be `relative`.
+pub fn thread_stop(open: Option<Open>) -> Div {
+    place(false, open)
+}
+
+fn place(is_start: bool, open: Option<Open>) -> Div {
+    let note = move |bounds: Bounds<Pixels>, _: &mut Window, cx: &mut App| {
+        let center = bounds.center();
+        let (x, y, size) = (center.x.into(), center.y.into(), bounds.size.width.into());
+        cx.default_global::<Thread>().stops.push(Stop { is_start, x, y, size, open });
+    };
+    div().absolute().inset_0().child(canvas(note, |_, _, _, _| {}).size_full())
+}
+
+/// The first child of the list of rows, so that it lies behind all of them.
+pub fn thread() -> Div {
+    let paint = |_: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let now = Instant::now();
+        let is_still = cx.reduce_motion();
+        let (line, shell) = (colors(cx).thread, colors(cx).shell);
+        let thread = cx.default_global::<Thread>();
+        // Where the rows are became known before anything is painted.
+        let stops = std::mem::take(&mut thread.stops);
+        let open = stops.iter().find_map(|stop| Some((stop.x, stop.ring()?)));
+        thread.travel = open.as_ref().map(|(_, (id, ring))| {
+            let mut travel = Travel::to(thread.travel.take(), id.clone(), *ring, now);
+            travel.shown = if is_still { *ring } else { travel.at(now) };
+            travel
+        });
+        if thread.travel.as_ref().is_some_and(|travel| !is_still && travel.is_moving(now)) {
+            window.request_animation_frame();
+        }
+        let ring = open.zip(thread.travel.as_ref()).map(|((x, _), travel)| (x, travel.shown));
+
+        for strand in stops.chunk_by(|_, next| !next.is_start) {
+            let (first, last) = (&strand[0], &strand[strand.len() - 1]);
+            paint_line(first.x, first.y, last.y, line, window);
+            // The way to the open row has the colour of the ring.
+            if let Some((_, ring)) = ring.filter(|(_, ring)| (first.y..=last.y).contains(&ring.y)) {
+                paint_line(first.x, first.y, ring.y, ring.color, window);
+            }
+            for stop in strand {
+                let side = stop.size + 2.0 * CLEAR;
+                paint_box(stop.x, stop.y, side, side / 2.0, shell, window);
+            }
+        }
+        if let Some((x, ring)) = ring {
+            paint_box(x, ring.y, ring.size + 2.0 * CLEAR, ring.radius + CLEAR, shell, window);
+            let around = square(x, ring.y, ring.size);
+            let width = px(ring.width);
+            let (inside, radius) = (transparent_black(), px(ring.radius));
+            window.paint_quad(quad(around, radius, inside, width, ring.color, BorderStyle::Solid));
+        }
+    };
+    div().absolute().child(canvas(|_, _, _| {}, paint))
+}
+
+fn paint_line(x: f32, top: f32, bottom: f32, color: Hsla, window: &mut Window) {
+    let corner = point(px(x - LINE_WIDTH / 2.0), px(top));
+    window.paint_quad(fill(Bounds::new(corner, size(px(LINE_WIDTH), px(bottom - top))), color));
+}
+
+fn paint_box(x: f32, y: f32, side: f32, radius: f32, color: Hsla, window: &mut Window) {
+    window.paint_quad(fill(square(x, y, side), color).corner_radii(px(radius)));
+}
+
+fn square(x: f32, y: f32, side: f32) -> Bounds<Pixels> {
+    Bounds::centered_at(point(px(x), px(y)), size(px(side), px(side)))
+}
+
+/// The same for all lists, because only one of them is on screen.
+#[derive(Default)]
+struct Thread {
+    /// The places on the lines in the window, from the top down, until they are painted.
+    stops: Vec<Stop>,
+    travel: Option<Travel>,
+}
+
+impl Global for Thread {}
+
+/// A tile or a dot on a line.
+struct Stop {
+    is_start: bool,
+    x: f32,
+    y: f32,
+    size: f32,
+    open: Option<Open>,
+}
+
+impl Stop {
+    /// The ring around the open row: a circle around a dot, and a rounded square around a tile.
+    fn ring(&self) -> Option<(SharedString, Ring)> {
+        let (id, color) = self.open.clone()?;
+        let is_dot = self.size < 10.0;
+        let (size, radius, width) = if is_dot { (12.0, 6.0, 3.0) } else { (self.size + 6.0, 9.0, 2.0) };
+        Some((id, Ring { y: self.y, size, radius, width, color }))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Ring {
+    y: f32,
+    size: f32,
+    radius: f32,
+    width: f32,
+    color: Hsla,
+}
+
+impl Ring {
+    /// From this ring at 0 to `end` at 1.
+    fn mix(self, end: Self, t: f32) -> Self {
+        let mix = |start: f32, end: f32| start + (end - start) * t;
+        // Not in HSL, because that goes through other colours.
+        let (from, to) = (Rgba::from(self.color), Rgba::from(end.color));
+        let color =
+            Rgba { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) };
+        Self {
+            y: mix(self.y, end.y),
+            size: mix(self.size, end.size),
+            radius: mix(self.radius, end.radius),
+            width: mix(self.width, end.width),
+            color: color.into(),
+        }
+    }
+}
+
+/// The way of the ring to the open row.
+#[derive(Debug, Clone)]
+struct Travel {
+    to: SharedString,
+    /// How the ring was when it left. Its `y` is counted from the open row, so that the ring moves with
+    /// the list when it scrolls.
+    from: Ring,
+    started: Instant,
+    /// The ring at the open row.
+    end: Ring,
+    /// The ring as it was painted last.
+    shown: Ring,
+}
+
+impl Travel {
+    /// Goes on with the way to the same row, or starts the way to another one from where the ring is.
+    /// The first ring grows at its row.
+    fn to(last: Option<Self>, id: SharedString, end: Ring, now: Instant) -> Self {
+        match last {
+            Some(last) if last.to == id => Self { end, ..last },
+            Some(last) => {
+                let from = Ring { y: last.shown.y - end.y, ..last.shown };
+                Self { to: id, from, started: now, end, shown: last.shown }
+            }
+            None => {
+                let from = Ring { y: 0.0, size: 0.0, radius: 0.0, width: 0.0, ..end };
+                Self { to: id, from, started: now, end, shown: end }
+            }
+        }
+    }
+
+    fn at(&self, now: Instant) -> Ring {
+        if !self.is_moving(now) {
+            return self.end;
+        }
+        let t = motion::ease((now - self.started).as_secs_f32() / motion::GENTLE.as_secs_f32());
+        let from = Ring { y: self.end.y + self.from.y, ..self.from };
+        from.mix(self.end, t)
+    }
+
+    fn is_moving(&self, now: Instant) -> bool {
+        now - self.started < motion::GENTLE
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::black;
+
+    use super::*;
+
+    #[test]
+    fn the_ring_slides_from_where_it_is() {
+        let ring = |y| Ring { y, size: 12.0, radius: 6.0, width: 3.0, color: black() };
+        let start = Instant::now();
+        let end = start + motion::GENTLE;
+        let first = Travel::to(None, "a".into(), ring(100.0), start);
+        assert_eq!((first.at(start).y, first.at(start).size), (100.0, 0.0), "it grows at its row");
+        assert_eq!(first.at(end), ring(100.0));
+
+        let next = Travel::to(Some(first), "b".into(), ring(300.0), end);
+        assert_eq!(next.at(end).y, 100.0, "it starts at the row before");
+        let halfway = end + motion::GENTLE / 2;
+        let shown = next.at(halfway);
+        assert!((100.0..300.0).contains(&shown.y));
+        assert_eq!(next.at(end + motion::GENTLE), ring(300.0));
+
+        // The list scrolls, and then another row is opened before the ring arrived.
+        let scrolled = Travel::to(Some(next), "b".into(), ring(280.0), halfway);
+        let moved = scrolled.at(halfway);
+        assert!((moved.y - (shown.y - 20.0)).abs() < 0.01, "it moves with the list");
+        let back = Travel::to(Some(Travel { shown: moved, ..scrolled }), "a".into(), ring(80.0), halfway);
+        assert!((back.at(halfway).y - moved.y).abs() < 0.01, "it does not jump");
+    }
+
+    #[test]
+    fn a_tile_gets_a_rounded_square() {
+        let stop = |size| Stop { is_start: false, x: 0.0, y: 0.0, size, open: Some(("a".into(), black())) };
+        let ring = |size| stop(size).ring().expect("it is open").1;
+        assert_eq!((ring(8.0).size, ring(8.0).radius), (12.0, 6.0));
+        assert_eq!((ring(20.0).size, ring(20.0).radius), (26.0, 9.0));
+    }
+}

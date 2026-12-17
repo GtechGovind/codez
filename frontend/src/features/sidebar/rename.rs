@@ -8,7 +8,10 @@ use gpui_kit::{
     px,
 };
 
-use super::{CHAT_HEIGHT, Sidebar};
+use super::{
+    CHAT_HEIGHT, Sidebar,
+    session_row::{DOT_GAP, DOT_LEFT},
+};
 use crate::{
     actions::{Run, UserAction},
     app::SessionPopup,
@@ -79,8 +82,18 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn name_field(&self, rename: &Rename, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn name_field(&self, rename: &Rename, dot: Div, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
+        // The border and the padding of the field are in the gap, so that the title stays in its place.
+        let field = div()
+            .flex_1()
+            .min_w_0()
+            .px(px(6.0))
+            .rounded(radius::ROW)
+            .border_2()
+            .border_color(colors.accent)
+            .bg(colors.card)
+            .child(Input::new(&rename.input).appearance(false).text_caption().px_0());
         div()
             .id("rename")
             .anchor_scroll(Some(rename.place.clone()))
@@ -88,11 +101,8 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .h(px(CHAT_HEIGHT))
-            .pl(px(23.0))
-            .rounded(radius::ROW)
-            .border_2()
-            .border_color(colors.accent)
-            .bg(colors.card)
+            .pl(px(DOT_LEFT))
+            .gap(px(DOT_GAP - 8.0))
             .on_mouse_down_out(cx.listener(|sidebar, _, _, cx| sidebar.leave_name(cx)))
             .on_action(cx.listener(|sidebar, Run(action): &Run, _, cx| match action {
                 // Esc only closes the field. It must not stop the agent too.
@@ -103,6 +113,7 @@ impl Sidebar {
                 UserAction::RenameSession => {}
                 _ => cx.propagate(),
             }))
-            .child(Input::new(&rename.input).appearance(false).text_caption())
+            .child(dot)
+            .child(field)
     }
 }

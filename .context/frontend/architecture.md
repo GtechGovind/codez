@@ -57,7 +57,6 @@ Codez/
    │  ├─ ui/                  our look, no app logic, reused everywhere
    │  │  ├─ button.rs         primary, secondary, pill, icon, round Send/Stop
    │  │  ├─ badge.rs          status dot, count
-   │  │  ├─ bubble.rs         the open session, which grows out of the sheet
    │  │  ├─ context_ring.rs   ring and bar
    │  │  ├─ grouped_list.rs   Apple-style grouped rows for settings
    │  │  ├─ icon.rs           every icon of the design
@@ -67,6 +66,7 @@ Codez/
    │  │  ├─ skeleton.rs
    │  │  ├─ slider.rs         the effort slider
    │  │  ├─ table.rs          rows with columns, for usage and prices
+   │  │  ├─ thread.rs         the line of a folder, and the ring around the open session
    │  │  ├─ title.rs          large titles, whose letters stand closer
    │  │  └─ toast.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
