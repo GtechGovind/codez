@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- mac-app.sh puts the version in. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>Codez</string>
+    <key>CFBundleDisplayName</key>
+    <string>Codez</string>
+    <key>CFBundleIdentifier</key>
+    <string>io.github.gtechgovind.codez</string>
+    <key>CFBundleExecutable</key>
+    <string>codez</string>
+    <key>CFBundleIconFile</key>
+    <string>Codez</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleInfoDictionaryVersion</key>
+    <string>6.0</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleShortVersionString</key>
+    <string>@VERSION@</string>
+    <key>CFBundleVersion</key>
+    <string>@VERSION@</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.developer-tools</string>
+    <!-- GPUI compiles its shaders for this version. -->
+    <key>LSMinimumSystemVersion</key>
+    <string>12.0</string>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+
+    <!-- macOS asks the user in the name of Codez for what a command does, and shows these texts. Without
+         the one for Apple events, or for the local network, it can refuse without asking. -->
+    <key>NSDesktopFolderUsageDescription</key>
+    <string>Commands that the AI runs use files on your desktop.</string>
+    <key>NSDocumentsFolderUsageDescription</key>
+    <string>Commands that the AI runs use files in your Documents folder.</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Commands that the AI runs use files in your Downloads folder.</string>
+    <key>NSRemovableVolumesUsageDescription</key>
+    <string>Commands that the AI runs use files on this disk.</string>
+    <key>NSNetworkVolumesUsageDescription</key>
+    <string>Commands that the AI runs use files on this network disk.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>A command that the AI runs controls another app.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Codez or a command that the AI runs connects to a device in your network, such as a computer with Ollama.</string>
+</dict>
+</plist>

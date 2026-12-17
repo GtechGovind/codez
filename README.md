@@ -21,6 +21,30 @@ cargo run --release -p codez-app            # the window; the first build takes 
 
 To try the window with other data, set `CODEZ_HOME` to an empty folder first.
 
+### On a Mac
+
+```
+scripts/mac-app.sh          # builds target/release/Codez.app; arguments go to cargo, such as --offline
+```
+
+Drag `Codez.app` to your Applications folder and open it like any app. It needs macOS 12 or newer. It is
+signed only for the Mac that built it, so on another Mac build it there.
+
+- **macOS asks for your keys again after every build.** The app has no developer certificate, so macOS
+  knows it by its exact content, and a new build is a stranger. If you saved an API key with another
+  build, or with `cargo run`, macOS says at the next start that "codez" or "Codez" wants to use your
+  confidential information in the keychain, once for each saved key. Type the password of your Mac and
+  choose **Always Allow**. It then stays quiet until the next build. With **Deny**, Codez works as if it
+  had no key, until you start it again. Your keys are not lost.
+- **macOS can also ask for your folders again**, such as Documents or Desktop, when a command first uses
+  them. It asks in the name of Codez, because Codez runs the command.
+- **Commands find the same programs as in your terminal.** An app opened from the Finder gets a short
+  `PATH`, without Homebrew, `cargo` or `node`. So at the start Codez asks your login shell for its `PATH`.
+  It waits at most 3 seconds: if your profile is slower, Codez keeps the short one. Other variables from your
+  profile, such as `ANTHROPIC_API_KEY`, are not taken over. Save the key in the settings instead.
+
+### In the terminal
+
 Without the window, there is a small chat in the terminal.
 
 Set the key of your provider (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`, ...), go to a
@@ -50,6 +74,7 @@ Backend::send          backend.rs    starts the task, returns a channel of event
 Codez/
 ├─ .context/             domain model and stories
 ├─ frontend/             the window, see .context/frontend/architecture.md
+├─ scripts/              mac-app.sh builds Codez.app, mac-icon.sh draws its icon
 └─ backend/              the agent as a library, with no user interface
    ├─ prompt.md          what the AI is told
    ├─ src/

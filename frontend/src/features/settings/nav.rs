@@ -1,8 +1,8 @@
 //! The sidebar of the settings.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Hsla, Svg, component::input::Input, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, svg, white,
+    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Svg, component::input::Input, div,
+    linear_color_stop, linear_gradient, prelude::*, px, rgb, svg, white,
 };
 
 use super::{
@@ -18,11 +18,12 @@ use crate::{
         TextStyles, colors, radius,
         tokens::{low_shadow, scaled},
     },
+    title_bar::WindowTop,
     ui::{self, IconName, icon},
 };
 
 impl SettingsView {
-    pub(super) fn nav(&self, pages: &[Page], cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn nav(&self, pages: &[Page], top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let in_view = self.page_in_view(pages);
         let groups = GROUPS.into_iter().filter_map(|(title, members)| {
             let shown = members.iter().filter(|page| pages.contains(page));
@@ -37,24 +38,27 @@ impl SettingsView {
                 .child(title);
             (!items.is_empty()).then(|| div().flex_none().child(title).children(items))
         });
-        div()
+        let nav = div()
             .id("settings-nav")
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(254.0))
-            .h_full()
+            .size_full()
             .overflow_y_scroll()
             .child(self.back(cx))
             .child(div().flex_none().px(px(10.0)).py(px(8.0)).child(self.search_field(cx)))
             .child(self.codez_card(cx))
-            .children(groups)
+            .children(groups);
+        // The gap is outside of what scrolls.
+        div().flex_none().w(px(254.0)).h_full().pt(top.sidebar_gap()).child(nav)
     }
 
     /// For a narrow window: no list of pages, so that the sheet has room.
-    pub(super) fn compact_nav(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn compact_nav(&self, top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let search = div().flex_1().max_w(px(280.0)).child(self.search_field(cx));
-        div().flex().flex_none().items_center().justify_between().child(self.back(cx)).child(search)
+        let nav = div().flex().flex_none().items_center().justify_between();
+        nav.when(top == WindowTop::Buttons, |nav| nav.h(px(44.0)).pl(top.buttons_end() - px(22.0)))
+            .child(self.back(cx))
+            .child(search)
     }
 
     fn back(&self, cx: &Context<Self>) -> impl IntoElement {
@@ -72,6 +76,7 @@ impl SettingsView {
             .text_color(colors.secondary)
             .cursor_pointer()
             .hover(move |back| back.text_color(ink))
+            .on_mouse_down(MouseButton::Left, ui::take_press)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
             }))

@@ -22,6 +22,7 @@ use crate::{
     app::{AppState, Route},
     numbers::thousands,
     theme::{TextStyles, colors, radius, tokens::scaled},
+    title_bar,
     ui::{self, ButtonStyle, IconName},
 };
 use state::{Filter, Fold, Item, Output, Row, Speaker, TranscriptState};
@@ -161,7 +162,8 @@ impl TranscriptView {
         cx.notify();
     }
 
-    fn header(&self, cx: &Context<Self>) -> Div {
+    fn header(&self, window: &Window, cx: &Context<Self>) -> Div {
+        let inset = title_bar::header_inset(self.app.read(cx).preferences.sidebar_open, window);
         let is_working = self.shown.as_ref().is_some_and(|shown| shown.is_working);
         let line = match is_working {
             true => "Codez is working. New messages show here when it is done",
@@ -187,7 +189,7 @@ impl TranscriptView {
             .gap(px(12.0))
             .min_h(px(60.0))
             .px(px(16.0))
-            .pl(px(20.0))
+            .pl(px(20.0) + inset)
             .border_b_1()
             .border_color(colors(cx).line)
             .child(text)
@@ -329,7 +331,7 @@ fn page() -> Div {
 }
 
 impl Render for TranscriptView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let draw = cx.processor(|view, index, _, cx| {
             // A row of a list has no `mx_auto`.
             div().flex().justify_center().w_full().child(page().child(view.row(index, cx))).into_any_element()
@@ -342,7 +344,7 @@ impl Render for TranscriptView {
             .flex()
             .flex_col()
             .size_full()
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .child(page().flex_none().pt(px(20.0)).pb(px(24.0)).child(self.tools(cx)))
             .child(div().relative().flex_1().min_h_0().child(rows).vertical_scrollbar(&self.list))
     }

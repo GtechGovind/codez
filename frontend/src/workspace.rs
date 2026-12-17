@@ -1,9 +1,10 @@
 //! The layout of the window: sidebar, sheet, output pane, and what opens above them.
 
+use anyhow::Result;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity, MouseButton,
-    MouseDownEvent, TaskExt, Window, WindowBounds, WindowOptions, component::TitleBar, deferred, div, point,
-    prelude::*, px, size,
+    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity,
+    MouseButton, MouseDownEvent, Stateful, Task, TaskExt, Window, WindowBounds, WindowOptions,
+    component::TitleBar, deferred, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -16,13 +17,14 @@ use crate::{
     },
     preferences::{Preferences, WindowPlace},
     theme::{self, TextStyles, colors, motion, radius, tokens},
+    title_bar::{self, MENU_SIZE, WindowTop},
     ui::{self, IconName},
 };
 
 /// A narrower window folds the sidebar away.
 pub const COMPACT_WIDTH: f32 = 900.0;
 const SIDEBAR_WIDTH: f32 = 254.0;
-const GAP: f32 = 8.0;
+pub const GAP: f32 = 8.0;
 /// The least width of a session and of the output pane beside it.
 const SESSION_WIDTH: f32 = 420.0;
 const OUTPUT_WIDTH: f32 = 250.0;
@@ -85,21 +87,34 @@ pub fn open_window(app: Entity<AppState>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(window_bounds(app.read(cx).preferences.window, cx)),
         window_min_size: Some(size(px(480.0), px(400.0))),
-        ..TitleBar::window_options()
+        ..title_bar::window_options()
     };
-    gpui_kit::open_window(options, cx, move |window, cx| {
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Codez");
         remember_place(&app, window, cx);
         follow_system_theme(&app, window, cx);
         cx.new(|cx| Workspace::new(app, window, cx))
-    })
-    .detach_and_log_err(cx);
+    });
+    come_to_front(opened, cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
         }
     })
     .detach();
+}
+
+/// Started from a terminal, a Mac app stays behind the terminal until it asks for the front. It can
+/// only do that once it has a window: the window is made after `open_window` returns.
+fn come_to_front<V: 'static>(opened: Task<Result<(AnyWindowHandle, V)>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let (window, _) = opened.await?;
+        window.update(cx, |_, window, cx| {
+            cx.activate(true);
+            window.activate_window();
+        })
+    })
+    .detach_and_log_err(cx);
 }
 
 fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
@@ -259,6 +274,7 @@ impl Workspace {
             _ => self.session.clone().into_any_element(),
         };
         let output_width = self.output_width(place, window, app);
+        let top = WindowTop::of(window);
 
         div()
             .relative()
@@ -266,11 +282,20 @@ impl Workspace {
             .size_full()
             .gap(px(GAP))
             .px(px(GAP))
+            .pt(top.sheet_gap())
             .pb(px(GAP))
             .when(place == SidebarPlace::Beside, |screen| {
-                screen.child(div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().child(self.sidebar.clone()))
+                let sidebar = div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap());
+                screen.child(sidebar.child(self.sidebar.clone()))
             })
-            .child(sheet(cx).flex_1().child(page))
+            .child(
+                sheet(cx)
+                    .flex_1()
+                    .when(app.route == Route::Usage && place != SidebarPlace::Beside, |sheet| {
+                        sheet.pt(top.scroll_gap())
+                    })
+                    .child(page),
+            )
             .when_some(output_width, |screen, width| {
                 let pane = div().relative().flex_none().h_full();
                 let pane = pane.child(sheet(cx).size_full().child(self.output.clone()));
@@ -282,11 +307,11 @@ impl Workspace {
                     }),
                 )
             })
-            .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(cx)))
+            .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(top, cx)))
             .into_any_element()
     }
 
-    fn sidebar_above(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn sidebar_above(&self, top: WindowTop, cx: &mut Context<Self>) -> impl IntoElement {
         let sidebar = div()
             .absolute()
             .top_0()
@@ -294,6 +319,7 @@ impl Workspace {
             .bottom(px(GAP))
             .w(px(SIDEBAR_WIDTH + 2.0 * GAP))
             .px(px(GAP))
+            .pt(top.sheet_gap() + top.sidebar_gap())
             .bg(colors(cx).shell)
             .rounded(radius::GROUP)
             .shadow(tokens::high_shadow())
@@ -306,9 +332,8 @@ impl Workspace {
         deferred(sidebar)
     }
 
-    /// The strip with the window's own buttons. It has the colour of the shell, so it is not seen as
-    /// a bar.
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Brings a folded sidebar back.
+    fn menu_button(&self, window: &Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let has_sidebar = !matches!(self.app.read(cx).route, Route::Onboarding | Route::Settings);
         let is_folded = self.sidebar_place(window, cx) == SidebarPlace::Folded;
         let open_sidebar = cx.listener(|workspace, _, window: &mut Window, cx| {
@@ -320,9 +345,15 @@ impl Workspace {
             }
             cx.notify();
         });
-        let menu = ui::round_button("menu", IconName::Menu, cx).size(px(28.0)).on_click(open_sidebar);
+        let menu = ui::round_button("menu", IconName::Menu, cx).size(px(MENU_SIZE)).on_click(open_sidebar);
+        (has_sidebar && is_folded).then_some(menu)
+    }
+
+    /// Windows: the strip with the window's own buttons. It has the colour of the shell, so it is not
+    /// seen as a bar.
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
         let shell = colors(cx).shell;
-        TitleBar::new().bg(shell).border_color(shell).when(has_sidebar && is_folded, |bar| bar.child(menu))
+        TitleBar::new().bg(shell).border_color(shell).children(self.menu_button(window, cx))
     }
 
     fn toasts(&self, cx: &App) -> impl IntoElement {
@@ -369,14 +400,18 @@ pub fn sheet(cx: &App) -> Div {
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let AppState { route, overlay, .. } = *self.app.read(cx);
+        let top = WindowTop::of(window);
         let screen = match route {
             Route::Onboarding => {
-                let page = sheet(cx).size_full().child(self.onboarding.clone());
-                div().size_full().px(px(GAP)).pb(px(GAP)).child(page).into_any_element()
+                let gap = if title_bar::is_compact(window) { top.scroll_gap() } else { px(0.0) };
+                let page = sheet(cx).size_full().pt(gap).child(self.onboarding.clone());
+                div().size_full().px(px(GAP)).pt(top.sheet_gap()).pb(px(GAP)).child(page).into_any_element()
             }
             Route::Settings => self.settings.clone().into_any_element(),
             _ => self.main_screen(window, cx),
         };
+        // On a Mac the menu button lies on the page, beside the window buttons.
+        let floating_menu = (top != WindowTop::Bar).then(|| self.menu_button(window, cx)).flatten();
         div()
             .relative()
             .flex()
@@ -386,9 +421,14 @@ impl Render for Workspace {
             .text_color(colors(cx).ink)
             .font_family(tokens::FONT)
             .text_ui()
-            .child(self.title_bar(window, cx))
+            .map(|page| match top {
+                WindowTop::Bar => page.child(self.title_bar(window, cx)),
+                WindowTop::Buttons => page.child(title_bar::drag_area(route, window, cx)),
+                WindowTop::Nothing => page,
+            })
             .child(div().flex_1().min_h_0().child(screen))
             .child(self.session_menu.clone())
+            .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
             .child(self.toasts(cx))
             .when(overlay == Some(Overlay::Palette), |window| window.child(self.palette.clone()))
     }

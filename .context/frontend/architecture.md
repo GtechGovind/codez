@@ -33,7 +33,7 @@ Codez/
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
    │  ├─ fonts/               Inter, JetBrains Mono
-   │  └─ icons/               logo.svg, plus Lucide from GPUI Kit
+   │  └─ icons/               logo.svg, plus Lucide from GPUI Kit; the icon of the Mac app
    ├─ src/
    │  ├─ main.rs              start tokio, start GPUI, load fonts and theme, open the window
    │  ├─ lib.rs               list of modules, so that the tests can use them
@@ -64,6 +64,7 @@ Codez/
    │  │  ├─ skeleton.rs
    │  │  └─ toast.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
+   │  ├─ title_bar.rs         the top of the window on a Mac: room for its buttons, dragging F1
    │  ├─ features/
    │  │  ├─ onboarding/       state.rs, welcome.rs, connect_model.rs, pick_folder.rs       F2
    │  │  ├─ sidebar/          folders.rs, session_row.rs, rename.rs, cost_card.rs, clock.rs   F3, F15
@@ -88,6 +89,8 @@ Codez/
    │  │  └─ states/           empty, offline, Ollama down, folder moved, dialogs           F13
    │  └─ platform/
    │     ├─ mod.rs            names that differ: Ctrl or ⌘, Explorer or Finder
+   │     ├─ login_path.rs     macOS: the PATH of the user's login shell
+   │     ├─ mac_menu.rs       macOS: the menus at the top of the screen
    │     └─ windows.rs, unix.rs   the time zone; notifications (later)
    └─ tests/                  one file per feature: events in, state out, no window needed
 ```
