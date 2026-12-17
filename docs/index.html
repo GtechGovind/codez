@@ -11,7 +11,10 @@
 <meta property="og:title" content="Codez: a fast desktop coding agent, written in Rust">
 <meta property="og:description" content="Your keys, your models, your machine. Free and open source for macOS, Windows and Linux.">
 <meta property="og:url" content="https://gtechgovind.github.io/codez/">
-<meta property="og:image" content="https://gtechgovind.github.io/codez/images/session-light.png">
+<meta property="og:image" content="https://gtechgovind.github.io/codez/images/social-preview.png">
+<meta property="og:image:width" content="1280">
+<meta property="og:image:height" content="640">
+<meta property="og:image:alt" content="Codez, a fast desktop coding agent, written in Rust">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="assets/app-icon.svg">
 <link rel="stylesheet" href="style.css">
@@ -41,11 +44,13 @@
     <a class="btn primary" href="https://github.com/GtechGovind/codez/releases/latest">Download Codez</a>
     <a class="btn" href="https://github.com/GtechGovind/codez">Star on GitHub</a>
   </div>
-  <picture class="shot">
-    <source media="(prefers-color-scheme: dark)" srcset="images/session-dark.png">
-    <img src="images/session-light.png" width="1920" height="1200"
-         alt="A session in Codez: the chat on the left, the terminal with its commands on the right">
-  </picture>
+  <div class="oneline">
+    <code id="install-line">curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash</code>
+    <button type="button" class="copy" data-copy="install-line">Copy</button>
+  </div>
+  <p class="hint">One line on macOS and Linux. Windows has an installer.</p>
+  <img class="shot" src="images/demo.gif" width="1200" height="750"
+       alt="Codez gets the task to run the tests, runs them in its terminal, and explains the result">
 </section>
 
 <section id="why" class="block">
@@ -90,6 +95,7 @@
     <div><b>2.7 ms</b><span>added to a turn by Codez, starting <code>bash</code> included</span></div>
     <div><b>40 KB</b><span>reach the model when a command prints 100 MB. All of it stays in a file</span></div>
     <div><b>288 MB</b><span>of memory with the app open</span></div>
+    <div><b>28 MB</b><span>download on a Mac, 20 MB on Windows, 24 MB on Linux</span></div>
     <div><b>231</b><span>automatic tests, none needs a key or costs money</span></div>
   </div>
 
@@ -123,6 +129,11 @@
     <article><h3>Usage</h3><p>Cost, tokens, cache share and commands, by day and by model.</p></article>
     <article><h3>Keyboard first</h3><p><kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd> reaches everything. Light and dark themes.</p></article>
   </div>
+  <picture class="wide">
+    <source media="(prefers-color-scheme: dark)" srcset="images/session-dark.png">
+    <img src="images/session-light.png" width="1920" height="1200" loading="lazy"
+         alt="A session in Codez: the chat on the left, the terminal with its commands on the right">
+  </picture>
   <div class="pair">
     <figure><img src="images/home.png" width="1920" height="1200" loading="lazy" alt="The start page, with folders as tabs and a box for the task"><figcaption>Start</figcaption></figure>
     <figure><img src="images/usage.png" width="1920" height="1200" loading="lazy" alt="The usage page, with cost per day and per model"><figcaption>Usage</figcaption></figure>
@@ -144,7 +155,12 @@
 
 <section id="install" class="block">
   <h2>Install</h2>
-  <p class="sub">Get the installer from the <a href="https://github.com/GtechGovind/codez/releases/latest">latest release</a>.</p>
+  <p class="sub">On a Mac or on Linux, one line does it:</p>
+  <div class="oneline left">
+    <code id="install-line-2">curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash</code>
+    <button type="button" class="copy" data-copy="install-line-2">Copy</button>
+  </div>
+  <p class="sub">Or get the installer from the <a href="https://github.com/GtechGovind/codez/releases/latest">latest release</a>.</p>
   <div class="cards">
     <a class="os" href="https://github.com/GtechGovind/codez/releases/latest"><b>macOS</b><span>.dmg · macOS 12 or newer, Apple silicon</span></a>
     <a class="os" href="https://github.com/GtechGovind/codez/releases/latest"><b>Windows</b><span>Setup.exe · needs Git for Windows</span></a>
@@ -177,6 +193,16 @@ cargo run --release -p codez-app</code></pre>
     <a href="https://github.com/GtechGovind/codez/releases">Releases</a> ·
     <a href="https://github.com/GtechGovind/codez/blob/main/SECURITY.md">Security</a></span>
 </footer>
+
+<script>
+  for (const button of document.querySelectorAll(".copy")) {
+    button.addEventListener("click", async () => {
+      await navigator.clipboard.writeText(document.getElementById(button.dataset.copy).textContent);
+      button.textContent = "Copied";
+      setTimeout(() => (button.textContent = "Copy"), 1500);
+    });
+  }
+</script>
 
 </body>
 </html>
