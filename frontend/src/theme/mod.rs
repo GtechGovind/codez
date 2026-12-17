@@ -1,6 +1,7 @@
 //! The look of the app: one global [`Theme`], light or dark.
 
 pub mod code;
+pub mod mermaid;
 pub mod motion;
 pub mod tokens;
 

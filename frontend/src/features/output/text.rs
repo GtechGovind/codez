@@ -82,6 +82,13 @@ impl OutputText {
         });
     }
 
+    /// Shows the text after something in it was folded or unfolded. What is on screen stays where it is.
+    pub fn refold(&mut self, text: String, window: &mut Window, cx: &mut App) {
+        let scroll = self.area.read(cx).scroll_y_f64();
+        self.follow(text, window, cx);
+        self.area.update(cx, |area, cx| area.set_scroll_y_f64(scroll, cx));
+    }
+
     pub fn scroll_to_end(&self, cx: &mut App) {
         self.area.update(cx, |area, cx| area.set_scroll_y_f64(END, cx));
     }

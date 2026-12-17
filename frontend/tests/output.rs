@@ -98,6 +98,40 @@ fn the_terminal_shows_every_command_with_its_output() {
 }
 
 #[test]
+fn a_folded_command_is_one_line() {
+    let mut session = session();
+    start(&mut session, "a", "cd /project && cat notes.md\necho done");
+    finish(&mut session, "a", "one\ntwo\n[exit 0, 0.1s]");
+    start(&mut session, "b", "ls");
+    finish(&mut session, "b", "src\n[exit 0, 0.1s]");
+    let mut log = log_of(&session);
+    let whole = log.text.clone();
+    assert_eq!(log.blocks[0].head, 2, "a click on each line of the command folds it");
+
+    log.fold(0..1, true);
+    assert!(log.update(&session));
+    assert_eq!(log.text, "C:/project\n❯ cat notes.md …\n\n❯ ls\nsrc");
+    assert_eq!((log.blocks[0].rows.clone(), log.blocks[1].rows.clone()), (1..2, 3..5));
+    assert_eq!(Log::whole_text(&session), whole, "a copy has everything");
+
+    start(&mut session, "c", "pwd");
+    assert!(log.update(&session));
+    assert!(log.blocks[0].is_folded() && !log.blocks[2].is_folded(), "a new command is open");
+    log.fold(2..3, true);
+    assert!(log.update(&session));
+    print(&mut session, "c", "/project");
+    log.update(&session);
+    assert!(log.text.ends_with("❯ pwd"), "what it prints stays hidden: {}", log.text);
+
+    log.fold(0..3, true);
+    log.update(&session);
+    assert!(log.is_all_folded());
+    log.fold(0..3, false);
+    log.update(&session);
+    assert_eq!(log.text, log_of(&session).text);
+}
+
+#[test]
 fn another_session_starts_a_new_terminal() {
     let mut first = session();
     start(&mut first, "a", "ls");

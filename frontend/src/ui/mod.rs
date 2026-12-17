@@ -20,7 +20,7 @@ pub use bubble::{bubble, bubble_place};
 pub use button::{Button, ButtonStyle, icon_button, round_button, take_press};
 pub use context_ring::{Part, context_bar, context_meter};
 pub use grouped_list::{group, row, row_text};
-pub use icon::{IconName, icon, logo, spinner};
+pub use icon::{IconName, icon, logo, paint_icon, spinner};
 pub use letter_tile::{color_tile, letter_tile};
 pub use menu_button::menu_button;
 pub use segmented::segmented;

@@ -12,8 +12,8 @@ pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match IconName::load(path) {
-            Some(icon) => Ok(Some(icon)),
+        match IconName::load(path).or_else(|| picture_font(path)) {
+            Some(asset) => Ok(Some(asset)),
             None => AllAssets.load(path),
         }
     }
@@ -23,12 +23,25 @@ impl AssetSource for AppAssets {
     }
 }
 
+const REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.ttf");
+const BOLD: &[u8] = include_bytes!("../assets/fonts/Inter-Bold.ttf");
+
+/// The fonts for text inside pictures, such as diagrams. GPUI does not use the fonts of the app there, but
+/// asks for these two files, so we hand it ours under their names.
+fn picture_font(path: &str) -> Option<Cow<'static, [u8]>> {
+    match path {
+        "fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf" => Some(REGULAR.into()),
+        "fonts/lilex/Lilex-Regular.ttf" => Some(BOLD.into()),
+        _ => None,
+    }
+}
+
 pub fn load_fonts(cx: &App) {
     let fonts: [&'static [u8]; 7] = [
-        include_bytes!("../assets/fonts/Inter-Regular.ttf"),
+        REGULAR,
         include_bytes!("../assets/fonts/Inter-Medium.ttf"),
         include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
-        include_bytes!("../assets/fonts/Inter-Bold.ttf"),
+        BOLD,
         include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
         include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
         include_bytes!("../assets/fonts/JetBrainsMono-Bold.ttf"),

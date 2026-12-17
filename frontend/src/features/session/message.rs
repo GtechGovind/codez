@@ -5,13 +5,13 @@ use std::time::Duration;
 use gpui_kit::{
     App, ClipboardItem, Div, Entity, IntoElement, SharedString, StyleRefinement, Window,
     base::text::CodeBlock,
-    component::text::{TextView, TextViewState, TextViewStyle},
+    component::text::{MarkdownExtensions, TextView, TextViewState, TextViewStyle},
     div,
     prelude::*,
     px, relative, transparent_black,
 };
 
-use super::state::Entry;
+use super::{diagram::Diagrams, state::Entry};
 use crate::{
     theme::{
         TextStyles, colors, radius,
@@ -68,8 +68,8 @@ pub fn user_bubble(text: &Entity<TextViewState>, cx: &App) -> Div {
     div().flex().justify_end().w_full().child(bubble)
 }
 
-/// New words fade in.
-pub fn reply(text: &Entity<TextViewState>) -> Div {
+/// New words fade in. `source` is the Markdown of `text`.
+pub fn reply(text: &Entity<TextViewState>, source: &str, cx: &App) -> Div {
     // With more padding, a full stop behind the code looks like it stands alone.
     let padding = px(2.0);
     let code = StyleRefinement::default().text_size(scaled(13.0)).line_height(scaled(20.0));
@@ -78,20 +78,33 @@ pub fn reply(text: &Entity<TextViewState>) -> Div {
         .stream_fade(true)
         .style(TextViewStyle::default().code_block(code))
         .inline_code_style(StyleRefinement::default().px(padding).rounded(px(4.0)))
-        .code_block_actions(|block, _, _| CodeActions::of(block));
+        .code_block_actions(|block, _, _| CodeActions::of(block))
+        // Not for every reply, because a text is parsed again when it gets this.
+        .when(Diagrams::are_in(source), |text| {
+            text.markdown_extensions(MarkdownExtensions::default().plugin(Diagrams::new(cx)))
+        });
     div().group(REPLY).w_full().text_reading().child(text)
 }
 
 /// The language of a code block and its copy button. They are above the code, in its corner.
 #[derive(IntoElement)]
-struct CodeActions {
+pub struct CodeActions {
     language: SharedString,
     code: SharedString,
+    /// Shown only while the mouse is over the reply.
+    is_quiet: bool,
 }
 
 impl CodeActions {
     fn of(block: &CodeBlock) -> Self {
-        Self { language: block.lang().unwrap_or_default(), code: block.code() }
+        let code = block.code();
+        let is_long = |line: &str| line.chars().count() > SHORT_LINE;
+        let is_quiet = code.lines().next().is_some_and(is_long);
+        Self { language: block.lang().unwrap_or_default(), code, is_quiet }
+    }
+
+    pub fn of_diagram(source: SharedString) -> Self {
+        Self { language: "mermaid".into(), code: source, is_quiet: true }
     }
 }
 
@@ -100,7 +113,6 @@ impl RenderOnce for CodeActions {
         let is_copied = window.use_keyed_state("is-copied", cx, |_, _| false);
         let colors = colors(cx);
         let (secondary, hovered) = (colors.secondary, colors.line);
-        let has_room = self.code.lines().next().is_none_or(|line| line.chars().count() <= SHORT_LINE);
         let sign = match *is_copied.read(cx) {
             true => icon(IconName::Check, 13.0, colors.done),
             false => icon(IconName::Copy, 13.0, secondary),
@@ -122,7 +134,7 @@ impl RenderOnce for CodeActions {
             .text_color(secondary)
             .cursor_pointer()
             .hover(move |button| button.bg(hovered))
-            .when(!has_room, |button| button.invisible().group_hover(REPLY, |button| button.visible()))
+            .when(self.is_quiet, |button| button.invisible().group_hover(REPLY, |button| button.visible()))
             .children((!label.is_empty()).then_some(label))
             .child(sign)
             .on_click(move |_, _, cx| {

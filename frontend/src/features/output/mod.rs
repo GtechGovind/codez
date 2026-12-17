@@ -4,12 +4,13 @@ mod files;
 pub mod state;
 pub mod text;
 
-use std::{ops::Range, time::Instant};
+use std::{ops::Range, rc::Rc, time::Instant};
 
 use gpui_kit::{
-    AnimationExt, App, Bounds, ClickEvent, ClipboardItem, ContentMask, Context, Div, Entity, FontWeight,
-    HighlightStyle, Hsla, MouseButton, Pixels, SharedString, Stateful, TextRun, Window, canvas,
-    component::tooltip::Tooltip, div, fill, font, point, prelude::*, px, size, white,
+    AnimationExt, App, Bounds, ClickEvent, ClipboardItem, ContentMask, Context, CursorStyle, Div, Entity,
+    FontWeight, HighlightStyle, Hitbox, HitboxBehavior, Hsla, MouseButton, MouseDownEvent, MouseUpEvent,
+    Pixels, SharedString, Stateful, TextRun, Window, canvas, component::tooltip::Tooltip, div, fill, font,
+    point, prelude::*, px, size, white,
 };
 
 use crate::{
@@ -19,10 +20,10 @@ use crate::{
         tokens::{self, hex, scaled, small_shadow, terminal, text_size},
     },
     title_bar::HEADER_HEIGHT,
-    ui::{IconName, icon, take_press},
+    ui::{IconName, icon, paint_icon, take_press},
 };
 use files::Files;
-use state::{Log, Mark, Tab, result_text};
+use state::{Block, Log, Mark, Tab, result_text};
 use text::OutputText;
 
 pub struct OutputPane {
@@ -32,6 +33,8 @@ pub struct OutputPane {
     pub terminal: OutputText,
     /// The commands that the user clicked in the chat.
     shown: Range<usize>,
+    /// The command on which the mouse button went down.
+    pressed: Option<usize>,
     /// When the last task started. A new one takes the terminal back to its end.
     task: Option<Instant>,
     files: Files,
@@ -66,6 +69,7 @@ impl OutputPane {
             log: Log::default(),
             terminal: OutputText::new(window, cx),
             shown: 0..0,
+            pressed: None,
             task: None,
             files: Files::new(window, cx),
         }
@@ -74,6 +78,7 @@ impl OutputPane {
     fn show_commands(&mut self, commands: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.tab = Tab::Terminal;
         self.update_terminal(window, cx);
+        self.fold(commands.clone(), false, window, cx);
         self.shown = commands;
         if let Some(block) = self.log.blocks.get(self.shown.start) {
             // One line of what is before stays in sight. The place is right only after the text is laid out.
@@ -105,8 +110,24 @@ impl OutputPane {
             self.terminal.scroll_to_end(cx);
         }
         if is_new {
-            let marks = self.log.marks().map(|(range, mark)| (range.clone(), mark_style(*mark)));
-            self.terminal.color(marks.collect(), cx);
+            self.color_terminal(cx);
+        }
+    }
+
+    fn color_terminal(&self, cx: &mut Context<Self>) {
+        let marks = self.log.marks().map(|(range, mark)| (range.clone(), mark_style(*mark)));
+        self.terminal.color(marks.collect(), cx);
+    }
+
+    /// Leaves one line of these commands, or shows all of them again.
+    fn fold(&mut self, places: Range<usize>, is_folded: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.log.fold(places, is_folded);
+        let app = self.app.clone();
+        let is_new = app.read(cx).session().is_some_and(|session| self.log.update(session));
+        if is_new {
+            self.terminal.refold(self.log.text.clone(), window, cx);
+            self.color_terminal(cx);
+            cx.notify();
         }
     }
 
@@ -134,9 +155,11 @@ impl OutputPane {
             .child(div().flex_1())
             .when(is_terminal, |bar| {
                 let copy = cx.listener(|pane: &mut Self, _: &ClickEvent, _, cx| {
-                    pane.copy(pane.terminal.text.clone(), cx);
+                    let text = pane.app.read(cx).session().map(Log::whole_text);
+                    pane.copy(text.unwrap_or_default(), cx);
                 });
-                bar.child(self.wrap_button(&colors, cx))
+                bar.children(self.fold_button(&colors, cx))
+                    .child(self.wrap_button(&colors, cx))
                     .child(bar_button("copy-all", IconName::Copy, "Copy all", &colors).on_click(copy))
             })
             .when(is_terminal && is_running, |bar| bar.child(self.stop_button(cx)))
@@ -199,6 +222,20 @@ impl OutputPane {
         bar_button("wrap", IconName::Wrap, label, colors).on_click(toggle)
     }
 
+    /// Folds all commands, or unfolds them if they are folded.
+    fn fold_button(&self, colors: &BarColors, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let count = self.log.blocks.len();
+        let is_folded = self.log.is_all_folded();
+        let (name, label) = match is_folded {
+            true => (IconName::Unfold, "Unfold all commands"),
+            false => (IconName::Fold, "Fold all commands"),
+        };
+        let toggle = cx.listener(move |pane, _: &ClickEvent, window, cx| {
+            pane.fold(0..count, !is_folded, window, cx);
+        });
+        (count > 0).then(|| bar_button("fold", name, label, colors).on_click(toggle))
+    }
+
     /// Stops the task, and the command with it.
     fn stop_button(&self, cx: &Context<Self>) -> Stateful<Div> {
         div()
@@ -235,17 +272,75 @@ impl OutputPane {
             .child(self.overlay(cx))
     }
 
-    /// What lies over the text: the commands that the user clicked, how long each one took, and the
-    /// cursor of a running command.
+    /// What lies over the text: the commands that the user clicked, how long each one took, the sign that
+    /// it can be folded, and the cursor of a running command.
     fn overlay(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let pane = cx.entity().downgrade();
-        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+        let pane = cx.entity();
+        let heads = {
+            let pane = pane.downgrade();
+            move |bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App| {
+                let heads = pane.upgrade().map(|pane| pane.read(cx).heads(bounds, cx)).unwrap_or_default();
+                let mut hitbox = |bounds| window.insert_hitbox(bounds, HitboxBehavior::Normal);
+                heads.into_iter().map(|(place, bounds)| (place, hitbox(bounds))).collect::<Vec<_>>()
+            }
+        };
+        let pane = pane.downgrade();
+        let paint = move |bounds: Bounds<Pixels>, heads, window: &mut Window, cx: &mut App| {
             let Some(pane) = pane.upgrade() else { return };
             window.with_content_mask(Some(ContentMask { bounds }), |window| {
-                pane.update(cx, |pane, cx| pane.paint_overlay(bounds, window, cx));
+                pane.update(cx, |pane, cx| {
+                    pane.paint_overlay(bounds, window, cx);
+                    pane.listen_to_heads(heads, window, cx);
+                });
             });
         };
-        canvas(|_, _, _| {}, paint).absolute().inset_0()
+        canvas(heads, paint).absolute().inset_0()
+    }
+
+    /// The places of the commands on screen, each without its output.
+    fn heads(&self, bounds: Bounds<Pixels>, cx: &App) -> Vec<(usize, Bounds<Pixels>)> {
+        let area = self.terminal.area.read(cx);
+        let Some(visible) = area.visible_row_range() else { return Vec::new() };
+        let head = |(place, block): (usize, &Block)| {
+            let rows = block.rows.start.max(visible.start)..(block.rows.start + block.head).min(visible.end);
+            let first = rows.clone().next().and_then(|row| area.row_bounds(row))?;
+            let last = rows.last().and_then(|row| area.row_bounds(row))?;
+            let head =
+                Bounds::from_corners(point(bounds.left(), first.top()), point(bounds.right(), last.bottom()));
+            Some((place, head.intersect(&bounds)))
+        };
+        self.log.blocks.iter().enumerate().filter_map(head).collect()
+    }
+
+    /// A click on a command folds it. The text below can still be selected with the mouse.
+    fn listen_to_heads(&self, heads: Vec<(usize, Hitbox)>, window: &mut Window, cx: &mut Context<Self>) {
+        for (_, head) in &heads {
+            window.set_cursor_style(CursorStyle::PointingHand, head);
+        }
+        let heads = Rc::new(heads);
+        let at_mouse = move |window: &Window| {
+            heads.iter().find(|(_, head)| head.is_hovered(window)).map(|(place, _)| *place)
+        };
+        let (pane, hovered) = (cx.entity().downgrade(), at_mouse.clone());
+        window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+            if phase.bubble() && event.button == MouseButton::Left {
+                let _ = pane.update(cx, |pane, _| pane.pressed = hovered(window));
+            }
+        });
+        let pane = cx.entity().downgrade();
+        window.on_mouse_event(move |event: &MouseUpEvent, phase, window, cx| {
+            if !phase.bubble() || event.button != MouseButton::Left {
+                return;
+            }
+            let place = at_mouse(window);
+            let _ = pane.update(cx, |pane, cx| {
+                let pressed = pane.pressed.take();
+                let is_selecting = !pane.terminal.area.read(cx).selected_range().is_empty();
+                let Some(place) = place.filter(|_| pressed == place && !is_selecting) else { return };
+                let is_folded = pane.log.blocks.get(place).is_some_and(Block::is_folded);
+                pane.fold(place..place + 1, !is_folded, window, cx);
+            });
+        });
     }
 
     fn paint_overlay(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
@@ -268,9 +363,11 @@ impl OutputPane {
                 window.paint_quad(fill(place, white().opacity(0.07)).corner_radii(px(7.0)));
             }
             if let Some(line) = area.row_bounds(block.rows.start) {
-                texts.push((line.top(), result_text(command), is_shown));
+                texts.push((line.top(), result_text(command), is_shown, block.is_folded()));
             }
-            let cursor = area.row_bounds(block.rows.end - 1).filter(|_| command.result.is_none());
+            let cursor = area
+                .row_bounds(block.rows.end - 1)
+                .filter(|_| command.result.is_none() && !block.is_folded());
             if let Some(line) = cursor {
                 let at = point(line.left(), line.top() + px(2.0));
                 window.paint_quad(fill(Bounds::new(at, size(px(8.0), px(16.0))), hex(terminal::TEXT)));
@@ -278,7 +375,7 @@ impl OutputPane {
         }
         let font_size = scaled(text_size::CODE).to_pixels(window.rem_size());
         let line_height = scaled(20.0).to_pixels(window.rem_size());
-        for (top, text, is_shown) in texts {
+        for (top, text, is_shown, is_folded) in texts {
             let run = TextRun {
                 len: text.len(),
                 font: font(tokens::CODE_FONT),
@@ -288,12 +385,18 @@ impl OutputPane {
                 strikethrough: None,
             };
             let line = window.text_system().shape_line(text.into(), font_size, &[run], None);
-            let at = point(bounds.right() - px(18.0) - line.width, top);
+            let sign = px(12.0);
+            let right = bounds.right() - px(16.0) - sign;
+            let at = point(right - px(6.0) - line.width, top);
             // A long command goes below it.
-            let room = Bounds::new(at - point(px(9.0), px(0.0)), size(line.width + px(9.0), line_height));
+            let start = at.x - px(9.0);
+            let room = Bounds::from_corners(point(start, top), point(right + sign, top + line_height));
             let behind = if is_shown { terminal::SHOWN } else { terminal::BACKGROUND };
             window.paint_quad(fill(room, hex(behind)));
             let _ = line.paint(at, line_height, gpui_kit::TextAlign::Left, None, window, cx);
+            let name = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
+            let place = Bounds::new(point(right, top + (line_height - sign) / 2.0), size(sign, sign));
+            paint_icon(name, place, hex(terminal::QUIET), window, cx);
         }
     }
 }
