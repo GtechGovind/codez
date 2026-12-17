@@ -96,7 +96,8 @@ impl Composer {
         if models::efforts(app.model()).is_empty() {
             return None;
         }
-        let label = models::effort_label(models::split_effort(app.model()).1);
+        let level = models::split_effort(app.model()).1;
+        let label = level.map_or("Default effort", |level| models::effort_label(Some(level)));
         let is_open = app.overlay == Some(Overlay::Effort);
         let pill = pill("effort", Overlay::Effort, cx)
             .child(icon(IconName::SignalMedium, 14.0, colors(cx).ink))
