@@ -138,7 +138,7 @@ impl Home {
     }
 
     fn suggestions(&self, cx: &mut Context<Self>) -> Div {
-        let last = self.app.read(cx).sessions.first().cloned();
+        let last = self.app.read(cx).sessions.iter().find(|session| !session.is_archived).cloned();
         let fill = |prompt: &'static str| {
             cx.listener(move |home: &mut Self, _: &ClickEvent, _, cx| {
                 home.app.update(cx, |_, cx| cx.emit(AppEvent::FillComposer(prompt.into())));
