@@ -1,22 +1,8 @@
 use std::f32::consts::PI;
 
-use gpui_kit::{Animation, AnimationExt, App, Div, ElementId, FontWeight, Hsla, div, prelude::*, px};
+use gpui_kit::{Animation, AnimationExt, App, Div, ElementId, Hsla, div, prelude::*, px};
 
-use crate::theme::{TextStyles, colors, motion, tokens::scaled};
-
-/// Marks a control the backend cannot serve yet.
-pub fn later_badge(cx: &App) -> Div {
-    div()
-        .flex_none()
-        .px(px(6.0))
-        .py(px(2.0))
-        .rounded(px(5.0))
-        .bg(colors(cx).later_fill)
-        .text_color(colors(cx).later_text)
-        .text_size(scaled(10.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child("LATER")
-}
+use crate::theme::{TextStyles, colors, motion};
 
 /// A status dot. Without a colour it is only a ring.
 pub fn dot(color: Option<Hsla>, cx: &App) -> Div {

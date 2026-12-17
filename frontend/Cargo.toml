@@ -12,7 +12,25 @@ path = "src/main.rs"
 [dependencies]
 anyhow = "1"
 codez-backend = { path = "../backend" }
-gpui-kit = "1.0.0" # also pins the gpui version
+# It also pins the gpui version. The features are the languages with colours in code blocks, JSON included.
+gpui-kit = { version = "1.0.0", features = [
+    "tree-sitter-rust",
+    "tree-sitter-python",
+    "tree-sitter-javascript",
+    "tree-sitter-typescript",
+    "tree-sitter-tsx",
+    "tree-sitter-bash",
+    "tree-sitter-html",
+    "tree-sitter-css",
+    "tree-sitter-go",
+    "tree-sitter-java",
+    "tree-sitter-c",
+    "tree-sitter-cpp",
+    "tree-sitter-sql",
+    "tree-sitter-yaml",
+    "tree-sitter-toml",
+    "tree-sitter-markdown",
+] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }

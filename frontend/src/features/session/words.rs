@@ -49,6 +49,15 @@ fn money(dollars: f64) -> String {
     if dollars > 0.0 && dollars < 0.01 { "<$0.01".into() } else { format!("${dollars:.2}") }
 }
 
+/// While the AI writes a command: `Writing a command, 2.1k characters`.
+pub fn writing_command(characters: usize) -> String {
+    let count = match characters {
+        0..1_000 => characters.to_string(),
+        _ => format!("{:.1}k", characters as f64 / 1e3),
+    };
+    format!("Writing a command, {count} characters")
+}
+
 pub fn commands(count: usize) -> String {
     format!("{count} command{}", if count == 1 { "" } else { "s" })
 }
@@ -151,6 +160,7 @@ pub fn failure_title(failure: Failure, provider: Option<&str>) -> String {
     match failure {
         Failure::NoKey => format!("{provider} has no API key"),
         Failure::KeyRejected => format!("{provider} rejected the API key"),
+        Failure::NoSuchModel => "This model does not exist".into(),
         Failure::Unreachable => format!("{provider} does not answer"),
         Failure::Other => "Something went wrong".into(),
     }

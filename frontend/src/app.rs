@@ -60,6 +60,8 @@ pub enum AppEvent {
     FocusComposer,
     /// Show the command at this place among the commands in the output pane.
     ShowCommand(usize),
+    /// Open the find bar over the chat.
+    FindInSession,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -194,6 +196,12 @@ impl AppState {
             UserAction::PreviousSession => self.step_session(-1, cx),
             UserAction::RenameSession => self.rename_current(cx),
             UserAction::OpenSettings => self.show(Route::Settings, cx),
+            UserAction::FindInSession if self.route == Route::Session && self.session().is_some() => {
+                self.overlay = None;
+                cx.emit(AppEvent::FindInSession);
+                cx.notify();
+            }
+            UserAction::FindInSession => {}
             UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
             UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
             UserAction::Stop => self.stop(),
@@ -227,6 +235,11 @@ impl AppState {
     /// The session on screen. `None` on Home, and while it is read from disk.
     pub fn session(&self) -> Option<&SessionState> {
         self.open.get(self.current.as_ref()?)
+    }
+
+    /// For tests, which play the part of the AI.
+    pub fn session_mut(&mut self) -> Option<&mut SessionState> {
+        self.open.get_mut(self.current.as_ref()?)
     }
 
     pub fn status(&self, id: &str) -> Status {

@@ -50,13 +50,13 @@ Codez/
    │  ├─ actions.rs           every action and its shortcut, in one list                  F10
    │  ├─ theme/
    │  │  ├─ mod.rs            Theme global, light, dark, follow system                     F1
+   │  │  ├─ code.rs           colours in code blocks and diffs                            F4
    │  │  ├─ tokens.rs         colours, type sizes, radii, spacing from the design system
    │  │  └─ motion.rs         4 durations, 2 curves, reduced-motion switch                 F14
    │  ├─ ui/                  our look, no app logic, reused everywhere
    │  │  ├─ button.rs         primary, secondary, pill, icon, round Send/Stop
-   │  │  ├─ badge.rs          status dot, LATER badge, count
+   │  │  ├─ badge.rs          status dot, count
    │  │  ├─ context_ring.rs   ring and bar
-   │  │  ├─ coming_soon.rs    draws a control the backend cannot serve yet, disabled
    │  │  ├─ grouped_list.rs   Apple-style grouped rows for settings
    │  │  ├─ icon.rs
    │  │  ├─ menu_button.rs    the … button, which says where its menu goes
@@ -73,6 +73,9 @@ Codez/
    │  │  │  ├─ state.rs       SessionState::apply(&Event): text, commands, ending, usage
    │  │  │  ├─ home.rs        Home: the heading, the folder, the three cards
    │  │  │  ├─ view.rs        header and message list (virtual)
+   │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
+   │  │  │  ├─ message.rs     your messages and the replies
+   │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ words.rs       texts and times
    │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips

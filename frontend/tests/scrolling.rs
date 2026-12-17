@@ -54,7 +54,7 @@ fn a_long_session_scrolls_evenly(cx: &mut TestAppContext) {
     app.update(cx, |app, cx| app.open_session(&id, cx));
     cx.run_until_parked();
 
-    let list = view.read_with(cx, |view, cx| view.page.read(cx).list.clone());
+    let list = view.read_with(cx, |view, cx| view.page.read(cx).chat().unwrap().list.clone());
     let offset = |_: &mut VisualTestContext| -list.scroll_px_offset_for_scrollbar().y;
     let height = list.max_offset_for_scrollbar().y;
     assert_eq!(list.item_count(), TURNS * 2);

@@ -7,10 +7,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage, title_of};
+use codez_backend::domain::{
+    Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+};
+
+/// After this time without new text, the chat says that we wait.
+const QUIET_TIME: Duration = Duration::from_secs(2);
 
 use super::follow_ups::follow_ups;
-
 use super::plain_words::{PlainWords, names_an_error, plain_words};
 
 /// While a command runs, at least this much of the end of its output is kept, in bytes.
@@ -79,6 +83,18 @@ pub enum Ending {
     Failed { message: String },
 }
 
+impl From<TaskEnd> for Ending {
+    fn from(end: TaskEnd) -> Self {
+        match end {
+            TaskEnd::Done { seconds, commands, tokens, cost_usd } => {
+                Self::Done { seconds, commands, tokens, cost_usd }
+            }
+            TaskEnd::Stopped { seconds } => Self::Stopped { seconds },
+            TaskEnd::Failed { message } => Self::Failed { message },
+        }
+    }
+}
+
 pub struct RunningTask {
     pub started: Instant,
     /// The session's usage before this task, to know what the task alone cost.
@@ -116,19 +132,23 @@ pub enum Row {
     Entry(usize),
     /// At least two finished commands.
     Commands(Range<usize>),
-    /// The task runs, but there is nothing to show yet.
+    /// The task runs, but nothing else on screen moves: we wait, or the AI writes a command.
     Thinking,
 }
 
 impl SessionState {
     pub fn new(details: SessionDetails) -> Self {
-        Self {
-            entries: entries_of(&details.messages),
-            info: details.info,
-            task: None,
-            messages: details.messages,
-            follow_ups: Vec::new(),
-        }
+        let mut entries = entries_of(&details.messages);
+        let ending = last_ending(&details.info, &entries);
+        let follow_ups = match ending {
+            Some(Ending::Done { .. }) => {
+                let question = entries.iter().rposition(|entry| matches!(entry, Entry::User(_)));
+                follow_ups(&entries[question.unwrap_or(0)..], is_in_git(&details.info.folder))
+            }
+            _ => Vec::new(),
+        };
+        entries.extend(ending.map(Entry::Ending));
+        Self { entries, info: details.info, task: None, messages: details.messages, follow_ups }
     }
 
     /// The user sent a message. Shown at once, before the backend answers.
@@ -160,10 +180,13 @@ impl SessionState {
         }
         match event {
             // Each turn has its own reply, so that a retry can discard it.
-            Event::Text { text } => match self.entries[task.turn_start..].last_mut() {
-                Some(Entry::Reply(reply)) => reply.push_str(&text),
-                _ => self.entries.push(Entry::Reply(text)),
-            },
+            Event::Text { text } => {
+                task.waiting_since = now;
+                match self.entries[task.turn_start..].last_mut() {
+                    Some(Entry::Reply(reply)) => reply.push_str(&text),
+                    _ => self.entries.push(Entry::Reply(text)),
+                }
+            }
             Event::Retrying { reason, wait_s } => {
                 task.retry = Some(Retry { reason, at: now + Duration::from_secs(wait_s) });
                 task.waiting_since = now;
@@ -184,6 +207,7 @@ impl SessionState {
             }
             Event::UsageUpdated { usage } => {
                 self.info.usage = usage;
+                task.waiting_since = now;
                 task.turn_start = self.entries.len();
             }
             Event::Done { .. } => {
@@ -304,16 +328,25 @@ impl SessionState {
             });
             next += finished.max(1);
         }
-        let shows_progress = match self.entries.last() {
-            // While a request is sent again, the last reply is of an earlier turn.
-            Some(Entry::Reply(_)) => self.task.as_ref().is_some_and(|task| task.retry.is_none()),
-            Some(Entry::Command(command)) => command.result.is_none(),
-            _ => false,
-        };
-        if self.is_working() && !shows_progress {
+        if self.task.as_ref().is_some_and(|task| !self.shows_progress(task)) {
             rows.push(Row::Thinking);
         }
         rows
+    }
+
+    /// Whether the last entry itself shows that the task goes on.
+    fn shows_progress(&self, task: &RunningTask) -> bool {
+        if task.command_characters > 0 {
+            return false;
+        }
+        match self.entries.last() {
+            // A reply before `turn_start` is finished.
+            Some(Entry::Reply(_)) => {
+                task.turn_start < self.entries.len() && task.waiting_since.elapsed() < QUIET_TIME
+            }
+            Some(Entry::Command(command)) => command.result.is_none(),
+            _ => false,
+        }
     }
 }
 
@@ -415,6 +448,14 @@ fn is_in_git(folder: &Path) -> bool {
     folder.ancestors().any(|folder| folder.join(".git").exists())
 }
 
+/// How the last task ended, for a session from disk. If a message follows it, the app was closed before
+/// that one was answered, and "Done" would be wrong.
+fn last_ending(info: &SessionInfo, entries: &[Entry]) -> Option<Ending> {
+    let ending = Ending::from(info.last_task.clone()?);
+    let is_unanswered = matches!(entries.last(), None | Some(Entry::User(_)));
+    (!is_unanswered || !matches!(ending, Ending::Done { .. })).then_some(ending)
+}
+
 fn entries_of(messages: &[Message]) -> Vec<Entry> {
     let mut entries = Vec::new();
     for message in messages {
@@ -466,6 +507,7 @@ fn stop_unfinished(entries: &mut [Entry]) {
 pub enum Failure {
     NoKey,
     KeyRejected,
+    NoSuchModel,
     /// The provider, or Ollama, does not answer.
     Unreachable,
     Other,
@@ -479,6 +521,8 @@ impl Failure {
             Self::NoKey
         } else if starts(&["HTTP 401", "HTTP 403"]) {
             Self::KeyRejected
+        } else if message.starts_with("The model ") && message.contains(" does not exist") {
+            Self::NoSuchModel
         } else if starts(&["connection problem", "HTTP 5", "Web call failed"]) {
             Self::Unreachable
         } else {

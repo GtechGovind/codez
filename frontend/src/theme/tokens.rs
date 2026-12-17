@@ -62,8 +62,6 @@ pub struct Colors {
     pub stop_fill: Hsla,
     /// Only for the logo and today's bar.
     pub ember: Hsla,
-    pub later_text: Hsla,
-    pub later_fill: Hsla,
     /// A switch that is off, and past days in charts.
     pub off: Hsla,
     /// The selected part of a segmented control.
@@ -94,8 +92,6 @@ impl Colors {
             stop_text: hex(0xB3261E),
             stop_fill: hex(0xFDF0EF),
             ember: hex(0xF2542D),
-            later_text: hex(0x6B3FC4),
-            later_fill: hex(0xF1EBFC),
             off: hex(0xD9D6D0),
             raised: hex(0xFFFFFF),
         }
@@ -124,8 +120,6 @@ impl Colors {
             stop_text: hex(0xFF8A80),
             stop_fill: hex(0x3A1B1B),
             ember: hex(0xF2542D),
-            later_text: hex(0xC3A8FF),
-            later_fill: hex(0x2E2540),
             off: hex(0x48484C),
             raised: hex(0x3A3A3D),
         }

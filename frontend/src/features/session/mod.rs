@@ -1,13 +1,16 @@
 //! Stories F4, F6 and F7: the session on screen, or Home.
 
+mod chat;
 mod check;
 mod command_rows;
 mod composer;
 pub mod context;
 pub mod controls;
 mod endings;
+mod find;
 pub mod follow_ups;
 mod home;
+mod message;
 pub mod plain_words;
 pub mod recall;
 mod shell;

@@ -36,7 +36,7 @@
 **Status:** Partly done: waits for the backend
 
 **Result (17 Dec 2026, Windows 11):** TC1 to TC3 and TC5 pass. TC4 is blocked: the backend cannot
-save a trimmed transcript, so "Trim" shows "Coming soon". The split by kind is an estimate, and the
+save a trimmed transcript, so "Trim" is hidden. The split by kind is an estimate, and the
 details say so. The code is in the folder `context/`.
 
 **Change (17 Dec 2026):** Govind removed the context meter from the header, because it repeated the one

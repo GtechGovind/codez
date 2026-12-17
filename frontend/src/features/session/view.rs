@@ -1,45 +1,45 @@
 //! An open session: its header, its messages, and the composer.
 
-use std::{cell::RefCell, collections::HashSet, mem, rc::Rc, time::Instant};
+use std::{collections::HashMap, time::Instant};
 
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FollowMode, FontWeight, ListAlignment, ListState, SharedString, Window,
-    component::{
-        scroll::ScrollableElement,
-        text::{TextView, TextViewState},
-        tooltip::Tooltip,
-    },
-    div, list,
+    AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, SharedString, Window,
+    component::{scroll::ScrollableElement, text::TextViewState, tooltip::Tooltip},
+    div, linear_color_stop, linear_gradient, list,
     prelude::*,
     px,
 };
 
 use super::{
+    chat::Chat,
     command_rows::{command_row, group_row, thinking_row},
     composer::Composer,
     endings::ending_row,
+    find::Find,
+    message::{reply, user_bubble},
     state::{Entry, Row},
 };
 use crate::{
-    actions::UserAction,
-    app::{AppState, SessionPopup},
+    actions::{ScrollChat, UserAction},
+    app::{AppEvent, AppState, SessionPopup},
     paths::short_path,
     platform::MAIN_KEY,
     theme::{
-        TextStyles, colors,
-        tokens::{scaled, text_size},
+        TextStyles, colors, radius,
+        tokens::{low_shadow, scaled, text_size},
     },
     title_bar,
-    ui::{self, IconName, round_button},
+    ui::{self, IconName, icon, round_button},
 };
 
 /// Of the composer. The messages are a little narrower, so that their text is in line with its text.
 const WIDTH: f32 = 710.0;
 const INSET: f32 = 15.0;
-/// Rows this far outside the screen are measured already, so that scrolling is smooth.
-const OVERDRAW: f32 = 600.0;
 /// Characters of the folder in the header.
 const LONGEST_PATH: usize = 44;
+/// Text fades out over this height at the top and the bottom of the chat. The list has the same space
+/// at its ends, so that nothing at rest is faded.
+pub const FADE: f32 = 24.0;
 
 /// A row the user can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -52,117 +52,117 @@ pub enum Fold {
     Group(usize),
 }
 
-/// The parsed Markdown of every row that is a reply, `None` for the other rows. It is kept for the whole
-/// session, because the list has to know the height of replies outside the screen too.
-type Replies = Rc<RefCell<Vec<Option<Entity<TextViewState>>>>>;
-
 pub struct SessionPage {
     pub app: Entity<AppState>,
     composer: Entity<Composer>,
-    pub list: ListState,
-    /// The session and the rows the list knows.
+    /// The session on screen.
     session: Option<String>,
-    rows: Vec<Row>,
-    replies: Replies,
-    is_working: bool,
-    open: HashSet<Fold>,
-    /// The entry of an ending that happened while the user was looking.
-    pub new_ending: Option<usize>,
+    /// Every session that was on screen, by its id.
+    chats: HashMap<String, Chat>,
+    pub(super) find: Option<Find>,
 }
 
 impl SessionPage {
     pub fn new(
         app: Entity<AppState>,
         composer: Entity<Composer>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        let replies = Replies::default();
-        Self {
-            app,
-            composer,
-            list: empty_list(&replies),
-            session: None,
-            rows: Vec::new(),
-            replies,
-            is_working: false,
-            open: HashSet::new(),
-            new_ending: None,
-        }
-    }
-
-    /// Tells the list which rows changed.
-    fn follow_session(&mut self, cx: &mut Context<Self>) {
-        let app = self.app.read(cx);
-        if app.current != self.session {
-            self.session = app.current.clone();
-            self.replies = Replies::default();
-            self.list = empty_list(&self.replies);
-            self.rows.clear();
-            self.open.clear();
-            self.is_working = false;
-            self.new_ending = None;
-        }
-        let Some(session) = app.session() else { return };
-
-        let rows = session.rows();
-        let same = self.rows.iter().zip(&rows).take_while(|(old, new)| old == new).count();
-        // The last row can be a reply that still grows.
-        let first_change = same.min(rows.len().saturating_sub(1));
-        let texts: Vec<_> =
-            rows[first_change..].iter().map(|row| reply_text(row, &session.entries)).collect();
-        if same < self.rows.len().max(rows.len()) {
-            self.list.splice(same..self.rows.len(), rows.len() - same);
-            // Without this, the list measures new rows only when they come near the screen.
-            self.list.remeasure_items(same..rows.len());
-            self.rows = rows;
-        }
-
-        let was_working = mem::replace(&mut self.is_working, session.is_working());
-        match (was_working, self.is_working) {
-            // The user sent a message and wants to see the answer, also after scrolling up.
-            (false, true) => self.list.set_follow_mode(FollowMode::Tail),
-            (true, false) => self.new_ending = session.entries.len().checked_sub(1),
-            _ => {}
-        }
-        self.parse_replies(same, first_change, texts, cx);
-    }
-
-    /// Takes in the reply texts of the rows from `first` on. The rows before `same` keep what is parsed.
-    fn parse_replies(
-        &mut self,
-        same: usize,
-        first: usize,
-        texts: Vec<Option<String>>,
-        cx: &mut Context<Self>,
-    ) {
-        let mut replies = self.replies.borrow_mut();
-        replies.truncate(same);
-        for (row, text) in (first..).zip(texts) {
-            match (replies.get(row), text) {
-                (Some(Some(reply)), Some(text)) => reply.update(cx, |reply, cx| reply.set_text(&text, cx)),
-                (Some(_), _) => {}
-                (None, text) => replies.push(text.map(|text| {
-                    let reply = cx.new(|cx| TextViewState::markdown(&text, cx));
-                    cx.observe(&reply, |_, _, cx| cx.notify()).detach();
-                    reply
-                })),
+        cx.subscribe_in(&app, window, |page, _, event, window, cx| {
+            if *event == AppEvent::FindInSession {
+                page.open_find(window, cx);
             }
+        })
+        .detach();
+        Self { app, composer, session: None, chats: HashMap::new(), find: None }
+    }
+
+    /// What the find bar says, such as `2 of 5`. `None` if it is closed.
+    pub fn find_count(&self, cx: &App) -> Option<String> {
+        Some(self.find.as_ref()?.bar.read(cx).count().to_owned())
+    }
+
+    pub fn chat(&self) -> Option<&Chat> {
+        self.chats.get(self.session.as_ref()?)
+    }
+
+    pub(super) fn chat_mut(&mut self) -> Option<&mut Chat> {
+        self.chats.get_mut(self.session.as_ref()?)
+    }
+
+    /// Takes over what is new in the session on screen.
+    fn follow_session(&mut self, cx: &mut Context<Self>) {
+        let current = self.app.read(cx).current.clone();
+        let was_shown = current == self.session;
+        if !was_shown {
+            self.close_find(cx);
+            self.session = current;
         }
+        let Some(id) = &self.session else { return };
+        let chat = self.chats.entry(id.clone()).or_insert_with(Chat::new);
+        let Some(changes) = self.app.read(cx).session().map(|session| chat.changes(session)) else { return };
+        if let Some(find) = &mut self.find {
+            find.is_stale |= !changes.is_empty();
+        }
+        chat.take(changes, was_shown, cx);
+        self.renew_matches(cx);
+    }
+
+    /// A text was parsed, so its height and the matches in it may be others.
+    pub(super) fn on_text_change(&mut self, _: Entity<TextViewState>, cx: &mut Context<Self>) {
+        if let Some(find) = &mut self.find {
+            find.is_stale = true;
+        }
+        cx.notify();
     }
 
     pub fn is_open(&self, fold: Fold) -> bool {
-        self.open.contains(&fold)
+        self.chat().is_some_and(|chat| chat.open.contains(&fold))
     }
 
     pub fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat_mut() else { return };
         // The row under the mouse must stay there, not move up by what it opens.
-        self.list.pause_following_tail();
-        if !self.open.remove(&fold) {
-            self.open.insert(fold);
+        chat.list.pause_following_tail();
+        if !chat.open.remove(&fold) {
+            chat.open.insert(fold);
         }
         cx.notify();
+    }
+
+    /// Whether this ending happened while the user was looking.
+    pub fn is_new_ending(&self, entry: usize) -> bool {
+        self.chat().is_some_and(|chat| chat.new_ending == Some(entry))
+    }
+
+    fn scroll(&mut self, to: &ScrollChat, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text_field_needs(to, window, cx) {
+            return cx.propagate();
+        }
+        let Some(chat) = self.chat() else { return };
+        // One line of the last page stays, to go on reading there.
+        let page = (chat.list.viewport_bounds().size.height - px(2.0 * FADE)).max(px(0.0));
+        match to {
+            ScrollChat::PageUp => chat.list.scroll_by(-page),
+            ScrollChat::PageDown => chat.list.scroll_by(page),
+            ScrollChat::Top => chat.list.scroll_to(ListOffset::default()),
+            ScrollChat::Bottom => chat.go_to_end(),
+        }
+        cx.notify();
+    }
+
+    /// In a text with several lines these keys move the cursor. Home and End do so in one line too,
+    /// but not on a Mac.
+    fn text_field_needs(&self, key: &ScrollChat, window: &Window, cx: &Context<Self>) -> bool {
+        let find = self.find.as_ref().filter(|find| find.bar.read(cx).is_focused(window, cx));
+        let text = match find {
+            Some(find) => find.bar.read(cx).query(cx),
+            None => self.composer.read(cx).text(cx).to_string(),
+        };
+        let is_in_line = matches!(key, ScrollChat::Top | ScrollChat::Bottom);
+        text.contains('\n') || (is_in_line && !cfg!(target_os = "macos") && !text.is_empty())
     }
 
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
@@ -225,12 +225,65 @@ impl SessionPage {
             }))
     }
 
-    fn messages(&self, cx: &mut Context<Self>) -> Div {
-        let rows = list(self.list.clone(), cx.processor(Self::row)).size_full().py(px(8.0));
+    fn messages(&self, chat: &Chat, cx: &mut Context<Self>) -> Div {
+        let rows = list(chat.list.clone(), cx.processor(Self::row)).size_full().py(px(FADE));
         // The id keeps what belongs to a row, such as parsed Markdown, apart between sessions.
         let id = SharedString::from(self.session.clone().unwrap_or_default());
         let messages = div().id(id).size_full().child(rows);
-        div().relative().flex_1().min_h_0().child(messages).vertical_scrollbar(&self.list)
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(messages)
+            .child(fade(180.0, cx).top_0())
+            .child(fade(0.0, cx).bottom_0())
+            .children(self.jump_button(chat, cx))
+            .vertical_scrollbar(&chat.list)
+    }
+
+    /// Goes to the latest message. It says what came while the user was reading further up.
+    fn jump_button(&self, chat: &Chat, cx: &mut Context<Self>) -> Option<Div> {
+        if chat.is_at_end() {
+            return None;
+        }
+        let news = self.app.read(cx).session().and_then(|session| chat.news(session));
+        let colors = colors(cx);
+        let hovered = colors.group;
+        let button = div()
+            .id("jump-to-latest")
+            .flex()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .h(px(34.0))
+            .min_w(px(34.0))
+            .rounded(radius::PILL)
+            .border_1()
+            .border_color(colors.line)
+            .bg(colors.sheet)
+            .shadow(low_shadow())
+            .text_caption()
+            .font_weight(FontWeight::MEDIUM)
+            .occlude()
+            .cursor_pointer()
+            .hover(move |button| button.bg(hovered))
+            .when(news.is_some(), |button| button.px(px(12.0)))
+            .child(icon(IconName::ArrowDown, 15.0, colors.ink))
+            .children(news)
+            .tooltip(|window, cx| Tooltip::new("Jump to latest").build(window, cx))
+            .on_click(cx.listener(|page, _, _, cx| {
+                if let Some(chat) = page.chat() {
+                    chat.go_to_end();
+                }
+                cx.notify();
+            }));
+        // A bar over the whole width would keep the mouse from the text beside the button.
+        Some(div().absolute().bottom(px(10.0)).left_1_2().ml(px(-17.0)).child(button))
+    }
+
+    fn find_bar(&self) -> Option<Div> {
+        let bar = self.find.as_ref()?.bar.clone();
+        Some(div().flex().flex_none().justify_end().px(px(16.0)).pb(px(4.0)).child(bar))
     }
 
     fn row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -240,81 +293,49 @@ impl SessionPage {
     }
 
     fn row_content(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let row = self.rows.get(index)?.clone();
+        let chat = self.chat()?;
+        let row = chat.rows.get(index)?.clone();
         let session = self.app.read(cx).session()?;
         Some(match row {
-            Row::Thinking => {
-                let task = session.task.as_ref()?;
-                thinking_row(task.waiting_since, task.retry.as_ref(), Instant::now(), cx).into_any_element()
-            }
+            Row::Thinking => thinking_row(session.task.as_ref()?, Instant::now(), cx).into_any_element(),
             Row::Commands(range) => {
                 let commands = session.entries.get(range.clone())?.to_vec();
                 group_row(self, range.start, &commands, cx).into_any_element()
             }
             Row::Entry(entry) => match session.entries.get(entry)?.clone() {
-                Entry::User(text) => user_bubble(text, cx).into_any_element(),
-                Entry::Reply(_) => reply(self.replies.borrow().get(index)?.as_ref()?).into_any_element(),
-                Entry::Command(command) => command_row(self, entry, &command, cx).into_any_element(),
+                Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
+                Entry::Reply(_) => reply(&chat.text(index)?).into_any_element(),
+                Entry::Command(command) => {
+                    let row = command_row(self, entry, &command, cx);
+                    self.marked(entry, row, cx).into_any_element()
+                }
                 Entry::Ending(ending) => ending_row(self, entry, &ending, cx).into_any_element(),
             },
         })
     }
 }
 
-/// Measures every row, not only those near the screen. A row it does not know counts as empty, and then
-/// scrolling jumps and the scroll bar is wrong.
-fn empty_list(replies: &Replies) -> ListState {
-    let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all();
-    let replies = replies.clone();
-    // A long reply is parsed in the background. Until then its height is not final.
-    list.set_item_measurement_readiness(move |row, cx| {
-        let replies = replies.borrow();
-        replies.get(row).and_then(Option::as_ref).is_none_or(|reply| !reply.read(cx).is_parsing())
-    });
-    list.set_follow_mode(FollowMode::Tail);
-    list
-}
-
-fn user_bubble(text: String, cx: &Context<SessionPage>) -> Div {
-    let bubble = div()
-        .min_w_0()
-        .max_w(px(576.0))
-        .px(px(16.0))
-        .py(px(10.0))
-        .rounded(px(18.0))
-        .bg(colors(cx).fill)
-        .text_size(scaled(14.0))
-        .line_height(scaled(22.0))
-        .child(text);
-    div().flex().justify_end().w_full().child(bubble)
-}
-
-fn reply_text(row: &Row, entries: &[Entry]) -> Option<String> {
-    match row {
-        Row::Entry(entry) => match entries.get(*entry)? {
-            Entry::Reply(text) => Some(text.clone()),
-            _ => None,
-        },
-        _ => None,
-    }
-}
-
-/// Markdown from the AI. New words fade in.
-fn reply(markdown: &Entity<TextViewState>) -> Div {
-    let markdown = TextView::new(markdown).selectable(true).stream_fade(true);
-    div().w_full().text_reading().child(markdown)
+/// Covers the text at one edge more and more. It has no id, so the mouse goes through.
+fn fade(angle: f32, cx: &Context<SessionPage>) -> Div {
+    let sheet = colors(cx).sheet;
+    let gradient =
+        linear_gradient(angle, linear_color_stop(sheet, 0.0), linear_color_stop(sheet.opacity(0.0), 1.0));
+    div().absolute().left_0().right_0().h(px(FADE)).bg(gradient)
 }
 
 impl Render for SessionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_session(cx);
         let composer = div().w_full().max_w(px(WIDTH)).child(self.composer.clone());
+        let messages = self.chat().map(|chat| self.messages(chat, cx));
         div()
             .flex()
             .flex_col()
             .size_full()
+            .on_action(cx.listener(Self::scroll))
             .child(self.header(window, cx))
-            .child(self.messages(cx))
-            .child(div().flex().flex_none().justify_center().px(px(16.0)).pt(px(8.0)).child(composer))
+            .children(self.find_bar())
+            .children(messages)
+            .child(div().flex().flex_none().justify_center().px(px(16.0)).child(composer))
     }
 }

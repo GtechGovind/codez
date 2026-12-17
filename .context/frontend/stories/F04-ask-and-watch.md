@@ -26,6 +26,12 @@
 - **AC8** In the empty composer, the up arrow brings back my last messages, and the down arrow goes back.
 - **AC9** In a narrow session, whole parts of the bar are left out (effort text, then meter text), never half a word.
 - **AC10** The folder pill always shows the name of the folder. The middle of a long path is left out, and the tooltip has all of it.
+- **AC11** While the task runs and nothing else moves, a row says so: "Thinking", or "Writing a command, 2.1k characters".
+- **AC12** When I read further up, a round button goes to the latest message. It says "New text" or "Answer ready" if something came.
+- **AC13** Each session keeps my place. A session I open for the first time starts at the bottom.
+- **AC14** Code has colours, its language and a copy button. Diffs have red and green lines.
+- **AC15** A selection can go over several messages, mine included.
+- **AC16** ⌘ F or Ctrl F finds text in my messages, the replies and the commands.
 
 ## Test cases
 
@@ -42,8 +48,15 @@
 | 9 | 8 | Up, up, down, down | Last, older, last, empty | `the_up_arrow_brings_back_messages`, `arrows_bring_back_sent_messages` |
 | 10 | 9 | Open the output pane in a narrow window | No part is cut | `a_narrow_bar_leaves_out_whole_parts` |
 | 11 | 10 | Pick a deep folder | `~/…/acme/api` | `the_middle_gives_way_first` |
+| 12 | 11 | The AI writes a long command, or is quiet after a text | The row shows | `progress_shows_while_a_command_is_written`, `a_quiet_reply_shows_that_we_wait` |
+| 13 | 12 | Scroll up, new text comes, the task ends | "New text", then "Answer ready" | `the_button_says_what_is_new` |
+| 14 | 13 | Scroll up, switch the session and back | The same place | `each_session_keeps_its_place` |
+| 15 | 14 | Code in 17 languages, and a patch | Colours in light and dark | `common_languages_have_colours`, `a_diff_has_red_and_green_lines` |
+| 16 | 14 | Click the copy button of a code block | The code is copied | manual |
+| 17 | 15 | Drag from my message into the reply and back | Both are selected, in order | manual |
+| 18 | 16 | Find text, then Enter, Shift+Enter, Esc | Goes to each match, then closes | `finding_goes_to_messages_and_commands` |
 
-**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `composer.rs`), `frontend/src/bridge.rs`
+**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/bridge.rs`
 
 **Status:** Done, manual checks left
 
@@ -53,3 +66,7 @@ while a task runs.
 
 **Result (17 Dec 2026, macOS):** TC7 and TC9 to TC11 pass. TC8 was seen in a picture of the window.
 Attaching files is hidden. Effort is in [F8](F08-pick-a-model.md).
+
+**Result (17 Dec 2026, macOS):** TC6 and TC12 to TC15 and TC18 pass. TC16 and TC17 were checked off screen in the real
+workspace. In nested lists, the first item is 4 px closer to its parent than the others are to each
+other: GPUI Kit has no setting for this.

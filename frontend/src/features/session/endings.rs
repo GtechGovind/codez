@@ -38,7 +38,7 @@ pub fn ending_row(
 fn done_pill(page: &SessionPage, entry: usize, summary: String, cx: &mut Context<SessionPage>) -> AnyElement {
     let colors = colors(cx).clone();
     // It pops in once, when the task ends in front of the user.
-    let is_new = page.new_ending == Some(entry);
+    let is_new = page.is_new_ending(entry);
     let check = match is_new {
         true => drawn_check(("done-check", entry), 14.0, colors.done, motion::payoff()).into_any_element(),
         false => icon(IconName::Check, 14.0, colors.done).into_any_element(),
@@ -92,7 +92,7 @@ fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Contex
         .text_size(scaled(14.0))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .child(detail)
-        .when(is_last, |text| text.child(ways_out(cx)));
+        .when(is_last, |text| text.child(ways_out(failure, cx)));
     div()
         .flex()
         .w_full()
@@ -104,7 +104,7 @@ fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Contex
         .child(text)
 }
 
-fn ways_out(cx: &mut Context<SessionPage>) -> Div {
+fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
     let switch_model = cx.listener(|page: &mut SessionPage, _: &ClickEvent, _, cx| {
         page.app.update(cx, |app, cx| app.toggle_overlay(Overlay::ModelPicker, cx));
     });
@@ -112,13 +112,13 @@ fn ways_out(cx: &mut Context<SessionPage>) -> Div {
         page.app.update(cx, |app, cx| app.show(Route::Settings, cx));
     });
     let button = |id: &'static str, label: &'static str, style| Button::new(id, label, style).small();
-    div()
-        .flex()
-        .flex_wrap()
-        .items_center()
-        .gap(px(8.0))
-        .pt(px(8.0))
-        .child(continue_button("Try again", ButtonStyle::Primary, cx))
+    let row = div().flex().flex_wrap().items_center().gap(px(8.0)).pt(px(8.0));
+    // Trying again makes sense only with another model.
+    if failure == Failure::NoSuchModel {
+        let change = button("switch-model", "Change model", ButtonStyle::Primary).on_click(switch_model);
+        return row.child(change).child(continue_button("Try again", ButtonStyle::Secondary, cx));
+    }
+    row.child(continue_button("Try again", ButtonStyle::Primary, cx))
         .child(button("switch-model", "Switch model", ButtonStyle::Secondary).on_click(switch_model))
         .child(button("open-settings", "Open Settings", ButtonStyle::Link).on_click(open_settings))
 }
