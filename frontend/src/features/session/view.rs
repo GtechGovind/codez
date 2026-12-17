@@ -43,8 +43,10 @@ const LONGEST_PATH: usize = 44;
 /// A row the user can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Fold {
-    /// The output of the command at this entry.
+    /// The command at this entry, with its output.
     Output(usize),
+    /// All lines of the code of that command.
+    Code(usize),
     /// The commands from this entry on.
     Group(usize),
 }
