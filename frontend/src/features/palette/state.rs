@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+use codez_backend::domain::{SearchHit, SessionInfo};
+
 use crate::actions::{Shortcut, UserAction, shortcut_of};
 
 const ACTIONS: [UserAction; 6] = [
@@ -12,39 +14,88 @@ const ACTIONS: [UserAction; 6] = [
     UserAction::EditTranscript,
     UserAction::OpenSettings,
 ];
+/// One letter is in nearly every session.
+const LEAST_LETTERS: usize = 2;
+/// Nobody reads more. Another word finds the rest.
+const MOST_SESSIONS: usize = 20;
 
 #[derive(Clone)]
 pub enum Item {
     Action(&'static Shortcut),
     /// Start a session in this folder.
     StartIn(PathBuf),
+    OpenSession(Session),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Session {
+    pub id: String,
+    pub title: String,
+    pub folder: PathBuf,
+    /// The words around the match, if it is in a message.
+    pub snippet: String,
 }
 
 pub struct PaletteState {
     items: Vec<Item>,
     selected: usize,
-    is_searching: bool,
+    /// What to search the messages of all sessions for.
+    search: Option<String>,
 }
 
 impl PaletteState {
     /// The first item is selected. Without text, the items are all actions.
-    pub fn for_text(text: &str) -> Self {
+    /// The sessions whose title fits come last. Those where a message fits are added later.
+    pub fn for_text(text: &str, sessions: &[SessionInfo]) -> Self {
         // "Copy as path" in Windows puts quotes around a path.
         let text = text.trim().trim_matches('"');
         let folder = folder(text).map(Item::StartIn);
+        let search = (text.chars().count() >= LEAST_LETTERS && folder.is_none()).then(|| text.to_owned());
+        let sessions = sessions.iter().filter(|session| search.is_some() && has_words(&session.title, text));
+        let sessions = sessions.take(MOST_SESSIONS).map(|info| Item::OpenSession(Session::of(info, "")));
         Self {
-            items: folder.into_iter().chain(actions(text).map(Item::Action)).collect(),
+            items: folder.into_iter().chain(actions(text).map(Item::Action)).chain(sessions).collect(),
             selected: 0,
-            is_searching: !text.is_empty(),
+            search,
         }
+    }
+
+    /// Adds the sessions the backend found. The selected item stays the same.
+    pub fn add_hits(&mut self, hits: &[SearchHit], sessions: &[SessionInfo]) {
+        self.search = None;
+        let mut room = MOST_SESSIONS - self.sessions().count();
+        for hit in hits {
+            let Some(info) = sessions.iter().find(|session| session.id == hit.session_id) else { continue };
+            let found = Session::of(info, &hit.snippet);
+            let shown = self.items.iter_mut().find_map(|item| match item {
+                Item::OpenSession(session) if session.id == found.id => Some(session),
+                _ => None,
+            });
+            match shown {
+                Some(session) => *session = found,
+                None if room > 0 => {
+                    self.items.push(Item::OpenSession(found));
+                    room -= 1;
+                }
+                None => {}
+            }
+        }
+    }
+
+    /// The text to call [`Self::add_hits`] for. `None` if it is too short, or if that has been done.
+    pub fn search(&self) -> Option<&str> {
+        self.search.as_deref()
+    }
+
+    pub fn sessions(&self) -> impl Iterator<Item = &Session> {
+        self.items.iter().filter_map(|item| match item {
+            Item::OpenSession(session) => Some(session),
+            _ => None,
+        })
     }
 
     pub fn items(&self) -> &[Item] {
         &self.items
-    }
-
-    pub fn is_searching(&self) -> bool {
-        self.is_searching
     }
 
     pub fn selected(&self) -> usize {
@@ -70,13 +121,21 @@ impl PaletteState {
     }
 }
 
+impl Session {
+    fn of(info: &SessionInfo, snippet: &str) -> Self {
+        let (id, title, folder) = (info.id.clone(), info.title.clone(), info.folder.clone());
+        Self { id, title, folder, snippet: snippet.into() }
+    }
+}
+
 /// The actions whose label has every typed word.
 fn actions(text: &str) -> impl Iterator<Item = &'static Shortcut> {
+    ACTIONS.into_iter().filter_map(shortcut_of).filter(move |shortcut| has_words(shortcut.label, text))
+}
+
+fn has_words(text: &str, words: &str) -> bool {
     let text = text.to_lowercase();
-    ACTIONS.into_iter().filter_map(shortcut_of).filter(move |shortcut| {
-        let label = shortcut.label.to_lowercase();
-        text.split_whitespace().all(|word| label.contains(word))
-    })
+    words.to_lowercase().split_whitespace().all(|word| text.contains(word))
 }
 
 fn folder(text: &str) -> Option<PathBuf> {

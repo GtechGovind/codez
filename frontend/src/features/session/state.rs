@@ -2,10 +2,13 @@
 
 use std::{
     ops::Range,
+    path::Path,
     time::{Duration, Instant},
 };
 
 use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage, title_of};
+
+use super::follow_ups::follow_ups;
 
 pub struct SessionState {
     pub info: SessionInfo,
@@ -14,6 +17,8 @@ pub struct SessionState {
     pub task: Option<RunningTask>,
     /// The messages of the transcript, as of the last time the session was opened.
     pub messages: Vec<Message>,
+    /// What the user may want next, after a finished task.
+    follow_ups: Vec<&'static str>,
 }
 
 /// One row in a session.
@@ -110,6 +115,7 @@ impl SessionState {
             info: details.info,
             task: None,
             messages: details.messages,
+            follow_ups: Vec::new(),
         }
     }
 
@@ -129,6 +135,7 @@ impl SessionState {
             command_characters: 0,
         });
         self.entries.push(Entry::User(text.into()));
+        self.follow_ups.clear();
     }
 
     pub fn apply(&mut self, event: Event, now: Instant) {
@@ -169,6 +176,8 @@ impl SessionState {
             }
             Event::Done { .. } => {
                 let ending = self.done(now);
+                let first = self.task.as_ref().map_or(0, |task| task.first_entry);
+                self.follow_ups = follow_ups(&self.entries[first..], is_in_git(&self.info.folder));
                 self.end(ending);
             }
             Event::Stopped => {
@@ -230,10 +239,16 @@ impl SessionState {
 
     /// The last message of the user, to send it again.
     pub fn last_message(&self) -> Option<&str> {
-        self.entries.iter().rev().find_map(|entry| match entry {
+        self.sent_message(0)
+    }
+
+    /// A message of the user, counted from the last one, which is 0.
+    pub fn sent_message(&self, back: usize) -> Option<&str> {
+        let mut sent = self.entries.iter().rev().filter_map(|entry| match entry {
             Entry::User(text) => Some(text.as_str()),
             _ => None,
-        })
+        });
+        sent.nth(back)
     }
 
     /// The last reply before an entry. This is what the copy button of an ending copies.
@@ -244,12 +259,9 @@ impl SessionState {
         })
     }
 
-    /// What the user may want next. Fixed texts, so they cost nothing.
-    pub fn follow_ups(&self) -> &'static [&'static str] {
-        match self.status() {
-            Status::Done => &["Commit with a good message", "Add a test for this", "Explain the change"],
-            _ => &[],
-        }
+    /// What the user may want next. Empty unless a task has just finished.
+    pub fn follow_ups(&self) -> &[&'static str] {
+        &self.follow_ups
     }
 
     pub fn rows(&self) -> Vec<Row> {
@@ -337,6 +349,10 @@ fn without_notes(text: &str) -> &str {
         }
         text = text[..start].trim_end();
     }
+}
+
+fn is_in_git(folder: &Path) -> bool {
+    folder.ancestors().any(|folder| folder.join(".git").exists())
 }
 
 fn entries_of(messages: &[Message]) -> Vec<Entry> {

@@ -11,6 +11,7 @@ pub mod bridge;
 pub mod features;
 pub mod models;
 pub mod ollama;
+pub mod paths;
 pub mod platform;
 pub mod preferences;
 pub mod theme;

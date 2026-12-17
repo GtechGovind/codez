@@ -40,6 +40,7 @@ Codez/
    │  ├─ assets.rs            the fonts and icons inside the program
    │  ├─ preferences.rs       what only the window remembers (theme, panes, size): window.json
    │  ├─ models.rs            the providers and models the window knows by name
+   │  ├─ paths.rs             short paths, for little room
    │  ├─ ollama.rs            asks a local Ollama which models it has
    │  ├─ app.rs               AppState: Backend, settings, session list, current route
    │  ├─ bridge.rs            runs Backend calls on tokio; feeds Events into GPUI with cx.spawn
@@ -68,7 +69,9 @@ Codez/
    │  │  │  ├─ view.rs        header and message list (virtual)
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ words.rs       texts and times
-   │  │  │  ├─ composer.rs    input, model pill, Send/Stop, follow-up chips
+   │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
+   │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
+   │  │  │  ├─ follow_ups.rs, recall.rs   what to send next, earlier messages
    │  │  │  └─ context/       ring, details popover, warning
    │  │  ├─ output/           output pane and All commands                                 F5
    │  │  ├─ model_picker/                                                                  F8

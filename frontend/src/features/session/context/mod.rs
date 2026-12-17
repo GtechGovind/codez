@@ -14,7 +14,7 @@ use crate::{
         TextStyles, colors, motion, radius,
         tokens::{high_shadow, scaled},
     },
-    ui::{self, Button, ButtonStyle, IconName, Part, coming_soon},
+    ui::{self, Button, ButtonStyle, IconName, Part},
 };
 use state::{
     ContextFill, Kind, Warnings, cost_text, is_high, percent_text, split_by_kind, summary, tokens_text,
@@ -25,6 +25,8 @@ use state::{
 pub struct ContextMeter {
     app: Entity<AppState>,
     ring: RingMove,
+    /// Leaves out what the ring tells already.
+    is_short: bool,
 }
 
 /// The ring moves from one share to the next. Each move has a number, so that it plays once.
@@ -38,7 +40,13 @@ struct RingMove {
 impl ContextMeter {
     pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, ring: RingMove::default() }
+        Self { app, ring: RingMove::default(), is_short: false }
+    }
+
+    /// For a narrow composer.
+    pub fn set_short(&mut self, is_short: bool, cx: &mut Context<Self>) {
+        self.is_short = is_short;
+        cx.notify();
     }
 
     fn move_ring(&mut self, share: f32) {
@@ -55,7 +63,7 @@ impl Render for ContextMeter {
         let Some(session) = state.session() else { return div().into_any_element() };
         let fill = ContextFill::new(&session.info.usage, state.model());
         self.move_ring(fill.share().unwrap_or_default());
-        let content = meter(session, fill, self.ring, cx);
+        let content = meter(session, fill, self.ring, self.is_short, cx);
         Popover::new("context")
             .anchor(Anchor::BottomRight)
             .offset(px(8.0))
@@ -105,7 +113,7 @@ impl RenderOnce for MeterButton {
     }
 }
 
-fn meter(session: &SessionState, fill: ContextFill, ring: RingMove, cx: &App) -> Div {
+fn meter(session: &SessionState, fill: ContextFill, ring: RingMove, is_short: bool, cx: &App) -> Div {
     let colors = colors(cx);
     let (ink, amber, track) = (colors.ink, colors.working, colors.line);
     let RingMove { number, from, to } = ring;
@@ -113,10 +121,13 @@ fn meter(session: &SessionState, fill: ContextFill, ring: RingMove, cx: &App) ->
         let share = from + (to - from) * t;
         ring.child(ui::context_ring(share, if is_high(share) { amber } else { ink }, track))
     });
-    div()
-        .text_color(colors.secondary)
-        .children(fill.window.map(|_| ring))
-        .child(summary(&fill, session.info.usage.cost_usd))
+    let text = match (is_short, fill.window) {
+        // The details still have the numbers.
+        (true, Some(_)) => None,
+        (true, None) => Some(summary(&fill, None)),
+        (false, _) => Some(summary(&fill, session.info.usage.cost_usd)),
+    };
+    div().text_color(colors.secondary).children(fill.window.map(|_| ring)).children(text)
 }
 
 fn bar(split: &[(Kind, u64)], window: u64, height: f32, cx: &App) -> impl IntoElement + use<> {
@@ -151,13 +162,6 @@ fn details(app: &Entity<AppState>, cx: &App) -> AnyElement {
         .justify_between()
         .child("This session")
         .children(usage.cost_usd.map(|cost| value(cost_text(cost))));
-    let summarize = div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .text_color(colors.secondary)
-        .child(ui::later_badge(cx))
-        .child("Auto-summarize old turns at 90%");
 
     div()
         .relative()
@@ -178,8 +182,7 @@ fn details(app: &Entity<AppState>, cx: &App) -> AnyElement {
         .child(legend(&split, cx))
         .child(div().h(px(1.0)).bg(colors.line))
         .child(div().flex().flex_col().gap(px(4.0)).child(cost).child(totals(usage)))
-        .child(detail_actions(app))
-        .child(coming_soon("summarize-later", summarize))
+        .child(div().flex().child(edit_button(app)))
         .with_animation("context-details", motion::standard(), |card, t| {
             card.opacity(t).top(px(4.0 * (1.0 - t)))
         })
@@ -226,13 +229,11 @@ fn value(text: String) -> Div {
     div().flex_none().font_weight(FontWeight::MEDIUM).child(text)
 }
 
-fn detail_actions(app: &Entity<AppState>) -> Div {
+fn edit_button(app: &Entity<AppState>) -> Button {
     let app = app.clone();
-    let trim = Button::new("trim-output", "Trim command output", ButtonStyle::Secondary).small();
-    let edit = Button::new("edit-transcript", "Edit transcript", ButtonStyle::Secondary)
+    Button::new("edit-transcript", "Edit transcript", ButtonStyle::Secondary)
         .small()
-        .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Transcript, cx)));
-    div().flex().gap(px(6.0)).child(coming_soon("trim-output-later", trim)).child(edit)
+        .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Transcript, cx)))
 }
 
 /// The line above the composer when the context is nearly full. Empty otherwise.
@@ -260,10 +261,9 @@ impl Render for ContextWarning {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some((session, share)) = self.nearly_full(cx) else { return div().into_any_element() };
         let text = format!(
-            "{} of the context is used. Trim long command output or start a fresh session from here.",
+            "{} of the context is used. Start a new session soon, so that the AI has room to work.",
             percent_text(share)
         );
-        let trim = Button::new("trim", "Trim", ButtonStyle::Link);
         let new_session = Button::new("new-session", "New session", ButtonStyle::Link)
             .on_click(cx.listener(|warning, _, _, cx| warning.app.update(cx, |app, cx| app.new_session(cx))));
         let close = ui::round_button("close-warning", IconName::X, cx).size(px(28.0)).on_click(cx.listener(
@@ -287,7 +287,6 @@ impl Render for ContextWarning {
             .text_ui()
             .child(div().flex().flex_none().items_center().h(px(28.0)).child(ring))
             .child(div().flex_1().min_w(px(200.0)).py(px(4.0)).child(text))
-            .child(coming_soon("trim-later", trim).flex_none())
             .child(new_session)
             .child(close)
             .with_animation("context-warning", motion::gentle(), |warning, t| warning.opacity(t))

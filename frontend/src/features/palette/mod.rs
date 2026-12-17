@@ -2,8 +2,10 @@
 
 pub mod state;
 
+use std::time::Duration;
+
 use gpui_kit::{
-    AnimationExt, App, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window, black,
+    AnimationExt, App, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Task, Window, black,
     component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp},
     deferred, div,
     prelude::*,
@@ -12,15 +14,17 @@ use gpui_kit::{
 
 use crate::{
     actions::UserAction,
-    app::{AppState, Overlay},
+    app::{AppState, Overlay, folder_name},
     theme::{TextStyles, colors, motion, radius, tokens},
-    ui::{self, IconName, icon},
+    ui::{IconName, icon},
 };
-use state::{Item, PaletteState};
+use state::{Item, PaletteState, Session};
 
 const WIDTH: f32 = 640.0;
 /// How far the card rises while it opens.
 const RISE: f32 = 4.0;
+/// The messages are searched only after a short pause in typing.
+const TYPING_PAUSE: Duration = Duration::from_millis(200);
 
 pub struct Palette {
     app: Entity<AppState>,
@@ -28,29 +32,58 @@ pub struct Palette {
     state: PaletteState,
     is_open: bool,
     scroll: ScrollHandle,
+    /// The search in the messages. A new one ends the one before.
+    search: Task<()>,
 }
 
 impl Palette {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Search actions, or type a folder path"));
+        let input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Search actions and sessions, or type a folder path")
+        });
         cx.observe_in(&app, window, Self::follow_app).detach();
         cx.subscribe(&input, |palette, input, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
-                palette.state = PaletteState::for_text(&input.read(cx).value());
-                cx.notify();
+                palette.show_text(&input.read(cx).value(), cx);
             }
         })
         .detach();
-        Self { app, input, state: PaletteState::for_text(""), is_open: false, scroll: ScrollHandle::new() }
+        Self {
+            app,
+            input,
+            state: PaletteState::for_text("", &[]),
+            is_open: false,
+            scroll: ScrollHandle::new(),
+            search: Task::ready(()),
+        }
+    }
+
+    fn show_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.state = PaletteState::for_text(text, &self.app.read(cx).sessions);
+        self.scroll.scroll_to_item(0);
+        cx.notify();
+        let Some(text) = self.state.search().map(str::to_owned) else {
+            self.search = Task::ready(());
+            return;
+        };
+        self.search = cx.spawn(async move |palette, cx| {
+            cx.background_executor().timer(TYPING_PAUSE).await;
+            let hits = palette.update(cx, |palette, cx| palette.app.read(cx).search_sessions(&text, cx));
+            let Ok(hits) = hits else { return };
+            let hits = hits.await;
+            let _ = palette.update(cx, |palette, cx| {
+                palette.state.add_hits(&hits, &palette.app.read(cx).sessions);
+                cx.notify();
+            });
+        });
     }
 
     /// Starts empty, with the cursor in the input, each time it opens.
     fn follow_app(&mut self, app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
         let is_open = app.read(cx).overlay == Some(Overlay::Palette);
         if is_open && !self.is_open {
-            self.state = PaletteState::for_text("");
             self.scroll = ScrollHandle::new();
+            self.show_text("", cx);
             self.input.update(cx, |input, cx| {
                 input.set_value("", window, cx);
                 input.focus(window, cx);
@@ -62,10 +95,22 @@ impl Palette {
 
     fn move_selection(&mut self, step: fn(&mut PaletteState), cx: &mut Context<Self>) {
         step(&mut self.state);
-        // The headings are the first child of the list.
-        self.scroll.scroll_to_item(self.state.selected() + 1);
+        // The first item shows its heading too.
+        let selected = self.state.selected();
+        self.scroll.scroll_to_item(if selected == 0 { 0 } else { selected + self.headings_before(selected) });
         cx.stop_propagation();
         cx.notify();
+    }
+
+    /// The headings are children of the list too.
+    fn headings_before(&self, index: usize) -> usize {
+        let first_session = self.first_session();
+        usize::from(first_session > 0) + usize::from(index >= first_session)
+    }
+
+    /// The sessions are the last items.
+    fn first_session(&self) -> usize {
+        self.state.items().len() - self.state.sessions().count()
     }
 
     fn hover(&mut self, index: usize, cx: &mut Context<Self>) {
@@ -82,6 +127,7 @@ impl Palette {
             match item {
                 Item::Action(shortcut) => app.run(shortcut.action, cx),
                 Item::StartIn(folder) => app.new_session_in(Some(folder), cx),
+                Item::OpenSession(session) => app.open_session(&session.id, cx),
             }
         });
     }
@@ -135,9 +181,20 @@ impl Palette {
     }
 
     fn list(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let rows: Vec<_> =
-            self.state.items().iter().enumerate().map(|(index, item)| self.row(index, item, cx)).collect();
-        let nothing = div().px(px(12.0)).py(px(10.0)).text_color(colors(cx).secondary);
+        let mut rows: Vec<_> = self
+            .state
+            .items()
+            .iter()
+            .enumerate()
+            .map(|(index, item)| self.row(index, item, cx).into_any_element())
+            .collect();
+        let sessions = rows.split_off(self.first_session());
+        let nothing = match self.state.search() {
+            Some(_) => "Searching the sessions…",
+            None => "Nothing fits",
+        };
+        let is_empty = rows.is_empty() && sessions.is_empty();
+        let nothing = div().px(px(12.0)).py(px(10.0)).text_color(colors(cx).secondary).child(nothing);
         div()
             .id("palette-list")
             .flex()
@@ -149,44 +206,37 @@ impl Palette {
             .px(px(6.0))
             .pt(px(8.0))
             .pb(px(6.0))
-            .child(self.headings(cx))
-            .when(rows.is_empty(), |list| list.child(nothing.child("No action fits")))
-            .children(rows)
-    }
-
-    fn headings(&self, cx: &App) -> impl IntoElement {
-        let sessions = heading("Sessions, titles and messages", cx).child(ui::later_badge(cx));
-        div()
-            .flex_none()
-            .when(self.state.is_searching(), |headings| {
-                headings.child(ui::coming_soon("search-sessions", sessions))
-            })
-            .child(heading("Actions", cx))
+            .when(is_empty, |list| list.child(nothing))
+            .when(!rows.is_empty(), |list| list.child(heading("Actions", cx)).children(rows))
+            .when(!sessions.is_empty(), |list| list.child(heading("Sessions", cx)).children(sessions))
     }
 
     fn row(&self, index: usize, item: &Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = colors(cx);
         let is_selected = index == self.state.selected();
-        let (text, quiet) = match is_selected {
-            true => (colors.on_accent, colors.on_accent.opacity(0.85)),
-            false => (colors.ink, colors.secondary),
-        };
         let (name, label, keys) = describe(item);
+        let snippet = match item {
+            Item::OpenSession(Session { snippet, .. }) if !snippet.is_empty() => Some(snippet.clone()),
+            _ => None,
+        };
         div()
             .id(index)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(12.0))
-            .h(px(40.0))
+            .h(px(if snippet.is_some() { 54.0 } else { 40.0 }))
             .px(px(12.0))
             .rounded(radius::ROW)
             .cursor_pointer()
-            .text_color(text)
-            .when(is_selected, |row| row.bg(colors.accent))
-            .child(icon(name, 16.0, text))
-            .child(div().flex_1().min_w_0().truncate().child(label))
-            .child(div().flex_none().text_caption().text_color(quiet).child(keys))
+            .when(is_selected, |row| row.bg(colors.fill))
+            .child(icon(name, 16.0, colors.ink))
+            .child(div().flex_1().min_w_0().child(div().truncate().child(label)).children(
+                snippet.map(|snippet| {
+                    div().truncate().text_caption().text_color(colors.secondary).child(snippet)
+                }),
+            ))
+            .child(div().flex_none().text_caption().text_color(colors.secondary).child(keys))
             // Not `on_hover`: an item that opens under a resting mouse must not be selected.
             .on_mouse_move(cx.listener(move |palette, _, _, cx| palette.hover(index, cx)))
             .on_click(cx.listener(move |palette, _, _, cx| {
@@ -196,7 +246,7 @@ impl Palette {
     }
 }
 
-/// The icon, the label and the keys of an item.
+/// The icon, the label, and what stands at the end of the row: the keys, or the folder.
 fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
     match item {
         Item::Action(shortcut) => {
@@ -204,6 +254,10 @@ fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
         }
         Item::StartIn(folder) => {
             (IconName::Folder, format!("Start a session in {}", folder.display()).into(), "".into())
+        }
+        Item::OpenSession(session) => {
+            let title = if session.title.is_empty() { "Untitled" } else { &session.title };
+            (IconName::MessageSquare, title.to_owned().into(), folder_name(&session.folder).into())
         }
     }
 }

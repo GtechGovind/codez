@@ -50,23 +50,24 @@ pub struct Choice {
     pub is_broken: bool,
 }
 
-/// The models that match `search`, in the order of their providers. If none has exactly that name, the
-/// last row offers to use `search` as a model name.
+const NOT_LISTED: &str = "not in the list";
+
+/// The models that match `search`, in the order of their providers. A name that is not among them is
+/// offered only if it tells its provider.
 pub fn choices(
     search: &str,
     current: &str,
     ollama_models: &[String],
     access: impl Fn(Provider) -> Access,
 ) -> Vec<Choice> {
+    let (current, _) = models::split_effort(current);
     let choice = |name: &str, label: &str, provider: Option<Provider>, note: &str| {
         let access = provider.map_or(Access::Ready, &access);
-        let provider = provider.map_or("", |provider| provider.name);
-        let mut details = vec![provider, access.problem().unwrap_or(note)];
-        details.retain(|detail| !detail.is_empty());
+        let provider = provider.map_or("Unknown provider", |provider| provider.name);
         Choice {
             name: name.into(),
             label: label.into(),
-            detail: details.join(" · "),
+            detail: format!("{provider} · {}", access.problem().unwrap_or(note)),
             is_current: name == current,
             is_broken: access != Access::Ready,
         }
@@ -81,16 +82,29 @@ pub fn choices(
         found.push(choice(&format!("ollama::{model}"), model, Some(OLLAMA), "runs on this computer, free"));
     }
     if !found.iter().any(|choice| choice.is_current) {
-        found.insert(0, choice(current, models::label(current), models::provider_of(current), ""));
+        found.insert(0, choice(current, models::label(current), models::provider_of(current), NOT_LISTED));
     }
 
-    let search = search.trim();
+    let (search, _) = models::split_effort(search.trim());
+    let is_listed = found.iter().any(|choice| choice.name == search);
     found.retain(|choice| matches(choice, search));
-    if !search.is_empty() && !found.iter().any(|choice| choice.name == search) {
-        let typed = choice(search, &format!("Use “{search}”"), models::provider_of(search), "");
-        found.push(Choice { is_broken: false, ..typed });
+    if !is_listed
+        && is_full_name(search, found.is_empty())
+        && let Some(provider) = models::provider_of(search)
+    {
+        let label = format!("Use the model name “{search}”");
+        found.push(choice(search, &label, Some(provider), NOT_LISTED));
     }
     found
+}
+
+/// Whether the search can be a model name, and not only words to find one. `groq::some-model` always is.
+fn is_full_name(search: &str, nothing_matches: bool) -> bool {
+    let is_one_word = !search.contains(char::is_whitespace);
+    match search.split_once("::") {
+        Some((_, model)) => is_one_word && !model.is_empty(),
+        None => is_one_word && nothing_matches,
+    }
 }
 
 /// Whether every word of the search is in the row.

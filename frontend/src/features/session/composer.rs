@@ -1,38 +1,48 @@
-//! Where the user writes: the text field, the model, and Send, which turns into Stop.
+//! Where the user writes: the text field, what to send next, and the bar with the controls.
+
+use std::collections::HashMap;
 
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, AnyView, App, ClickEvent, Context, Div, Entity, FontWeight, Stateful,
-    Transformation, Window, anchored,
-    component::{
-        input::{InputEvent, Textarea, TextareaState},
-        tooltip::Tooltip,
-    },
-    deferred, div, percentage,
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Pixels, Window,
+    component::input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
+    div,
     prelude::*,
     px,
 };
 
-use super::context::{ContextMeter, ContextWarning};
+use super::{
+    context::{ContextMeter, ContextWarning},
+    controls::Fit,
+    recall::{Arrow, recall},
+};
 use crate::{
-    app::{AppEvent, AppState, Overlay, Route, SessionState},
-    models,
-    platform::MAIN_KEY,
+    app::{AppEvent, AppState, Route, SessionState},
     theme::{
-        TextStyles, colors, motion, radius,
+        TextStyles, colors, radius,
         tokens::{low_shadow, scaled},
     },
-    ui::{IconName, coming_soon, icon, later_badge},
 };
 
 const MOST_LINES: usize = 12;
 
 pub struct Composer {
-    app: Entity<AppState>,
+    pub(super) app: Entity<AppState>,
     input: Entity<TextareaState>,
     placeholder: &'static str,
-    model_picker: AnyView,
-    meter: Entity<ContextMeter>,
+    /// The session the text is for. `None` on Home.
+    session: Option<String>,
+    /// The texts that are not sent yet, of the other sessions and Home.
+    drafts: HashMap<Option<String>, String>,
+    /// The sent message that an arrow key brought back, counted from the last one.
+    recalled: Option<usize>,
+    /// Enter was pressed while the task runs.
+    is_too_early: bool,
+    pub(super) model_picker: AnyView,
+    pub(super) meter: Entity<ContextMeter>,
     warning: Entity<ContextWarning>,
+    /// Where the controls are in the window, as of the last time they were drawn.
+    pub(super) bar: Bounds<Pixels>,
+    pub(super) fit: Fit,
 }
 
 impl Composer {
@@ -42,7 +52,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = placeholder(app.read(cx));
+        let placeholder = placeholder(app.read(cx), true);
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, MOST_LINES)
@@ -58,10 +68,17 @@ impl Composer {
         Self {
             meter: cx.new(|cx| ContextMeter::new(app.clone(), window, cx)),
             warning: cx.new(|cx| ContextWarning::new(app.clone(), window, cx)),
+            session: app.read(cx).current.clone(),
             app,
             input,
             placeholder,
+            drafts: HashMap::new(),
+            recalled: None,
+            is_too_early: false,
             model_picker,
+            bar: Bounds::default(),
+            // Until the bar is measured, right after it is drawn the first time.
+            fit: Fit { note: true, effort_text: true, meter_text: true },
         }
     }
 
@@ -84,55 +101,109 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The event can come before the news that another session is shown.
+        self.follow_session(window, cx);
+        if let AppEvent::FillComposer(text) = event {
+            self.set_text(text, window, cx);
+        }
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
+    fn follow_app(&mut self, _: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
+        self.follow_session(window, cx);
+        self.is_too_early &= self.is_working(cx);
+        self.update_placeholder(window, cx);
+        cx.notify();
+    }
+
+    /// Each session keeps its own text, and so does Home.
+    fn follow_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let session = self.app.read(cx).current.clone();
+        if session == self.session {
+            return;
+        }
+        let draft = self.drafts.remove(&session).unwrap_or_default();
+        let left = std::mem::replace(&mut self.session, session);
+        let text = self.input.read(cx).value();
+        if !text.is_empty() {
+            self.drafts.insert(left, text.to_string());
+        }
+        self.is_too_early = false;
+        self.set_text(&draft, window, cx);
+    }
+
+    fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.recalled = None;
         self.input.update(cx, |input, cx| {
-            if let AppEvent::FillComposer(text) = event {
-                input.set_value("", window, cx);
-                // Unlike `set_value`, this leaves the cursor behind the text.
-                input.insert(text.clone(), window, cx);
-            }
-            input.focus(window, cx);
+            input.set_value("", window, cx);
+            // Unlike `set_value`, this leaves the cursor behind the text.
+            input.insert(text.to_owned(), window, cx);
         });
     }
 
-    fn follow_app(&mut self, app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = placeholder(app.read(cx));
+    fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let placeholder = placeholder(self.app.read(cx), self.fit.effort_text);
         if placeholder != self.placeholder {
             self.placeholder = placeholder;
             self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
         }
+    }
+
+    pub(super) fn set_bar(&mut self, bar: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        if bar == self.bar {
+            return;
+        }
+        self.bar = bar;
+        self.fit = Fit::of(bar.size.width.into(), self.app.read(cx).preferences.text_size);
+        let is_short = !self.fit.meter_text;
+        self.meter.update(cx, |meter, cx| meter.set_short(is_short, cx));
+        self.update_placeholder(window, cx);
         cx.notify();
     }
 
-    fn is_working(&self, cx: &App) -> bool {
+    /// Up and down go through the sent messages, as long as the user has not written anything.
+    fn on_arrow(&mut self, arrow: Arrow, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
+        let Some(session) = self.app.read(cx).session() else { return };
+        let Some(next) = recall(session, self.recalled, &text, arrow) else { return };
+        let text = next.and_then(|back| session.sent_message(back)).unwrap_or_default().to_owned();
+        self.set_text(&text, window, cx);
+        self.recalled = next;
+        cx.stop_propagation();
+    }
+
+    pub(super) fn is_working(&self, cx: &App) -> bool {
         self.app.read(cx).session().is_some_and(SessionState::is_working)
     }
 
     /// The text stays if it could not be sent, for example because a task still runs.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).value();
         if self.is_working(cx) {
+            self.is_too_early = !text.trim().is_empty();
+            cx.notify();
             return;
         }
-        let text = self.input.read(cx).value();
         self.app.update(cx, |app, cx| app.send(&text, cx));
         if self.is_working(cx) {
-            self.input.update(cx, |input, cx| input.set_value("", window, cx));
+            self.set_text("", window, cx);
         }
     }
 
-    fn send_or_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn send_or_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.is_working(cx) { self.app.read(cx).stop() } else { self.send(window, cx) }
     }
 
     /// Texts to send next. A click only fills the composer.
     fn follow_ups(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let texts = self.app.read(cx).session()?.follow_ups();
+        let texts = self.app.read(cx).session()?.follow_ups().to_vec();
         if texts.is_empty() {
             return None;
         }
         let (fill, hovered) = (colors(cx).fill, colors(cx).line);
-        let chips = texts.iter().map(|text| {
+        let chips = texts.into_iter().map(|text| {
             div()
-                .id(*text)
+                .id(text)
                 .flex()
                 .items_center()
                 .h(px(32.0))
@@ -141,22 +212,33 @@ impl Composer {
                 .bg(fill)
                 .cursor_pointer()
                 .hover(move |chip| chip.bg(hovered))
-                .child(*text)
+                .child(text)
                 .on_click(cx.listener(move |composer, _, _, cx| {
-                    let fill = AppEvent::FillComposer((*text).into());
+                    let fill = AppEvent::FillComposer(text.into());
                     composer.app.update(cx, |_, cx| cx.emit(fill));
                 }))
         });
         Some(div().flex().flex_wrap().gap(px(8.0)).pb(px(10.0)).children(chips))
     }
 
-    fn card(&self, is_home: bool, cx: &mut Context<Self>) -> Div {
+    fn card(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = colors(cx).clone();
         let field = Textarea::new(&self.input).appearance(false).text_reading();
         let focus = cx.listener(|composer, _: &ClickEvent, window, cx| {
             composer.input.update(cx, |input, cx| input.focus(window, cx));
         });
-        let text = div().id("text").cursor_text().on_click(focus).child(field);
+        let text = div()
+            .id("text")
+            .cursor_text()
+            .on_click(focus)
+            // Captured, because the field uses these keys too.
+            .capture_action(cx.listener(|composer, _: &MoveUp, window, cx| {
+                composer.on_arrow(Arrow::Up, window, cx);
+            }))
+            .capture_action(cx.listener(|composer, _: &MoveDown, window, cx| {
+                composer.on_arrow(Arrow::Down, window, cx);
+            }))
+            .child(field);
         div()
             .flex()
             .flex_col()
@@ -168,133 +250,43 @@ impl Composer {
             .bg(colors.sheet)
             .shadow(low_shadow())
             .child(text.when(is_home, |text| text.min_h(px(69.0))))
-            .child(self.controls(is_home, cx))
-    }
-
-    fn controls(&self, is_home: bool, cx: &mut Context<Self>) -> Div {
-        let secondary = colors(cx).secondary;
-        let note: AnyElement = match is_home {
-            true => {
-                let note = div().min_w_0().truncate().text_caption().text_color(secondary);
-                note.child("Runs commands without asking").into_any_element()
-            }
-            false => self.meter.clone().into_any_element(),
-        };
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .pl(px(5.0))
-            .pr(px(4.0))
-            .child(coming_soon("attach", attach_button(cx)))
-            .child(self.model_pill(cx))
-            // In a narrow session this one gives way, not Send.
-            .child(div().min_w_0().overflow_hidden().child(coming_soon("effort", effort_pill(cx))))
-            .child(div().flex_1())
-            .child(note)
-            .child(self.send_button(cx))
-    }
-
-    fn model_pill(&self, cx: &mut Context<Self>) -> Div {
-        let app = self.app.read(cx);
-        let (ink, hovered) = (colors(cx).ink, colors(cx).fill);
-        let pill = pill()
-            .id("model")
-            .cursor_pointer()
-            .hover(move |pill| pill.bg(hovered))
-            .font_weight(FontWeight::MEDIUM)
-            .child(div().max_w(px(220.0)).truncate().child(models::label(app.model()).to_owned()))
-            .child(icon(IconName::ChevronDown, 12.0, ink))
-            .tooltip(|window, cx| Tooltip::new(format!("Switch model ({MAIN_KEY} M)")).build(window, cx))
-            .on_click(cx.listener(|composer, _, _, cx| {
-                composer.app.update(cx, |app, cx| app.toggle_overlay(Overlay::ModelPicker, cx));
-            }));
-        let picker = (app.overlay == Some(Overlay::ModelPicker)).then(|| {
-            let place = anchored().anchor(Anchor::BottomLeft).snap_to_window_with_margin(px(8.0));
-            let picker = deferred(place.child(self.model_picker.clone()));
-            div().absolute().top(px(-8.0)).left_0().child(picker)
-        });
-        div().relative().flex_none().child(pill).children(picker)
-    }
-
-    /// The arrow turns away and a square grows in its place, so Stop is already under the mouse.
-    fn send_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let is_working = self.is_working(cx);
-        let (ink, on_ink) = (colors(cx).ink, colors(cx).on_ink);
-        let (id, tooltip) = if is_working { ("stop", "Stop (Esc)") } else { ("send", "Send (Enter)") };
-        let symbol = div().relative().size(px(16.0));
-        let symbol = symbol.with_animation(id, motion::standard(), move |symbol, t| {
-            let stop = if is_working { t } else { 1.0 - t };
-            let arrow = icon(IconName::ArrowUp, 16.0, on_ink.opacity(1.0 - stop))
-                .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
-            let side = 10.0 * stop;
-            let square = div()
-                .absolute()
-                .top(px(8.0 - side / 2.0))
-                .left(px(8.0 - side / 2.0))
-                .size(px(side))
-                .rounded(px(2.0))
-                .bg(on_ink.opacity(stop));
-            symbol.child(arrow).child(square)
-        });
-        div()
-            .id("send-or-stop")
-            .flex()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .size(px(34.0))
-            .rounded_full()
-            .bg(ink)
-            .cursor_pointer()
-            // GPUI cannot scale a button, so a press changes its colour instead.
-            .hover(move |button| button.bg(ink.opacity(0.88)))
-            .active(move |button| button.bg(ink.opacity(0.76)))
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-            .on_click(cx.listener(|composer, _, window, cx| composer.send_or_stop(window, cx)))
-            .child(symbol)
+            .child(self.controls(is_home, window, cx))
     }
 
     /// Its place is always there, so that Send does not move when a task starts.
     fn hint(&self, cx: &App) -> Div {
         let hint = div().flex().items_center().justify_center().h(px(28.0));
         let hint = hint.text_size(scaled(12.0)).text_color(colors(cx).secondary);
-        hint.when(self.is_working(cx), |hint| hint.child("Esc stops"))
+        match (self.is_working(cx), self.is_too_early) {
+            (false, _) => hint,
+            (true, false) => hint.child("Esc stops"),
+            (true, true) => hint.child("You can send this when the task is done. Esc stops it."),
+        }
     }
 }
 
-fn placeholder(app: &AppState) -> &'static str {
-    match app.current {
-        None => "Describe a task, ask a question, or paste an error",
-        Some(_) => "Ask a follow-up",
+fn placeholder(app: &AppState, has_room: bool) -> &'static str {
+    match app.session() {
+        Some(session) if session.is_working() && has_room => {
+            "Codez is working. Write the next message, or press Esc to stop"
+        }
+        Some(session) if session.is_working() => "Write the next message",
+        _ if app.current.is_some() => "Ask a follow-up",
+        _ => "Describe a task, ask a question, or paste an error",
     }
-}
-
-fn pill() -> Div {
-    div().flex().flex_none().items_center().gap(px(6.0)).h(px(32.0)).px(px(10.0)).rounded(radius::PILL)
-}
-
-fn attach_button(cx: &App) -> Div {
-    let button = div().flex().items_center().justify_center().size(px(32.0)).rounded_full();
-    button.bg(colors(cx).fill).child(icon(IconName::Plus, 16.0, colors(cx).secondary))
-}
-
-fn effort_pill(cx: &App) -> Div {
-    let signal = icon(IconName::SignalMedium, 14.0, colors(cx).ink);
-    pill().child(signal).child("Medium").child(later_badge(cx))
 }
 
 impl Render for Composer {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_home = self.app.read(cx).current.is_none();
         let composer = div().flex().flex_col().w_full();
         if is_home {
-            return composer.child(self.card(true, cx));
+            return composer.child(self.card(true, window, cx));
         }
         composer
             .child(self.warning.clone())
             .children(self.follow_ups(cx))
-            .child(self.card(false, cx))
+            .child(self.card(false, window, cx))
             .child(self.hint(cx))
     }
 }

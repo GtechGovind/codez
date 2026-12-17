@@ -10,8 +10,10 @@ use std::{
 };
 
 use anyhow::Result;
-use codez_backend::domain::{Event, SessionInfo, Settings};
-use gpui_kit::{Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, prelude::*};
+use codez_backend::domain::{Event, SearchHit, SessionInfo, Settings};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
+};
 
 pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status,
@@ -20,7 +22,7 @@ pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_f
 use crate::{
     actions::{Run, UserAction},
     bridge::{Bridge, next_events},
-    models::{self, Provider},
+    models::{self, Effort, Provider},
     ollama,
     preferences::Preferences,
     theme,
@@ -42,6 +44,8 @@ pub enum Route {
 pub enum Overlay {
     Palette,
     ModelPicker,
+    /// The levels of the effort pill.
+    Effort,
 }
 
 /// Something a view has to do once.
@@ -123,7 +127,7 @@ impl AppState {
     }
 
     /// Creates the state and makes the keyboard shortcuts work.
-    pub fn start(home: PathBuf, bridge: Bridge, cx: &mut gpui_kit::App) -> Entity<Self> {
+    pub fn start(home: PathBuf, bridge: Bridge, cx: &mut App) -> Entity<Self> {
         let app = cx.new(|cx| {
             let app = Self::new(home, bridge);
             app.check_providers(cx);
@@ -191,8 +195,8 @@ impl AppState {
     }
 
     pub fn toggle_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
-        // The model picker hangs on the composer, so the composer must be on screen.
-        if overlay == Overlay::ModelPicker {
+        // These hang on the composer, so the composer must be on screen.
+        if matches!(overlay, Overlay::ModelPicker | Overlay::Effort) {
             self.route = Route::Session;
         }
         self.overlay = if self.overlay == Some(overlay) { None } else { Some(overlay) };
@@ -291,6 +295,12 @@ impl AppState {
             });
         })
         .detach();
+    }
+
+    /// Finds the sessions that have this text in their messages. None if the search does not work.
+    pub fn search_sessions(&self, text: &str, cx: &App) -> Task<Vec<SearchHit>> {
+        let text = text.to_owned();
+        self.bridge.run(cx, move |backend| backend.search_sessions(&text).unwrap_or_default())
     }
 
     /// Opens the session `step` places further in the list.
@@ -431,6 +441,13 @@ impl AppState {
             self.toast(format!("{error:#}"), cx);
         }
         self.close_overlay(cx);
+    }
+
+    /// Changes how much the model thinks, for the same sessions as [`Self::use_model`]. `None` is the
+    /// provider's own default.
+    pub fn use_effort(&mut self, effort: Option<Effort>, cx: &mut Context<Self>) {
+        let name = models::with_effort(self.model(), effort);
+        self.use_model(&name, cx);
     }
 
     /// The model for new sessions, from the settings page.
