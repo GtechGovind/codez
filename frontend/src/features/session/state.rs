@@ -342,7 +342,15 @@ impl SessionState {
     }
 }
 
+/// Most commands take less. Until then nothing says that one runs, because it would only flash.
+pub const NOTICE_TIME: Duration = Duration::from_millis(400);
+
 impl Command {
+    /// It runs, but not long enough to show it.
+    pub fn is_quick(&self) -> bool {
+        self.result.is_none() && self.started.is_some_and(|started| started.elapsed() < NOTICE_TIME)
+    }
+
     fn started(call: &ToolCall, now: Instant) -> Self {
         Self { started: Some(now), ..Self::of(call) }
     }

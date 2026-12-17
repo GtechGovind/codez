@@ -1,132 +1,106 @@
-//! A long text in the side panel: it can be selected and copied, it wraps, and it follows the end.
+//! Long text in the side panel: the output of a command, or a file. It is only for reading, but it can be
+//! selected and copied.
 //!
-//! This is GPUI Kit's text area, read-only. It draws only the lines on screen, so long output stays fast.
+//! A list draws only the rows on screen. So long text is cut into chunks, and each one is a row.
 
 use std::ops::Range;
 
 use gpui_kit::{
-    App, AppContext, Context, Entity, HighlightStyle, Hsla, IntoElement, Styled, Window,
-    component::{
-        Sizable, Size,
-        input::{TextDecoration, Textarea, TextareaState},
-    },
-    relative,
+    AnyElement, App, ElementId, HighlightStyle, IntoElement, ListAlignment, ListState, SharedString,
+    base::SelectableText, component::scroll::ScrollableElement, div, list, prelude::*, px,
 };
 
-use crate::theme::{TextStyles, tokens::scaled};
+use crate::theme::{TextStyles, code::Highlights, tokens::scaled};
 
-/// Far below the end. The text area stops at its end.
-const END: f64 = -1e12;
+/// More than a screen, so that one can select a screen of text at once.
+const CHUNK_LINES: usize = 100;
+/// How far beyond the edge of the screen the rows are ready.
+pub const OVERDRAW: f32 = 600.0;
 
-pub struct OutputText {
-    pub area: Entity<TextareaState>,
-    /// What is in the text area.
+/// Some lines of a text, with their marks.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chunk<T> {
+    pub text: SharedString,
+    /// In `text`.
+    pub marks: Vec<(Range<usize>, T)>,
+}
+
+/// Cuts a text at the ends of lines. The marks are in order.
+pub fn chunks<T: Copy>(text: &str, marks: &[(Range<usize>, T)]) -> Vec<Chunk<T>> {
+    let mut chunks = Vec::new();
+    let mut start = 0;
+    while start < text.len() {
+        let rest = &text[start..];
+        let length = rest
+            .match_indices('\n')
+            .nth(CHUNK_LINES - 1)
+            .map_or(rest.trim_end_matches('\n').len(), |(at, _)| at);
+        let end = start + length;
+        let first = marks.partition_point(|(range, _)| range.end <= start);
+        let inside = marks[first..].iter().take_while(|(range, _)| range.start < end);
+        let place = |range: &Range<usize>| range.start.max(start) - start..range.end.min(end) - start;
+        let marks = inside.map(|(range, mark)| (place(range), *mark)).collect();
+        chunks.push(Chunk { text: text[start..end].to_owned().into(), marks });
+        // The end of the line is not shown.
+        start = end + 1;
+    }
+    chunks
+}
+
+/// The text of a chunk. Without `wraps`, one scrolls sideways to the end of long lines.
+pub fn chunk_text(
+    id: impl Into<ElementId>,
+    text: SharedString,
+    marks: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
+    wraps: bool,
+) -> impl IntoElement {
+    div()
+        .id(id)
+        .w_full()
+        .text_code()
+        .line_height(scaled(20.0))
+        .cursor_text()
+        .when(!wraps, |lines| lines.whitespace_nowrap().overflow_x_scroll().restrict_scroll_to_axis())
+        .child(SelectableText::new("text", text).highlights(marks))
+}
+
+/// A file.
+pub struct LongText {
+    /// As it is in the file.
     pub text: String,
     pub line_count: usize,
     pub wraps: bool,
+    chunks: Vec<Chunk<HighlightStyle>>,
+    list: ListState,
 }
 
-impl OutputText {
-    pub fn new<T>(window: &mut Window, cx: &mut Context<T>) -> Self {
-        let area = cx.new(|cx| TextareaState::new(window, cx));
-        Self { area, text: String::new(), line_count: 0, wraps: true }
+impl Default for LongText {
+    fn default() -> Self {
+        let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all();
+        Self { text: String::new(), line_count: 0, wraps: true, chunks: Vec::new(), list }
     }
+}
 
-    pub fn toggle_wrap(&mut self, window: &mut Window, cx: &mut App) {
-        self.wraps = !self.wraps;
-        let wraps = self.wraps;
-        self.area.update(cx, |area, cx| area.set_soft_wrap(wraps, window, cx));
-    }
-
-    /// Shows another text from its start, or from its end.
-    pub fn show(&mut self, text: String, at_end: bool, window: &mut Window, cx: &mut App) {
-        self.area.update(cx, |area, cx| {
-            area.set_value(text.clone(), window, cx);
-            if at_end {
-                area.set_scroll_y_f64(END, cx);
-            }
-        });
-        self.take(text);
-    }
-
-    /// Shows the same text after it changed, most often at its end. It follows the end, unless the user scrolled up to read.
-    pub fn follow(&mut self, text: String, window: &mut Window, cx: &mut App) {
-        if text == self.text {
-            return;
-        }
-        // Only what is new goes into the text area, because it has to measure every line that it gets.
-        let same = self.text.bytes().zip(text.bytes()).take_while(|(old, new)| old == new).count();
-        let same = text.floor_char_boundary(self.text.floor_char_boundary(same));
-        self.area.update(cx, |area, cx| {
-            let (scroll, selected) = (area.scroll_y_f64(), area.selected_range());
-            let hidden_below =
-                area.content_height_f64() + scroll - f64::from(area.input_bounds().size.height);
-            let line = area.line_height().map_or(0.0, f64::from);
-            let was_at_end = hidden_below <= line;
-            let end = area.text().len();
-            area.set_selected_range(same..end, cx);
-            area.replace(text[same..].to_owned(), window, cx);
-            let length = text.len();
-            area.set_selected_range(selected.start.min(length)..selected.end.min(length), cx);
-            area.set_scroll_y_f64(if was_at_end { END } else { scroll }, cx);
-        });
-        self.take(text);
-    }
-
-    /// Puts this line of the text at the top, as far as there is enough text below it.
-    pub fn scroll_to_row(&self, row: usize, cx: &mut App) {
-        self.area.update(cx, |area, cx| {
-            let line = area.line_height().map_or(0.0, f64::from);
-            let row = area.display_map().buffer_line_to_display_row(row);
-            area.set_scroll_y_f64(-(line * row as f64), cx);
-        });
-    }
-
-    /// Shows the text after something in it was folded or unfolded. What is on screen stays where it is.
-    pub fn refold(&mut self, text: String, window: &mut Window, cx: &mut App) {
-        let scroll = self.area.read(cx).scroll_y_f64();
-        self.follow(text, window, cx);
-        self.area.update(cx, |area, cx| area.set_scroll_y_f64(scroll, cx));
-    }
-
-    pub fn scroll_to_end(&self, cx: &mut App) {
-        self.area.update(cx, |area, cx| area.set_scroll_y_f64(END, cx));
-    }
-
-    /// How many pixels of text are below what is on screen.
-    pub fn hidden_below(&self, cx: &App) -> f64 {
-        let area = self.area.read(cx);
-        area.content_height_f64() + area.scroll_y_f64() - f64::from(area.input_bounds().size.height)
-    }
-
-    pub fn line_height(&self, cx: &App) -> f64 {
-        self.area.read(cx).line_height().map_or(0.0, f64::from)
-    }
-
-    /// What is in the text area now.
-    pub fn shown(&self, cx: &App) -> String {
-        self.area.read(cx).value().to_string()
-    }
-
-    fn take(&mut self, text: String) {
+impl LongText {
+    /// Shows a text from its start. The marks are in `shown`.
+    pub fn show(&mut self, text: String, shown: &str, marks: &Highlights) {
         self.line_count = text.lines().count();
+        self.chunks = chunks(shown, marks);
         self.text = text;
+        self.list.reset(self.chunks.len());
     }
 
-    pub fn color(&self, marks: Vec<(Range<usize>, HighlightStyle)>, cx: &mut App) {
-        let marks = marks.into_iter().map(|(range, style)| TextDecoration::new(range, style)).collect();
-        self.area.update(cx, |area, cx| area.set_decorations(marks, cx));
+    pub fn toggle_wrap(&mut self) {
+        self.wraps = !self.wraps;
+        self.list.remeasure();
     }
 
-    pub fn element(&self, color: Hsla) -> impl IntoElement + use<> {
-        Textarea::new(&self.area)
-            .readonly(true)
-            .appearance(false)
-            .bordered(false)
-            .with_size(Size::Medium)
-            .h(relative(1.0))
-            .text_code()
-            .text_color(color)
-            .line_height(scaled(20.0))
+    pub fn element(&self) -> impl IntoElement + use<> {
+        let (chunks, wraps) = (self.chunks.clone(), self.wraps);
+        let row = move |place: usize, _: &mut gpui_kit::Window, _: &mut App| -> AnyElement {
+            let Chunk { text, marks } = chunks[place].clone();
+            chunk_text(("chunk", place), text, marks, wraps).into_any_element()
+        };
+        div().size_full().child(list(self.list.clone(), row).size_full()).vertical_scrollbar(&self.list)
     }
 }

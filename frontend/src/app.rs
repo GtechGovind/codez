@@ -453,7 +453,7 @@ impl AppState {
     }
 
     /// Reads what is missing in the middle of a command's output, if something is.
-    fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
+    pub fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else { return };
         let shown = self.session().and_then(|session| session.commands().nth(command));
         let Some(output) = shown.filter(|shown| shown.cut().is_some()).map(|shown| shown.output.clone())

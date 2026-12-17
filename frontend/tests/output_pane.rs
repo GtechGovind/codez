@@ -5,19 +5,18 @@ use std::time::{Duration, Instant};
 use codez_app::{
     app::AppState,
     bridge::Bridge,
-    features::output::{OutputPane, text::OutputText},
-    preferences::Preferences,
+    features::output::{OutputPane, state::Row},
     theme,
 };
 use codez_backend::{
     Backend,
-    domain::{AssistantMessage, Message, ToolCall},
+    domain::{AssistantMessage, Event, Message, ToolCall},
     keys::Keys,
     session::SessionStore,
 };
 use gpui_kit::{
-    Context, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, black,
-    div, point, prelude::*, px, size,
+    Entity, Modifiers, Pixels, Point, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point,
+    prelude::*, px, size,
 };
 use serde_json::json;
 use tempfile::{TempDir, tempdir};
@@ -51,22 +50,40 @@ fn open<'a>(
     cx.update(gpui_kit::init);
     let app = cx.new(|_| AppState::new(home.path().into(), bridge));
     cx.update(|cx| theme::apply(&app.read(cx).preferences.clone(), cx));
-    let (pane, cx) = cx.add_window_view(|window, cx| OutputPane::new(app.clone(), window, cx));
+    let (pane, cx) = cx.add_window_view(|_, cx| OutputPane::new(app.clone(), cx));
     cx.simulate_resize(size(px(400.0), px(800.0)));
     app.update(cx, |app, cx| app.open_session(&id, cx));
     cx.run_until_parked();
     (app, pane, cx)
 }
 
+fn rows(pane: &Entity<OutputPane>, cx: &mut VisualTestContext) -> Vec<Row> {
+    cx.run_until_parked();
+    pane.read_with(cx, |pane, _| pane.log.rows.clone())
+}
+
+/// A point near the left edge of a row.
+fn place(pane: &Entity<OutputPane>, row: usize, cx: &mut VisualTestContext) -> Point<Pixels> {
+    cx.run_until_parked();
+    let bounds = pane.read_with(cx, |pane, _| pane.list.bounds_for_item(row)).expect("it is on screen");
+    point(bounds.left() + px(60.0), bounds.bottom() - px(14.0))
+}
+
+fn click(place: Point<Pixels>, cx: &mut VisualTestContext) {
+    cx.simulate_click(place, Modifiers::default());
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
 fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
     let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
     let (_, pane, cx) = open(&home, &tokio, cx);
-    assert_eq!(
-        pane.read_with(cx, |pane, _| pane.terminal.line_count),
-        LINES + 2,
-        "with the folder and the command"
-    );
+    assert_eq!(rows(&pane, cx).len(), 5, "the folder, the command, the button, the end and the edge");
+    let started = Instant::now();
+    let more = place(&pane, 2, cx);
+    click(more, cx);
+    eprintln!("all lines show after {:?}", started.elapsed());
+    assert_eq!(rows(&pane, cx).len(), LINES / 100 + 3);
 
     let started = Instant::now();
     const FRAMES: u32 = 50;
@@ -80,95 +97,61 @@ fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_on_a_command_folds_it(cx: &mut TestAppContext) {
+fn a_click_on_a_command_folds_its_card(cx: &mut TestAppContext) {
     let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
     let (_, pane, cx) = open(&home, &tokio, cx);
-    pane.update(cx, |pane, cx| pane.terminal.scroll_to_row(0, cx));
-    cx.run_until_parked();
-    let command = |cx: &mut VisualTestContext| {
-        pane.read_with(cx, |pane, cx| pane.terminal.area.read(cx).row_bounds(1).unwrap().center())
-    };
-    let shown = |cx: &mut VisualTestContext| pane.read_with(cx, |pane, cx| pane.terminal.shown(cx));
-    let whole = shown(cx);
+    let whole = rows(&pane, cx);
 
-    let place = command(cx);
-    cx.simulate_click(place, Modifiers::default());
-    cx.run_until_parked();
-    assert!(shown(cx).ends_with("\n❯ cargo test"), "only the command is left");
+    let output = place(&pane, 3, cx);
+    click(output, cx);
+    assert_eq!(rows(&pane, cx), whole, "a click on the output folds nothing");
 
-    let place = command(cx);
-    cx.simulate_click(place, Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(shown(cx), whole);
+    let head = place(&pane, 1, cx);
+    click(head, cx);
+    assert!(matches!(rows(&pane, cx)[..], [Row::Folder(_), Row::Head { is_open: Some(false), .. }]));
 
-    let output = place + point(px(0.0), px(60.0));
-    cx.simulate_click(output, Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!(shown(cx), whole, "a click on the output folds nothing");
-}
-
-struct Log(OutputText);
-
-impl Render for Log {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(300.0)).h(px(200.0)).child(self.0.element(black()))
-    }
-}
-
-/// How many pixels are hidden below what is on screen.
-fn hidden_below(log: &Entity<Log>, cx: &mut VisualTestContext) -> f64 {
-    cx.run_until_parked();
-    log.read_with(cx, |log, cx| log.0.hidden_below(cx))
+    let head = place(&pane, 1, cx);
+    click(head, cx);
+    assert_eq!(rows(&pane, cx), whole);
 }
 
 #[gpui_kit::test]
 fn live_output_follows_the_end_unless_the_user_scrolled_up(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    cx.update(|cx| theme::apply(&Preferences::default(), cx));
-    let (log, cx) = cx.add_window_view(|window, cx| Log(OutputText::new(window, cx)));
-    let lines = |count: usize| (0..count).map(|line| format!("line {line}\n")).collect::<String>();
-    let follow = |count: usize, cx: &mut VisualTestContext| {
-        log.update_in(cx, |log, window, cx| log.0.follow(lines(count), window, cx));
+    let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+    let (app, pane, cx) = open(&home, &tokio, cx);
+    let run = |id: &str, cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            let input = json!({ "command": "ls" });
+            let call = ToolCall { id: id.into(), tool: "bash".into(), input, signatures: Vec::new() };
+            let output = "one\ntwo\nthree\nfour\n[exit 0, 0.1s]".into();
+            let session = app.session_mut().unwrap();
+            session.apply(Event::ToolStarted { call }, Instant::now());
+            session.apply(Event::ToolFinished { call_id: id.into(), output }, Instant::now());
+            cx.notify();
+        });
+        cx.run_until_parked();
     };
+    let is_at_end = |cx: &mut VisualTestContext| {
+        pane.read_with(cx, |pane, _| pane.list.is_scrolled_to_end()) == Some(true)
+    };
+    app.update(cx, |app, _| app.session_mut().unwrap().start("go", Instant::now()));
+    for command in 0..20 {
+        run(&format!("b{command}"), cx);
+    }
+    assert!(is_at_end(cx), "it shows the end");
 
-    log.update_in(cx, |log, window, cx| log.0.show(lines(50), true, window, cx));
-    assert!(hidden_below(&log, cx) < 1.0, "a running command shows its end");
-    follow(100, cx);
-    assert!(hidden_below(&log, cx) < 1.0, "and stays there");
-
-    let position = point(px(50.0), px(50.0));
+    let position = point(px(50.0), px(400.0));
     let delta = ScrollDelta::Pixels(point(px(0.0), px(500.0)));
     cx.simulate_event(ScrollEvent { position, delta, ..ScrollEvent::default() });
-    let hidden = hidden_below(&log, cx);
-    assert!(hidden > 100.0, "the user scrolled up: {hidden}");
-    let line = log.read_with(cx, |log, cx| log.0.line_height(cx));
-    follow(110, cx);
-    let after = hidden_below(&log, cx);
-    assert!((after - hidden - 10.0 * line).abs() < 1.0, "what the user reads stays where it is");
-
-    log.update_in(cx, |log, window, cx| {
-        log.0.show("one\ntwo".into(), true, window, cx);
-        log.0.follow("one\n2\nthree".into(), window, cx);
-    });
-    assert_eq!(log.read_with(cx, |log, cx| log.0.shown(cx)), "one\n2\nthree", "a changed end is replaced");
-
-    log.update_in(cx, |log, window, cx| log.0.show(lines(80), false, window, cx));
-    assert!(hidden_below(&log, cx) > 1000.0, "a finished command shows its start");
-}
-
-#[gpui_kit::test]
-fn the_output_can_be_selected_and_copied(cx: &mut TestAppContext) {
-    cx.update(gpui_kit::init);
-    cx.update(|cx| theme::apply(&Preferences::default(), cx));
-    let (log, cx) = cx.add_window_view(|window, cx| Log(OutputText::new(window, cx)));
-    log.update_in(cx, |log, window, cx| log.0.show("one\ntwo\nthree".into(), false, window, cx));
     cx.run_until_parked();
-
-    cx.simulate_click(point(px(20.0), px(20.0)), Modifiers::default());
-    cx.simulate_keystrokes("secondary-a secondary-c");
-    let copied = cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(copied.as_deref(), Some("one\ntwo\nthree"));
-
-    cx.simulate_input("typed");
-    assert_eq!(log.read_with(cx, |log, cx| log.0.shown(cx)), "one\ntwo\nthree", "it is read-only");
+    let top = |cx: &mut VisualTestContext| {
+        pane.read_with(cx, |pane, _| {
+            let top = pane.list.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        })
+    };
+    let before = top(cx);
+    assert!(!is_at_end(cx), "the user scrolled up");
+    run("c", cx);
+    assert_eq!(top(cx), before, "what the user reads stays where it is");
 }

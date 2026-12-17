@@ -181,7 +181,7 @@ impl Workspace {
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
             session_menu: cx.new(|cx| SessionMenu::new(app.clone(), window, cx)),
-            output: cx.new(|cx| OutputPane::new(app.clone(), window, cx)),
+            output: cx.new(|cx| OutputPane::new(app.clone(), cx)),
             transcript: cx.new(|cx| TranscriptView::new(app.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(app.clone(), window, cx)),
             usage: cx.new(|cx| UsageView::new(app.clone(), window, cx)),

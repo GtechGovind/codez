@@ -14,14 +14,14 @@ use gpui_kit::{
 use super::{
     check::drawn_check,
     hints::{self, Line, deed},
-    state::{Command, CommandResult, Entry, RunningTask},
+    state::{Command, CommandResult, Entry, NOTICE_TIME, RunningTask},
     view::SessionPage,
     words,
 };
 use crate::{
     features::output::state::lines_text,
     theme::{
-        TextStyles, colors, motion,
+        TextStyles, colors, mix, motion,
         tokens::{CODE_FONT, scaled},
     },
     ui::{IconName, icon, spinner},
@@ -133,27 +133,47 @@ fn finished_line(
         .children(parts.end.map(small))
 }
 
+/// A command that just started looks like a finished one. The signs that it runs fade in when it takes
+/// longer, because most commands are so fast that they would only flash.
 fn running_line(entry: usize, command: &Command, line: Line, cx: &App) -> Stateful<Div> {
     let colors = colors(cx);
-    let seconds = command.started.map_or(0.0, |started| started.elapsed().as_secs_f64());
-    let clock = div().flex_none().text_size(scaled(13.0)).font_family(CODE_FONT).child(words::clock(seconds));
+    let hovered = colors.ink;
+    let time = command.started.map(|started| started.elapsed()).unwrap_or(NOTICE_TIME + motion::STANDARD);
+    let shown = time.saturating_sub(NOTICE_TIME).as_secs_f32() / motion::STANDARD.as_secs_f32();
+    let shown = motion::ease(shown.min(1.0));
+    let clock = words::clock(time.as_secs_f64());
+    let clock = div().flex_none().text_size(scaled(13.0)).font_family(CODE_FONT).child(clock);
+    let lead = div()
+        .relative()
+        .flex()
+        .flex_none()
+        .child(div().opacity(1.0 - shown).child(icon(line.icon, 14.0, colors.secondary)))
+        // It turns from the start, and so every frame is drawn while the colours change.
+        .child(div().absolute().inset_0().opacity(shown).child(spinner(
+            "running",
+            14.0,
+            colors.working_text,
+        )));
     div()
         .id(("running", entry))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(9.0))
         .h(px(34.0))
         .mx(px(-12.0))
+        // As high as a finished line, so nothing moves when it ends.
+        .my(px(-4.5))
         .px(px(12.0))
         .rounded(px(9.0))
-        .bg(colors.working_fill)
+        .bg(colors.working_fill.opacity(shown))
         .text_body()
-        .text_color(colors.working_text)
+        .text_color(mix(colors.secondary, colors.working_text, shown))
         .cursor_pointer()
-        .child(spinner("running", 14.0, colors.working_text))
+        .hover(move |line| line.text_color(hovered))
+        .child(lead)
         .child(div().flex_none().child(line.title))
         .child(hint(line.hint))
-        .child(clock)
+        .child(clock.opacity(shown))
 }
 
 /// Takes the room that is left, so that the time is always at the right edge.
