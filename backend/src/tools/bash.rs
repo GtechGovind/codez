@@ -6,7 +6,6 @@
 use std::{
     env,
     fs::File,
-    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::Stdio,
     time::{Duration, Instant},
@@ -16,10 +15,17 @@ use anyhow::{Context, Result};
 use process_wrap::tokio::{ChildWrapper, CommandWrap};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::timeout;
+use tokio::time::{Instant as Tick, interval_at, sleep};
+use tokio_util::sync::CancellationToken;
 
-use super::ToolSpec;
+use super::{
+    ToolSpec,
+    output::{LiveOutput, read_trimmed},
+};
 use crate::domain::Settings;
+
+/// How often the app gets new output of a running command.
+const LIVE_PERIOD: Duration = Duration::from_millis(250);
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
@@ -54,6 +60,13 @@ pub struct Bash {
     output_limit: usize,
 }
 
+/// How a running command is followed, and stopped.
+pub struct Control<'a> {
+    /// Gets what the command prints, a few times a second. See [`LiveOutput`] for what is left out.
+    pub on_output: &'a (dyn Fn(String) + Send + Sync),
+    pub stop: &'a CancellationToken,
+}
+
 /// What happened when a command ran.
 #[derive(Debug)]
 pub struct BashResult {
@@ -62,6 +75,8 @@ pub struct BashResult {
     /// `None` if the command was killed.
     pub exit_code: Option<i32>,
     pub timed_out: bool,
+    /// The user stopped it.
+    pub stopped: bool,
     pub duration: Duration,
 }
 
@@ -80,40 +95,54 @@ impl Bash {
     }
 
     /// Runs a command the AI asked for, and returns the text it sees.
-    pub async fn call(&self, input: &Value, output_file: &Path) -> Result<String> {
+    pub async fn call(&self, input: &Value, output_file: &Path, control: &Control<'_>) -> Result<String> {
         let input = Input::deserialize(input).context("the input is not valid")?;
         let time_limit = input.timeout_s.map(Duration::from_secs);
-        let result = self.run(&input.command, time_limit, output_file).await?;
+        let result = self.run(&input.command, time_limit, output_file, control).await?;
         Ok(result.to_text())
     }
 
     /// Runs `command` and writes its full output to `output_file`.
     ///
     /// A command that fails is a normal result. `Err` means that it could not be run at all.
-    /// Dropping the returned future kills the command.
+    /// Stopping it, or dropping the returned future, kills the command and everything it started.
     pub async fn run(
         &self,
         command: &str,
         time_limit: Option<Duration>,
         output_file: &Path,
+        control: &Control<'_>,
     ) -> Result<BashResult> {
         let time_limit = time_limit.unwrap_or(self.default_timeout);
         let started = Instant::now();
 
         let mut process = self.start(command, output_file)?;
-        let finished = timeout(time_limit, process.wait()).await;
-        let (exit_code, timed_out) = match finished {
-            Ok(exit_code) => (exit_code?, false),
-            Err(_) => {
-                process.kill().await?;
-                (None, true)
+        let mut live = LiveOutput::open(output_file)?;
+        let mut look = interval_at(Tick::now() + LIVE_PERIOD, LIVE_PERIOD);
+        let too_long = sleep(time_limit);
+        tokio::pin!(too_long);
+        let (mut timed_out, mut stopped) = (false, false);
+        let exit_code = loop {
+            tokio::select! {
+                exit_code = process.wait() => break exit_code?,
+                () = control.stop.cancelled() => stopped = true,
+                () = &mut too_long => timed_out = true,
+                _ = look.tick() => {
+                    if let Some(text) = live.read_new() {
+                        (control.on_output)(text);
+                    }
+                    continue;
+                }
             }
+            process.kill().await?;
+            break None;
         };
 
         Ok(BashResult {
             output: read_trimmed(output_file, self.output_limit)?,
             exit_code,
             timed_out,
+            stopped,
             duration: started.elapsed(),
         })
     }
@@ -148,6 +177,7 @@ impl BashResult {
     pub fn to_text(&self) -> String {
         let seconds = self.duration.as_secs_f32();
         let ending = match self.exit_code {
+            _ if self.stopped => format!("[stopped by the user, {seconds:.1}s]"),
             _ if self.timed_out => format!("[killed after {seconds:.1}s timeout]"),
             Some(code) => format!("[exit {code}, {seconds:.1}s]"),
             None => format!("[killed by a signal, {seconds:.1}s]"),
@@ -159,7 +189,7 @@ impl BashResult {
     }
 }
 
-/// A running command. Dropping it before it finishes kills it; this is how Stop works.
+/// A running command. Dropping it before it finishes kills it.
 struct Process {
     child: Box<dyn ChildWrapper>,
     finished: bool,
@@ -206,32 +236,6 @@ fn find_bash() -> Result<PathBuf> {
 /// `C:\Program Files\Git\cmd` -> `C:\Program Files\Git\bin\bash.exe`
 fn bash_of_git(git_folder: &Path) -> Option<PathBuf> {
     git_folder.ancestors().map(|folder| folder.join("bin").join("bash.exe")).find(|bash| bash.is_file())
-}
-
-/// Reads a file, keeping only its start and end if it is longer than `limit` bytes. The middle is
-/// never loaded, so a command that prints gigabytes is safe.
-fn read_trimmed(path: &Path, limit: usize) -> Result<String> {
-    let mut file = File::open(path)?;
-    let size = file.metadata()?.len();
-    let limit = limit as u64;
-
-    if size <= limit {
-        return read_text(&mut file, size);
-    }
-    let half = limit / 2;
-    let start = read_text(&mut file, half)?;
-    file.seek(SeekFrom::Start(size - half))?;
-    let end = read_text(&mut file, half)?;
-    let removed = size - 2 * half;
-    let path = bash_path(path);
-    Ok(format!("{start}\n...[{removed} bytes cut; full output: {path}]...\n{end}"))
-}
-
-/// Reads up to `bytes` bytes. Anything that is not valid UTF-8 becomes `�`.
-fn read_text(file: &mut File, bytes: u64) -> Result<String> {
-    let mut buffer = Vec::new();
-    file.take(bytes).read_to_end(&mut buffer)?;
-    Ok(String::from_utf8_lossy(&buffer).into_owned())
 }
 
 /// A path the AI can use in bash, also on Windows: `C:/work/file.txt`.

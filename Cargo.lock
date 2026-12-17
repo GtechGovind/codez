@@ -1192,6 +1192,7 @@ dependencies = [
  "futures",
  "genai",
  "keyring",
+ "keyring-core",
  "process-wrap",
  "serde",
  "serde_json",

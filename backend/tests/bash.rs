@@ -2,20 +2,23 @@
 
 use std::{
     fs,
+    sync::Mutex,
     time::{Duration, Instant},
 };
 
 use codez_backend::{
     domain::Settings,
-    tools::bash::{Bash, BashResult},
+    tools::bash::{Bash, BashResult, Control},
 };
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 /// Runs a command in a temporary project folder. The output goes to `output.txt` in there.
 async fn run_with(settings: &Settings, project: &TempDir, command: &str, seconds: u64) -> BashResult {
     let bash = Bash::new(project.path(), settings).unwrap();
     let output_file = project.path().join("output.txt");
-    bash.run(command, Some(Duration::from_secs(seconds)), &output_file).await.unwrap()
+    let control = Control { on_output: &|_| {}, stop: &CancellationToken::new() };
+    bash.run(command, Some(Duration::from_secs(seconds)), &output_file, &control).await.unwrap()
 }
 
 async fn run(project: &TempDir, command: &str, seconds: u64) -> BashResult {
@@ -75,4 +78,34 @@ async fn long_output_is_cut_in_the_middle_but_kept_in_the_file() {
 
     let full = fs::read_to_string(project.path().join("output.txt")).unwrap();
     assert!(full.contains("\n2500\n"));
+}
+
+#[tokio::test]
+async fn output_is_reported_while_the_command_runs() {
+    let project = tempfile::tempdir().unwrap();
+    let bash = Bash::new(project.path(), &Settings::default()).unwrap();
+    let pieces = Mutex::new(Vec::new());
+    let control =
+        Control { on_output: &|text| pieces.lock().unwrap().push(text), stop: &CancellationToken::new() };
+    let command = "echo one; sleep 1; echo two; sleep 1; echo three";
+    let result = bash.run(command, None, &project.path().join("output.txt"), &control).await.unwrap();
+
+    assert_eq!(*pieces.lock().unwrap(), ["one\n", "two\n"]);
+    assert_eq!(result.output, "one\ntwo\nthree\n");
+}
+
+#[tokio::test]
+async fn a_stop_kills_the_command_and_its_children_but_keeps_the_output() {
+    let project = tempfile::tempdir().unwrap();
+    let bash = Bash::new(project.path(), &Settings::default()).unwrap();
+    let stop = CancellationToken::new();
+    let control = Control { on_output: &|_| stop.cancel(), stop: &stop };
+    let command = "(sleep 3; echo alive > child.txt) & echo started; wait";
+    let started = Instant::now();
+    let result = bash.run(command, None, &project.path().join("output.txt"), &control).await.unwrap();
+
+    assert!(result.stopped && started.elapsed() < Duration::from_secs(2));
+    assert!(result.to_text().starts_with("started\n[stopped by the user, 0."), "{}", result.to_text());
+    tokio::time::sleep(Duration::from_secs(4)).await;
+    assert!(!project.path().join("child.txt").exists());
 }

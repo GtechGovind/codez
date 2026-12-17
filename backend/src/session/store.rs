@@ -4,20 +4,36 @@ use std::{
     cmp::Reverse,
     fs, io,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, ensure};
 
-use super::Transcript;
+use super::{Transcript, search::Search};
 use crate::{
-    domain::{Message, SessionInfo, Usage, title_of},
+    domain::{Message, SearchHit, SessionInfo, Usage, title_of},
     files::{read_json, write_json},
 };
 
 /// The folder that holds all sessions.
+///
+/// A running task has its session open and saves it after every turn, while the user can rename or pin the
+/// same session. So what the user changes is only changed on disk, by [`SessionStore::edit`], and
+/// [`Session::save`] takes it from there. The lock keeps the two apart.
 pub struct SessionStore {
     folder: PathBuf,
+    lock: Lock,
+}
+
+/// Held while the files of a session are read and written.
+#[derive(Clone, Default)]
+struct Lock(Arc<Mutex<()>>);
+
+impl Lock {
+    fn hold(&self) -> MutexGuard<'_, ()> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// One open session.
@@ -26,11 +42,12 @@ pub struct Session {
     pub transcript: Transcript,
     /// Where this session's files are.
     folder: PathBuf,
+    lock: Lock,
 }
 
 impl SessionStore {
     pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+        Self { folder, lock: Lock::default() }
     }
 
     /// Starts a session for a project folder.
@@ -54,7 +71,8 @@ impl SessionStore {
             updated_at: now,
             usage: Usage::default(),
         };
-        let mut session = Session { info, transcript: Transcript::new(&folder), folder };
+        let mut session =
+            Session { info, transcript: Transcript::new(&folder), folder, lock: self.lock.clone() };
         session.save()?;
         Ok(session)
     }
@@ -73,10 +91,70 @@ impl SessionStore {
     }
 
     pub fn open(&self, id: &str) -> Result<Session> {
-        let folder = self.folder.join(id);
-        let info = read_json(&info_file(&folder)).with_context(|| format!("could not open session {id}"))?;
+        let folder = self.folder_of(id)?;
+        let _lock = self.lock.hold();
+        let mut info = read_info(&folder, id)?;
         let transcript = Transcript::open(&folder)?;
-        Ok(Session { info, transcript, folder })
+        if info.model.is_none() {
+            info.model = last_model(transcript.messages());
+        }
+        Ok(Session { info, transcript, folder, lock: self.lock.clone() })
+    }
+
+    /// Changes what belongs to the user: title, model and marks. Also works while a task runs, and does
+    /// not count as using the session, so its place in the list stays.
+    pub fn edit(&self, id: &str, edit: impl FnOnce(&mut SessionInfo)) -> Result<()> {
+        let folder = self.folder_of(id)?;
+        let _lock = self.lock.hold();
+        let mut info = read_info(&folder, id)?;
+        edit(&mut info);
+        write_json(&info_file(&folder), &info)
+    }
+
+    /// A new session with the same messages, folder and model.
+    pub fn duplicate(&self, id: &str) -> Result<Session> {
+        let original = self.open(id)?;
+        let mut copy = self.create(&original.info.folder)?;
+        let copied = copy.fill_from(&original);
+        if copied.is_err() {
+            // Half a copy is worse than none.
+            let _ = fs::remove_dir_all(&copy.folder);
+        }
+        copied.map(|()| copy)
+    }
+
+    /// Deletes the files of a session for good.
+    pub fn delete(&self, id: &str) -> Result<()> {
+        let folder = self.folder_of(id)?;
+        let _lock = self.lock.hold();
+        ensure!(info_file(&folder).is_file(), "there is no session {id}");
+        fs::remove_dir_all(&folder).with_context(|| format!("could not delete session {id}"))
+    }
+
+    /// The sessions that have this text, the last used first. Upper and lower case are the same.
+    pub fn search(&self, text: &str) -> Result<Vec<SearchHit>> {
+        let Some(search) = Search::new(text) else { return Ok(Vec::new()) };
+        let hit = |session: SessionInfo| {
+            let messages = Transcript::read(&self.folder_of(&session.id).ok()?).unwrap_or_default();
+            let snippet = match search.in_messages(&messages) {
+                Some(snippet) => snippet,
+                None => search.snippet(&session.title).map(|_| String::new())?,
+            };
+            Some(SearchHit { session_id: session.id, snippet })
+        };
+        Ok(self.list()?.into_iter().filter_map(hit).collect())
+    }
+
+    /// Where the full outputs of a session's commands are.
+    pub fn outputs_folder(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.folder_of(id)?.join("outputs"))
+    }
+
+    /// An id is part of a path. Without a check, `..` would lead out of the sessions folder.
+    fn folder_of(&self, id: &str) -> Result<PathBuf> {
+        let is_name = |sign: char| sign.is_ascii_alphanumeric() || sign == '-' || sign == '_';
+        ensure!(!id.is_empty() && id.chars().all(is_name), "{id:?} is not the id of a session");
+        Ok(self.folder.join(id))
     }
 
     /// The id is the time of creation, or the next free number after it.
@@ -102,18 +180,56 @@ impl Session {
         self.transcript.push(Message::User { text: text.into() });
     }
 
-    /// Writes everything to disk. If the transcript file was edited, the edit is taken in first.
+    /// Writes everything to disk. If the transcript file was edited, the edit is taken in first. What the
+    /// user changed on disk in the meantime is kept.
     pub fn save(&mut self) -> Result<()> {
+        let _lock = self.lock.hold();
         self.transcript.sync()?;
+        let file = info_file(&self.folder);
+        if let Ok(saved) = read_json::<SessionInfo>(&file) {
+            if !saved.title.is_empty() {
+                self.info.title = saved.title;
+            }
+            self.info.model = saved.model.or(self.info.model.take());
+            self.info.is_pinned = saved.is_pinned;
+            self.info.is_archived = saved.is_archived;
+        }
         self.info.updated_at = now_ms();
-        write_json(&info_file(&self.folder), &self.info)
+        write_json(&file, &self.info)
     }
 
-    /// Where the full output of a tool call goes: `outputs/<turn>-<number>.txt`.
+    /// Where the full output of a tool call goes: `outputs/<turn>-<number>.txt`. A copied session starts
+    /// counting its turns again, so a number that is taken is passed over.
     pub fn output_file(&self, number: usize) -> PathBuf {
         let turn = self.info.usage.turns;
-        self.folder.join("outputs").join(format!("{turn:04}-{number}.txt"))
+        let file = |number| self.folder.join("outputs").join(format!("{turn:04}-{number}.txt"));
+        (number..).map(file).find(|file| !file.exists()).expect("there is always a next number")
     }
+
+    fn fill_from(&mut self, original: &Session) -> Result<()> {
+        if !original.info.title.is_empty() {
+            self.info.title = format!("{} (copy)", original.info.title);
+        }
+        self.info.model = original.info.model.clone();
+        self.transcript = original.transcript.copy_to(&self.folder);
+        for file in fs::read_dir(original.folder.join("outputs"))? {
+            let file = file?;
+            fs::copy(file.path(), self.folder.join("outputs").join(file.file_name()))?;
+        }
+        self.save()
+    }
+}
+
+/// The model that wrote the last reply.
+fn last_model(messages: &[Message]) -> Option<String> {
+    messages.iter().rev().find_map(|message| match message {
+        Message::Assistant(reply) if !reply.model.is_empty() => Some(reply.model.clone()),
+        _ => None,
+    })
+}
+
+fn read_info(folder: &Path, id: &str) -> Result<SessionInfo> {
+    read_json(&info_file(folder)).with_context(|| format!("could not open session {id}"))
 }
 
 fn info_file(session_folder: &Path) -> PathBuf {

@@ -10,20 +10,19 @@ use std::{
 
 use codez_backend::{
     Backend,
-    domain::{Event, Settings},
-    keys::Keys,
+    domain::{Event, Message, SessionInfo, Settings, TaskEnd},
 };
-use support::{FakeAi, FakeReply, claude};
+use support::{FakeAi, FakeReply, claude, error, test_keys};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
 const MODEL: &str = "claude-opus-5-5";
 
-/// A backend with a saved key and a fake AI. The key is deleted at the end.
+/// A backend with a saved key and a fake AI.
 struct Setup {
     home: TempDir,
     backend: Backend,
-    _ai: FakeAi,
+    ai: FakeAi,
 }
 
 impl Setup {
@@ -33,23 +32,23 @@ impl Setup {
         let ai = FakeAi::start(replies).await;
         backend.save_settings(&ai.settings(MODEL)).unwrap();
         backend.set_api_key(MODEL, "test-key").unwrap();
-        Self { home, backend, _ai: ai }
+        Self { home, backend, ai }
+    }
+
+    /// Sends a message and waits for the last event.
+    async fn run(&self, id: &str, text: &str) -> Event {
+        last_event(self.backend.send(id, text).unwrap()).await
+    }
+
+    /// As it is on disk.
+    fn info(&self, id: &str) -> SessionInfo {
+        let sessions = self.backend.list_sessions().unwrap();
+        sessions.into_iter().find(|session| session.id == id).unwrap()
     }
 
     fn new_session(&self) -> String {
         self.backend.create_session(self.home.path()).unwrap().id
     }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        self.backend.delete_api_key(MODEL).ok();
-    }
-}
-
-/// A separate name in the credential store, so that tests never touch real keys.
-fn test_keys(name: &str) -> Keys {
-    Keys::new(&format!("codez-test-{name}-{}", std::process::id()))
 }
 
 async fn last_event(mut events: UnboundedReceiver<Event>) -> Event {
@@ -160,4 +159,231 @@ async fn keys_live_in_the_credential_store() {
 fn files_in(folder: &Path) -> Vec<PathBuf> {
     let paths = fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path());
     paths.flat_map(|path| if path.is_dir() { files_in(&path) } else { vec![path] }).collect()
+}
+
+#[tokio::test]
+async fn a_stopped_command_keeps_its_output() {
+    let replies = vec![claude("Working.", &["echo hello; sleep 20", "echo never"]), claude("Ok.", &[])];
+    let setup = Setup::new("stopped-output", replies).await;
+    let id = setup.new_session();
+    let mut events = setup.backend.send(&id, "Go").unwrap();
+    while !matches!(events.recv().await.unwrap(), Event::ToolOutput { .. }) {}
+    setup.backend.stop(&id);
+
+    let Event::ToolFinished { output, .. } = events.recv().await.unwrap() else { panic!("not finished") };
+    assert!(output.starts_with("hello\n[stopped by the user, "), "{output}");
+    assert_eq!(last_event(events).await, Event::Stopped);
+
+    // The AI hears about both commands.
+    setup.run(&id, "And now?").await;
+    let request = setup.ai.requests()[1]["messages"].to_string();
+    assert!(request.contains("hello\\n[stopped by the user, "));
+    assert!(request.contains("[stopped by the user before this command ran]"));
+    assert_eq!(setup.info(&id).usage.commands, 1);
+}
+
+#[tokio::test]
+async fn a_task_that_waits_for_the_ai_can_be_stopped() {
+    // The server is busy, so the task waits before it tries again.
+    let setup = Setup::new("stop-waiting", vec![error(529, "overloaded")]).await;
+    let id = setup.new_session();
+    let mut events = setup.backend.send(&id, "Go").unwrap();
+    while !matches!(events.recv().await.unwrap(), Event::Retrying { .. }) {}
+    setup.backend.stop(&id);
+    assert_eq!(last_event(events).await, Event::Stopped);
+    assert!(matches!(setup.info(&id).last_task, Some(TaskEnd::Stopped { .. })));
+}
+
+#[tokio::test]
+async fn the_end_of_the_last_task_is_kept() {
+    let replies = vec![
+        claude("One.", &[]),
+        claude("Looking.", &["sleep 1", "echo a"]),
+        claude("Two.", &[]),
+        error(401, "wrong key"),
+    ];
+    let setup = Setup::new("last-task", replies).await;
+    let id = setup.new_session();
+    assert_eq!(setup.info(&id).last_task, None);
+    setup.run(&id, "One").await;
+    let before = setup.info(&id).usage;
+
+    let mut events = setup.backend.send(&id, "Two").unwrap();
+    wait_for_command(&mut events).await;
+    assert_eq!(setup.info(&id).last_task, None, "a task runs");
+    last_event(events).await;
+
+    // Only what the second task took.
+    let after = setup.info(&id);
+    let Some(TaskEnd::Done { seconds, commands, tokens, cost_usd }) = after.last_task else {
+        panic!("{:?}", after.last_task)
+    };
+    assert!((1.0..5.0).contains(&seconds), "{seconds}");
+    assert_eq!((commands, tokens), (2, 2 * 1350));
+    assert_eq!(cost_usd, Some(after.usage.cost_usd.unwrap() - before.cost_usd.unwrap()));
+
+    setup.run(&id, "Three").await;
+    let Some(TaskEnd::Failed { message }) = setup.info(&id).last_task else { panic!("not failed") };
+    assert!(message.contains("wrong key"));
+}
+
+#[tokio::test]
+async fn each_session_keeps_its_model() {
+    let setup = Setup::new("models", vec![claude("Hi.", &[]), claude("Hi.", &[])]).await;
+    let (first, second) = (setup.new_session(), setup.new_session());
+    let settings = Settings { model: "gpt-6-sol".into(), ..setup.backend.settings().unwrap() };
+    setup.backend.save_settings(&settings).unwrap();
+    setup.backend.set_session_model(&second, " claude-sonnet-5-5 ").unwrap();
+    setup.run(&first, "Hi").await;
+    setup.run(&second, "Hi").await;
+
+    let models: Vec<_> = setup.ai.requests().iter().map(|request| request["model"].clone()).collect();
+    assert_eq!(models, [MODEL, "claude-sonnet-5-5"]);
+    assert_eq!(setup.info(&setup.new_session()).model.as_deref(), Some("gpt-6-sol"));
+    for wrong in [" ", "nobody::any"] {
+        assert!(setup.backend.set_session_model(&first, wrong).is_err());
+    }
+    assert_eq!(setup.info(&first).model.as_deref(), Some(MODEL));
+}
+
+#[tokio::test]
+async fn a_change_during_a_task_is_not_lost() {
+    let replies = vec![claude("Waiting.", &["sleep 1"]), claude("Again.", &["true"]), claude("Done.", &[])];
+    let setup = Setup::new("change", replies).await;
+    let id = setup.new_session();
+    let mut events = setup.backend.send(&id, "First words").unwrap();
+    wait_for_command(&mut events).await;
+    setup.backend.rename_session(&id, "  My \n name ").unwrap();
+    setup.backend.set_session_model(&id, "claude-sonnet-5-5").unwrap();
+    setup.backend.pin_session(&id, true).unwrap();
+    setup.backend.archive_session(&id, true).unwrap();
+    last_event(events).await;
+
+    let info = setup.info(&id);
+    assert_eq!((info.title.as_str(), info.usage.turns), ("My name", 3));
+    assert_eq!(info.model.as_deref(), Some("claude-sonnet-5-5"));
+    assert!(info.is_pinned && info.is_archived);
+    assert_eq!(setup.ai.requests()[2]["model"], MODEL, "the new model is for the next task");
+}
+
+#[tokio::test]
+async fn marks_do_not_move_a_session() {
+    let setup = Setup::new("marks", vec![]).await;
+    let id = setup.new_session();
+    let before = setup.info(&id);
+    tokio::time::sleep(Duration::from_millis(10)).await;
+    setup.backend.rename_session(&id, "Name").unwrap();
+    setup.backend.pin_session(&id, true).unwrap();
+    setup.backend.archive_session(&id, true).unwrap();
+    setup.backend.archive_session(&id, false).unwrap();
+    assert!(setup.backend.rename_session(&id, " ").is_err());
+    assert_eq!(setup.info(&id), SessionInfo { title: "Name".into(), is_pinned: true, ..before });
+}
+
+#[tokio::test]
+async fn a_copy_stands_alone() {
+    let replies = vec![
+        claude("Counting.", &["seq 1 5000"]),
+        claude("Done.", &[]),
+        claude("Counting.", &["seq 5000 9999"]),
+        claude("Done.", &[]),
+    ];
+    let setup = Setup::new("copy", replies).await;
+    let settings = Settings { output_limit: 100, ..setup.backend.settings().unwrap() };
+    setup.backend.save_settings(&settings).unwrap();
+    let id = setup.new_session();
+    setup.run(&id, "Count").await;
+    let copy = setup.backend.duplicate_session(&id).unwrap();
+    setup.backend.delete_session(&id).unwrap();
+
+    assert_eq!((copy.title.as_str(), copy.usage.turns, copy.last_task), ("Count (copy)", 0, None));
+    assert_eq!(copy.model.as_deref(), Some(MODEL));
+    setup.run(&copy.id, "Count on").await;
+    let request = setup.ai.requests()[2].to_string();
+    assert!(request.contains("Counting.") && !request.contains("signed"), "reasoning fits one session only");
+
+    // Each output has its own file, also the ones from before the copy.
+    let messages = setup.backend.open_session(&copy.id).unwrap().messages;
+    let full = messages.iter().filter_map(|message| match message {
+        Message::Output { text, .. } => Some(setup.backend.full_output(&copy.id, text).unwrap().unwrap()),
+        _ => None,
+    });
+    let full: Vec<String> = full.collect();
+    assert!(full[0].starts_with("1\n2\n") && full[0].ends_with("\n5000"));
+    assert!(full[1].starts_with("5000\n") && full[1].ends_with("\n9999"));
+}
+
+#[tokio::test]
+async fn a_session_is_deleted_for_good() {
+    let setup = Setup::new("delete", vec![claude("Waiting.", &["sleep 20"])]).await;
+    let (id, other) = (setup.new_session(), setup.new_session());
+    let mut events = setup.backend.send(&id, "Wait").unwrap();
+    wait_for_command(&mut events).await;
+    let problem = setup.backend.delete_session(&id).unwrap_err();
+    assert!(problem.to_string().contains("stop the task first"));
+
+    setup.backend.stop(&id);
+    last_event(events).await;
+    setup.backend.delete_session(&id).unwrap();
+    assert_eq!(setup.backend.list_sessions().unwrap().len(), 1);
+    assert!(!setup.home.path().join("sessions").join(&id).exists());
+    assert!(setup.backend.open_session(&other).is_ok());
+    assert!(setup.backend.delete_session(&id).is_err());
+}
+
+#[tokio::test]
+async fn a_wrong_id_never_leaves_the_sessions_folder() {
+    let setup = Setup::new("ids", vec![]).await;
+    setup.new_session();
+    // Looks like a session, but is outside.
+    let outside = setup.home.path().join("outside");
+    fs::create_dir_all(outside.join("outputs")).unwrap();
+    fs::write(outside.join("session.json"), "{}").unwrap();
+
+    let absolute = outside.display().to_string();
+    for id in ["", ".", "..", "../outside", "..\\outside", "x/../../outside", &absolute] {
+        let backend = &setup.backend;
+        assert!(backend.delete_session(id).is_err(), "deleted {id:?}");
+        assert!(backend.open_session(id).is_err());
+        assert!(backend.rename_session(id, "x").is_err());
+        assert!(backend.duplicate_session(id).is_err());
+        assert!(backend.full_output(id, "x").is_err());
+        assert!(backend.send(id, "x").is_err());
+    }
+    assert!(outside.join("session.json").exists());
+    assert_eq!(setup.backend.list_sessions().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn sessions_are_found_by_title_and_messages() {
+    let replies = vec![claude("The Parser is broken.", &["echo secret-output"]), claude("Fixed.", &[])];
+    let setup = Setup::new("search", replies).await;
+    let (first, second) = (setup.new_session(), setup.new_session());
+    setup.run(&first, "Look at this").await;
+    setup.backend.rename_session(&second, "Parser work").unwrap();
+
+    let find = |text: &str| -> Vec<(String, String)> {
+        let hits = setup.backend.search_sessions(text).unwrap();
+        hits.into_iter().map(|hit| (hit.session_id, hit.snippet)).collect()
+    };
+    let by_message = (first.clone(), "The Parser is broken.".into());
+    assert_eq!(find("parser"), [by_message, (second, String::new())]);
+    assert_eq!(find("echo secret"), [(first, "echo secret-output".into())]);
+    assert!(find("[exit 0").is_empty(), "outputs are not searched");
+    assert!(find(" ").is_empty());
+}
+
+#[tokio::test]
+async fn a_conversation_is_written_as_markdown() {
+    let setup =
+        Setup::new("markdown", vec![claude("Looking.", &["echo hi"]), claude("All good.", &[])]).await;
+    let id = setup.new_session();
+    setup.run(&id, "Check it").await;
+    let text = setup.backend.session_as_markdown(&id).unwrap();
+    assert!(
+        text.starts_with(
+            "# Check it\n\n## User\n\nCheck it\n\n## Codez\n\nLooking.\n\n```bash\necho hi\n```"
+        )
+    );
+    assert!(text.ends_with("All good.\n") && !text.contains("[codez]"));
 }

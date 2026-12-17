@@ -29,7 +29,8 @@ pub struct Usage {
     /// How many commands ran.
     #[serde(default)]
     pub commands: u64,
-    /// The part of each model, by its name.
+    /// The part of each model, by its name without the thinking level. Turns from before this was kept are
+    /// only in the totals.
     #[serde(default)]
     pub by_model: BTreeMap<String, ModelUsage>,
 }
@@ -61,13 +62,20 @@ impl Default for Usage {
 }
 
 impl Usage {
-    pub fn add_turn(&mut self, tokens: Tokens, cost_usd: Option<f64>) {
+    pub fn add_turn(&mut self, model: &str, tokens: Tokens, cost_usd: Option<f64>) {
         self.turns += 1;
         self.context_tokens = tokens.input + tokens.output;
         self.input_tokens += tokens.input;
         self.cached_tokens += tokens.cached;
         self.output_tokens += tokens.output;
         self.cost_usd = self.cost_usd.zip(cost_usd).map(|(total, turn)| total + turn);
+
+        let free = ModelUsage { cost_usd: Some(0.0), ..ModelUsage::default() };
+        let model = self.by_model.entry(model.into()).or_insert(free);
+        model.input_tokens += tokens.input;
+        model.cached_tokens += tokens.cached;
+        model.output_tokens += tokens.output;
+        model.cost_usd = model.cost_usd.zip(cost_usd).map(|(total, turn)| total + turn);
     }
 
     /// The line the AI sees after each turn, so that it can manage its context and cost.

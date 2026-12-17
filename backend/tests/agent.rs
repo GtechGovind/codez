@@ -14,6 +14,7 @@ use codez_backend::{
 };
 use support::{EventLog, FakeAi, FakeReply, claude, claude_cut_off, error, openai};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 const CLAUDE: &str = "claude-opus-5-5";
 
@@ -38,7 +39,10 @@ impl Setup {
         let settings = self.ai.settings(model);
         let client = AiClient::new(&settings, Some("test-key".into()))?;
         let tools = Tools::new(self.project.path(), &settings)?;
-        run_task(&client, &tools, &mut self.session, text, &|event| self.log.add(event)).await
+        let (stop, log) = (CancellationToken::new(), &self.log);
+        let answer =
+            run_task(&client, &tools, &mut self.session, text, &stop, &|event| log.add(event)).await?;
+        Ok(answer.expect("the task was not stopped"))
     }
 }
 
@@ -52,12 +56,15 @@ async fn works_until_the_final_answer() {
     assert_eq!(fs::read_to_string(setup.project.path().join("a.txt")).unwrap(), "hi\n");
     assert_eq!(setup.session.info.usage.turns, 2);
     assert!(setup.session.info.usage.cost_usd.unwrap() > 0.0);
+    assert_eq!(setup.session.info.usage.commands, 2);
+    assert_eq!(setup.session.info.usage.by_model[CLAUDE].output_tokens, 100);
 
     let events = setup.log.all();
     let mut kinds: Vec<&str> = events
         .iter()
         .map(|event| match event {
             Event::Text { .. } => "text",
+            Event::WritingCommand { .. } => "writing",
             Event::ToolStarted { .. } => "started",
             Event::ToolFinished { .. } => "finished",
             Event::UsageUpdated { .. } => "usage",
@@ -65,7 +72,9 @@ async fn works_until_the_final_answer() {
         })
         .collect();
     kinds.dedup(); // Text arrives in pieces.
-    assert_eq!(kinds, ["text", "started", "finished", "started", "finished", "usage", "text", "usage"]);
+    let expected =
+        ["text", "writing", "started", "finished", "started", "finished", "usage", "text", "usage"];
+    assert_eq!(kinds, expected);
 }
 
 #[tokio::test]
@@ -120,4 +129,20 @@ async fn a_cut_off_reply_is_continued() {
     let mut setup = Setup::new(vec![claude_cut_off("One, two"), claude("three.", &[])]).await;
     assert_eq!(setup.run(CLAUDE, "Count").await.unwrap(), "three.");
     assert!(setup.ai.requests()[1].to_string().contains("cut off by the length limit"));
+}
+
+#[tokio::test]
+async fn a_running_command_reports_its_output() {
+    let replies = vec![claude("Building.", &["echo one; sleep 1; echo two"]), claude("Done.", &[])];
+    let mut setup = Setup::new(replies).await;
+    setup.run(CLAUDE, "Build").await.unwrap();
+
+    let events = setup.log.all();
+    let started = events.iter().find_map(|event| match event {
+        Event::ToolStarted { call } => Some(call.id.clone()),
+        _ => None,
+    });
+    let live = Event::ToolOutput { call_id: started.unwrap(), text: "one\n".into() };
+    let live = events.iter().position(|event| *event == live).expect("no live output");
+    assert!(matches!(events[live + 1], Event::ToolFinished { .. }));
 }

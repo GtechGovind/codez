@@ -12,6 +12,7 @@ The Rust library in `backend/`. The words it uses are in [../domain.md](../domai
 | 4 | [Complete a task](stories/04-complete-a-task.md) | Done |
 | 5 | [Edit the context](stories/05-edit-the-context.md) | Done |
 | 6 | [Control it from the app](stories/06-control-it-from-the-app.md) | Done |
+| 7 | [Manage my sessions](stories/07-manage-my-sessions.md) | Done |
 
 ## How a story works
 
