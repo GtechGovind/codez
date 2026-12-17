@@ -39,6 +39,7 @@ beside GPUI.
 | "Ran …" command rows, collapsed groups | Flex rows that expand on click | Exact |
 | Mermaid diagrams | `merman` makes an SVG, GPUI draws it; without `layout-elk` because of its licence | Exact |
 | Output pane, resizable | Flex split or GPUI Kit resizable panel | Exact |
+| Terminal of cards, with text to select and no cursor | `list()` of slices of cards; `SelectableText` of GPUI Kit, not an input | Exact |
 | Context ring and bar | `canvas()` with `PathBuilder` arc, or segmented `div`s | Exact |
 | Context popover, model picker, menus | GPUI Kit `Popover` and `PopupMenu`, anchored to the trigger | Exact |
 | Model picker's frosted background | No per-element backdrop blur in upstream GPUI | **Close**: solid white at 98% |
@@ -64,14 +65,16 @@ scale or rotate on a `div`**. SVGs can be rotated and scaled with `with_transfor
 |---|---|---|
 | Send becomes Stop (arrow out, square in) | Cross-fade two SVGs; rotate the arrow with `with_transformation` | Exact |
 | Button press dips to 92% | No `div` scale | **Close**: darken the button for 120 ms |
-| Thinking shimmer across the text | No gradient-filled text | **Close**: a sweep of the text colour across each character with `StyledText` highlights, or a soft pulse of opacity |
+| Thinking: shimmer, a star that breathes, words that scramble | No gradient-filled text: a sweep of the text colour across the characters with `StyledText`. The star is an SVG with `with_transformation`. The word is worked out from the time of the task | Exact |
 | Streaming words fade in, caret blinks | Opacity per new chunk; caret on a repeating animation | Exact |
 | Spinner, then a check draws itself | Rotate the SVG; draw the check with `PathBuilder` up to t | Exact |
 | Context ring fills and turns amber past 80% | Animate the arc's end angle and colour | Exact |
 | Done pill pops in with a spring | No `div` scale | **Close**: rise 6 px and fade in with the spring curve; the check draws as above |
 | Menus grow from 96% to 100% | No `div` scale | **Close**: fade and rise 4 px |
 | Working dot breathes | Animate the shadow spread and alpha | Exact |
-| Toast slides up, new row slides in, output pane slides in | Animate offsets, height and opacity | Exact |
+| Toast slides up, new row slides in, output pane slides in | Animate offsets, height and opacity | Exact. The chat takes its last width at once, because a list measures all rows again when its width changes |
+| Menus, dialogs and panels close | `with_animation` cannot play an end. `motion::presence` (GPUI Kit's `Presence`) keeps the element until it has faded | Exact |
+| A value changes: knob, ring, bar, chevron, colour | `motion::glide` and `motion::glide_color` | Exact |
 | Loading skeleton shimmer | Animate a gradient's stop positions | Exact |
 | Reduced motion | Read the Windows "Show animations" setting; use 120 ms fades | **Extra** (`windows` crate) |
 
