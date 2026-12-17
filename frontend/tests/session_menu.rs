@@ -1,6 +1,6 @@
 //! Story F15: the menu of a session, in a window.
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, time::Duration};
 
 use codez_app::{
     actions::{self, Run, UserAction},
@@ -276,4 +276,50 @@ fn the_rest_of_the_menu(cx: &mut TestAppContext) {
         setup.app.read_with(cx, |app, _| app.folder() == Some(folder.as_path())),
         "Home keeps the folder"
     );
+}
+
+/// Lets an animation go on for this long.
+fn wait(milliseconds: u64, cx: &mut VisualTestContext) {
+    cx.executor().advance_clock(Duration::from_millis(milliseconds));
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_menu_that_closes_takes_no_click(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    let is_pinned = |cx: &VisualTestContext| {
+        setup.app.read_with(cx, |app, _| app.session_info(&setup.ids[1]).unwrap().is_pinned)
+    };
+    // The second row of the menu.
+    let pin = point(px(350.0), px(200.0 + 6.0 + 34.0 + 17.0));
+    setup.open_menu(1, cx);
+    wait(400, cx);
+    cx.simulate_keystrokes("escape");
+    wait(30, cx);
+    cx.simulate_click(pin, Modifiers::default());
+    assert!(!is_pinned(cx), "the menu is leaving");
+
+    wait(400, cx);
+    setup.open_menu(1, cx);
+    wait(400, cx);
+    cx.simulate_click(pin, Modifiers::default());
+    cx.run_until_parked();
+    assert!(is_pinned(cx), "the same click works while it is open");
+}
+
+#[gpui_kit::test]
+fn the_palette_gives_the_keyboard_back_at_once(cx: &mut TestAppContext) {
+    let (_setup, cx) = open(cx);
+    for close in ["escape", "secondary-k"] {
+        cx.simulate_keystrokes("secondary-k");
+        cx.run_until_parked();
+        cx.simulate_keystrokes(close);
+        // It still fades, but what is typed goes to the composer.
+        cx.simulate_input("typed");
+        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(String::new()));
+        cx.simulate_keystrokes("secondary-a secondary-x");
+        let typed = cx.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(typed.as_deref(), Some("typed"), "closed with {close}");
+    }
 }

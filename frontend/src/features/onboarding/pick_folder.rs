@@ -18,13 +18,10 @@ const MAX_RECENT: usize = 3;
 
 impl Onboarding {
     pub(super) fn pick_folder(&self, cx: &mut Context<Self>) -> Div {
-        let start = next_button("start", "Start first session", cx);
-        let start = match self.state.folder {
-            Some(_) => {
-                start.cursor_pointer().on_click(cx.listener(|onboarding, _, _, cx| onboarding.finish(cx)))
-            }
-            None => start.opacity(0.45),
-        };
+        let is_ready = self.state.folder.is_some();
+        // Without a folder a click does nothing, see `finish`.
+        let start = next_button("start", "Start first session", is_ready, cx)
+            .on_click(cx.listener(|onboarding, _, _, cx| onboarding.finish(cx)));
         let suggested = FIRST_TASKS.map(|task| self.task_row(task.text, task.note, Some(task.text), cx));
         let own_task = self.task_row("Write my own task", "", None, cx);
         let text = "Codez can run any command inside this folder. Drop a folder here or browse.";
@@ -114,6 +111,7 @@ impl Onboarding {
             cx.notify();
         });
         let colors = colors(cx);
+        let (hovered, pressed) = (colors.group, colors.fill);
         let border = if self.state.task == task { colors.ink } else { colors.line };
         div()
             .id(text)
@@ -128,6 +126,8 @@ impl Onboarding {
             .border_color(border)
             .text_size(scaled(14.0))
             .cursor_pointer()
+            .hover(move |row| row.bg(hovered))
+            .active(move |row| row.bg(pressed))
             .on_click(choose)
             .child(text)
             .child(div().text_size(scaled(12.0)).text_color(colors.secondary).child(note))

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Pixels, SharedString, Window,
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Focusable, Pixels, SharedString, Window,
     component::input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     div,
     prelude::*,
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     app::{AppEvent, AppState, Route, SessionState},
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, mix, motion, radius,
         tokens::{TEXTAREA_PADDING, hex, low_shadow, ring, scaled, shadow, text_size, tile},
     },
 };
@@ -91,8 +91,11 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-            self.send(window, cx);
+        match event {
+            InputEvent::PressEnter { shift: false, .. } => self.send(window, cx),
+            // The border shows it.
+            InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            _ => {}
         }
     }
 
@@ -204,12 +207,15 @@ impl Composer {
     }
 
     /// Texts to send next. A click only fills the composer.
-    fn follow_ups(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let texts = self.app.read(cx).session()?.follow_ups().to_vec();
+    fn follow_ups(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let session = self.app.read(cx).session();
+        let texts = session.map(|session| session.follow_ups().to_vec()).unwrap_or_default();
+        let shown = if texts.is_empty() { 0.0 } else { 1.0 };
+        let shown = motion::glide("follow-ups", shown, motion::GENTLE, window, cx);
         if texts.is_empty() {
             return None;
         }
-        let (fill, hovered) = (colors(cx).fill, colors(cx).line);
+        let (fill, hovered, pressed) = (colors(cx).fill, colors(cx).line, colors(cx).off);
         let chips = texts.into_iter().map(|text| {
             div()
                 .id(text)
@@ -222,16 +228,21 @@ impl Composer {
                 .text_ui()
                 .cursor_pointer()
                 .hover(move |chip| chip.bg(hovered))
+                .active(move |chip| chip.bg(pressed))
                 .child(text)
                 .on_click(cx.listener(move |composer, _, _, cx| {
                     let fill = AppEvent::FillComposer(text.into());
                     composer.app.update(cx, |_, cx| cx.emit(fill));
                 }))
         });
-        Some(div().flex().flex_wrap().gap(px(8.0)).pb(px(11.0)).children(chips))
+        let chips = div().flex().flex_wrap().gap(px(8.0)).pb(px(11.0)).children(chips);
+        Some(motion::rise(chips, shown))
     }
 
-    fn card(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn card(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let is_focused = self.input.read(cx).focus_handle(cx).is_focused(window);
+        let focused = if is_focused { 1.0 } else { 0.0 };
+        let focused = motion::glide("focused", focused, motion::STANDARD, window, cx);
         let colors = colors(cx).clone();
         let field = Textarea::new(&self.input).appearance(false);
         let field = match is_home {
@@ -264,7 +275,7 @@ impl Composer {
                 .pb(px(9.0))
                 .pl(px(19.0))
                 .rounded(radius::COMPOSER)
-                .border_color(colors.line)
+                .border_color(mix(colors.hairline, colors.line, focused))
                 .shadow(low_shadow())
                 .child(text.py(px(2.0)))
                 .child(controls);
@@ -277,21 +288,24 @@ impl Composer {
             .pb(px(11.0))
             .pl(px(19.0))
             .rounded(px(24.0))
-            .border_color(accent.opacity(0.6))
-            .shadow(vec![ring(accent.opacity(0.1), 4.0), shadow(0.05, 8.0, 24.0)])
+            .border_color(mix(colors.line, accent.opacity(0.6), focused))
+            .shadow(vec![ring(accent.opacity(0.1 * focused), 4.0), shadow(0.05, 8.0, 24.0)])
             .child(text.min_h(scaled(3.0 * HOME_LINE)))
             .child(div().ml(px(-10.0)).child(controls))
     }
 
-    fn notice(&self, cx: &App) -> Div {
+    fn notice(&self, window: &mut Window, cx: &mut App) -> Div {
         const CARE: &str = "AI can make mistakes. Please review carefully.";
         let notice = div().flex().items_center().justify_center().h(px(28.0));
         let notice = notice.text_caption().text_color(colors(cx).secondary);
-        match (self.is_working(cx), self.is_too_early) {
-            (false, _) => notice.child(CARE),
-            (true, false) => notice.child(format!("Esc stops  ·  {CARE}")),
-            (true, true) => notice.child("You can send this when the task is done. Esc stops it."),
-        }
+        let (number, text) = match (self.is_working(cx), self.is_too_early) {
+            (false, _) => (0.0, CARE.into()),
+            (true, false) => (1.0, format!("Esc stops  ·  {CARE}")),
+            (true, true) => (2.0, "You can send this when the task is done. Esc stops it.".into()),
+        };
+        // A new text fades in while the number moves to its own.
+        let moved = motion::glide("notice", number, motion::STANDARD, window, cx);
+        notice.opacity(1.0 - (number - moved).abs().min(1.0)).child(text)
     }
 }
 
@@ -313,8 +327,8 @@ impl Render for Composer {
         }
         composer
             .child(self.warning.clone())
-            .children(self.follow_ups(cx))
+            .children(self.follow_ups(window, cx))
             .child(self.card(false, window, cx))
-            .child(self.notice(cx))
+            .child(self.notice(window, cx))
     }
 }

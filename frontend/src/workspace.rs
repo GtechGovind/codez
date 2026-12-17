@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::{
     actions::Quit,
-    app::{AppState, Overlay, Route, SessionPopup, Toast},
+    app::{AppState, Route, SessionPopup, Toast},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
         session::SessionView, session_menu::SessionMenu, settings::SettingsView, sidebar::Sidebar,
@@ -523,7 +523,7 @@ pub fn sheet(cx: &App) -> Div {
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let AppState { route, overlay, .. } = *self.app.read(cx);
+        let AppState { route, .. } = *self.app.read(cx);
         let top = WindowTop::of(window);
         let place = self.sidebar_place(window, cx);
         let slide = self.slide(place, window, cx);
@@ -562,6 +562,6 @@ impl Render for Workspace {
             .child(self.session_menu.clone())
             .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
             .child(self.toasts(window, cx))
-            .when(overlay == Some(Overlay::Palette), |window| window.child(self.palette.clone()))
+            .child(self.palette.clone())
     }
 }

@@ -1,7 +1,10 @@
 //! The lines about commands. The commands themselves and what they printed are in the side panel: a click
 //! on a line shows them there.
 
-use std::{ops::Range, time::Duration};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px};
 

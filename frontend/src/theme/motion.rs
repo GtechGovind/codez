@@ -9,9 +9,9 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    Animation, App, Hsla, Styled, Window,
+    Animation, App, Hsla, InteractiveElement, ParentElement, Styled, Window,
     base::motion::{Interpolate, Presence, Transition, TransitionId, transition},
-    px,
+    div, px,
 };
 
 use super::mix;
@@ -77,6 +77,13 @@ pub fn presence(
 /// Fades an element in while it comes up a little. `t` goes from 0 to 1.
 pub fn rise<E: Styled>(element: E, t: f32) -> E {
     element.relative().opacity(t).top(px(4.0 * (1.0 - t)))
+}
+
+/// The card of a menu or a dialog: it rises while it opens and fades while it closes. While it closes,
+/// nothing in it can be clicked.
+pub fn surface<E: Styled + ParentElement>(card: E, is_open: bool, t: f32) -> E {
+    let card = rise(card, t);
+    if is_open { card } else { card.child(div().absolute().inset_0().occlude()) }
 }
 
 /// Moves a value to where it should be now. The first value is taken at once.
