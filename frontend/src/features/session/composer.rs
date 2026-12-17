@@ -200,7 +200,7 @@ impl Composer {
     }
 
     pub(super) fn send_or_stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_working(cx) { self.app.read(cx).stop() } else { self.send(window, cx) }
+        if self.is_working(cx) { self.app.update(cx, AppState::stop) } else { self.send(window, cx) }
     }
 
     /// Texts to send next. A click only fills the composer.

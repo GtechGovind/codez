@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use super::composer::Composer;
 use crate::{
-    app::Overlay,
+    app::{Overlay, SessionState},
     models::{self, Effort},
     platform::{KEY_GAP, MAIN_KEY},
     theme::{
@@ -155,6 +155,7 @@ impl Composer {
     /// The arrow turns away and a square grows in its place, so Stop is already under the mouse.
     fn send_button(&self, is_home: bool, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_working = self.is_working(cx);
+        let is_stopping = self.app.read(cx).session().is_some_and(SessionState::is_stopping);
         let (ink, on_ink) = (colors(cx).ink, colors(cx).on_ink);
         let (id, tooltip) = if is_working { ("stop", "Stop (Esc)") } else { ("send", "Send (Enter)") };
         let symbol = div().relative().size(px(17.0));
@@ -181,6 +182,7 @@ impl Composer {
             .size(px(if is_home { 36.0 } else { 34.0 }))
             .rounded_full()
             .bg(ink)
+            .when(is_stopping, |button| button.opacity(0.45))
             .cursor_pointer()
             // GPUI cannot scale a button, so a press changes its colour instead.
             .hover(move |button| button.bg(ink.opacity(0.88)))

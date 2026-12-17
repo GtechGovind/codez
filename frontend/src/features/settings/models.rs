@@ -25,7 +25,8 @@ impl SettingsView {
         let prices = div()
             .flex()
             .flex_col()
-            .gap(px(2.0))
+            .gap(px(3.0))
+            .pt(px(16.0))
             .text_body()
             .child(div().font_weight(FontWeight::MEDIUM).child(PRICES.title))
             .child(detail(about_prices, cx));

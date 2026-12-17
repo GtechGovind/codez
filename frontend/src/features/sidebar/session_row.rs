@@ -4,11 +4,11 @@ use std::time::Duration;
 
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, FontWeight, Hsla, MouseButton, Pixels, Point, Stateful, div,
-    prelude::*, px,
+    AnyElement, App, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, Pixels, Point, Stateful,
+    Window, div, prelude::*, px,
 };
 
-use super::{CHAT_HEIGHT, Sidebar, clock::Clock, quiet_text};
+use super::{CHAT_HEIGHT, Sidebar, clock::Clock, pressed, quiet_text};
 use crate::{
     app::{Route, SessionPopup, Status},
     theme::{Colors, TextStyles, colors, motion, radius},
@@ -36,11 +36,12 @@ pub fn timer(elapsed: Duration) -> String {
 }
 
 impl Sidebar {
-    /// `color` is that of its folder.
+    /// `color` is that of its folder. `shown` goes from 0 to 1 while the row comes.
     pub(super) fn session_row(
         &self,
         session: &SessionInfo,
         color: Hsla,
+        shown: f32,
         clock: Clock,
         cx: &Context<Self>,
     ) -> AnyElement {
@@ -52,7 +53,7 @@ impl Sidebar {
 
         let dot = line_dot(status, is_selected.then(|| (session.id.clone().into(), color)), cx);
         if let Some(rename) = self.rename.as_ref().filter(|rename| rename.id == session.id) {
-            return self.name_field(rename, dot, cx).into_any_element();
+            return slot(self.name_field(rename, dot, cx), CHAT_HEIGHT, shown);
         }
         let title = if session.title.is_empty() { "New session" } else { &session.title };
         let time = match status {
@@ -62,7 +63,8 @@ impl Sidebar {
             _ => quiet_text(clock.age(session.updated_at), cx),
         };
 
-        let hovered = colors.ink;
+        let (hovered, faint) = (colors.ink, colors.on_shell.opacity(0.6));
+        let pressed = pressed(colors.on_shell);
         let id = session.id.clone();
         let menu_app = self.app.clone();
         let menu_id = id.clone();
@@ -89,7 +91,11 @@ impl Sidebar {
             .cursor_pointer()
             .map(|row| match is_selected {
                 true => row.font_weight(FontWeight::SEMIBOLD),
-                false => row.text_color(colors.quiet).hover(move |row| row.text_color(hovered)),
+                false => row
+                    .text_color(colors.quiet)
+                    .rounded(radius::ROW)
+                    .hover(move |row| row.text_color(hovered).bg(faint))
+                    .active(move |row| row.bg(pressed)),
             })
             .on_click(cx.listener(move |sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.open_session(&id, cx));
@@ -99,24 +105,50 @@ impl Sidebar {
             .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
             .children(pin)
             .child(row_end(time, menu_button.size(px(22.0))));
-        match self.is_arriving(&session.id) {
-            true => slide_in(row, colors.accent),
-            false => row.into_any_element(),
-        }
+        // A new session arrives with a short blue tint.
+        let tint = self.is_arriving(&session.id).then(|| {
+            let tint = colors.accent.opacity(0.3 * (1.0 - shown));
+            div().absolute().inset_0().rounded(radius::ROW).bg(tint)
+        });
+        slot(div().relative().flex_none().child(row).children(tint), CHAT_HEIGHT, shown)
     }
 }
 
 /// What the session does, as a dot on the line of its folder. `open`: there is a ring around it.
 fn line_dot(status: Status, open: Option<ui::Open>, cx: &App) -> Div {
     let color = dot_color(status, colors(cx));
-    let dot = match (status, color) {
+    let size = match (color.is_some(), open.is_some()) {
         // The ring is hollow, or filled with the colour.
-        _ if open.is_some() => color.map(|color| ui::dot(Some(color), cx).size(px(6.0)).into_any_element()),
-        (Status::Working { .. }, _) => Some(ui::working_dot("dot", cx).into_any_element()),
-        _ => Some(ui::dot(color, cx).into_any_element()),
+        (false, true) => 0.0,
+        (true, true) | (false, false) => 6.0,
+        (true, false) => 8.0,
     };
+    let breathes = open.is_none() && matches!(status, Status::Working { .. });
     let place = div().relative().flex().flex_none().items_center().justify_center().size(px(8.0));
-    place.child(ui::thread_stop(open)).children(dot)
+    place.child(ui::thread_stop(open)).child(StatusDot {
+        color: color.unwrap_or(colors(cx).idle),
+        size,
+        breathes,
+    })
+}
+
+/// Goes to its new colour and size when the status changes.
+#[derive(IntoElement)]
+struct StatusDot {
+    color: Hsla,
+    size: f32,
+    breathes: bool,
+}
+
+impl RenderOnce for StatusDot {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let color = motion::glide_color("dot-color", self.color, motion::STANDARD, window, cx);
+        let size = motion::glide("dot-size", self.size, motion::STANDARD, window, cx);
+        match self.breathes {
+            true => ui::working_dot("dot", cx).into_any_element(),
+            false => ui::dot(Some(color), cx).size(px(size)).into_any_element(),
+        }
+    }
 }
 
 /// The end of a row: a text, and a button in its place while the mouse is on the row.
@@ -135,15 +167,13 @@ fn row_end(text: Div, button: Stateful<Div>) -> Div {
     div().relative().flex_none().child(text).child(button)
 }
 
-/// The list opens a gap, and the row arrives in it with a short blue tint.
-fn slide_in(row: impl IntoElement, tint: Hsla) -> AnyElement {
-    let tint = div().absolute().inset_0().rounded(radius::ROW).bg(tint);
-    let tint = tint.with_animation("tint", motion::gentle(), |tint, t| tint.opacity(0.3 * (1.0 - t)));
-    div()
-        .relative()
-        .flex_none()
-        .child(row)
-        .child(tint)
-        .with_animation("arriving", motion::gentle(), |slot, t| slot.h(px(CHAT_HEIGHT * t)).opacity(t))
-        .into_any_element()
+/// The place of a row that comes or goes: the list opens a gap of `height`, and the row fades in it. The
+/// row stays in the middle of the gap, so that the line through the dots gets shorter with it.
+pub(super) fn slot(row: impl IntoElement, height: f32, shown: f32) -> AnyElement {
+    if shown >= 1.0 {
+        return row.into_any_element();
+    }
+    let row = div().relative().flex_none().top(px(-height * (1.0 - shown) / 2.0)).child(row);
+    let slot = div().flex().flex_col().flex_none().overflow_hidden();
+    slot.h(px(height * shown)).opacity(shown).child(row).into_any_element()
 }

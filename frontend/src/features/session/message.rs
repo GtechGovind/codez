@@ -11,10 +11,10 @@ use gpui_kit::{
     px, relative, transparent_black,
 };
 
-use super::{diagram::Diagrams, state::Entry};
+use super::{check::drawn_check, diagram::Diagrams, state::Entry};
 use crate::{
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, motion, radius,
         tokens::{self, scaled},
     },
     ui::{IconName, icon},
@@ -112,10 +112,10 @@ impl RenderOnce for CodeActions {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let is_copied = window.use_keyed_state("is-copied", cx, |_, _| false);
         let colors = colors(cx);
-        let (secondary, hovered) = (colors.secondary, colors.line);
+        let (secondary, hovered, pressed) = (colors.secondary, colors.line, colors.off);
         let sign = match *is_copied.read(cx) {
-            true => icon(IconName::Check, 13.0, colors.done),
-            false => icon(IconName::Copy, 13.0, secondary),
+            true => drawn_check("copied", 13.0, colors.done, motion::standard()).into_any_element(),
+            false => icon(IconName::Copy, 13.0, secondary).into_any_element(),
         };
         let label = if *is_copied.read(cx) { "Copied".into() } else { self.language };
         let code = self.code;
@@ -134,6 +134,7 @@ impl RenderOnce for CodeActions {
             .text_color(secondary)
             .cursor_pointer()
             .hover(move |button| button.bg(hovered))
+            .active(move |button| button.bg(pressed))
             .when(self.is_quiet, |button| button.invisible().group_hover(REPLY, |button| button.visible()))
             .children((!label.is_empty()).then_some(label))
             .child(sign)

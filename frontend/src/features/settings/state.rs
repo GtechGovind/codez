@@ -26,7 +26,7 @@ pub enum Page {
     About,
 }
 
-/// The sidebar. The sheet has its own order: [`Page::ALL`].
+/// The sidebar, in the order of the sheet.
 pub const GROUPS: [&[Page]; 3] = [
     &[Page::Providers, Page::Models, Page::Agent],
     &[Page::Appearance, Page::Shortcuts],
@@ -37,8 +37,8 @@ impl Page {
     /// From the top of the sheet to the bottom.
     pub const ALL: [Page; 7] = [
         Page::Providers,
-        Page::Agent,
         Page::Models,
+        Page::Agent,
         Page::Appearance,
         Page::Shortcuts,
         Page::Data,

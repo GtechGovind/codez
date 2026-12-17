@@ -7,15 +7,15 @@ mod rename;
 pub mod session_row;
 
 use std::{
-    collections::HashSet,
-    path::PathBuf,
+    collections::{HashMap, HashSet},
+    path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString,
-    Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px, white,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, ScrollHandle,
+    SharedString, Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px, white,
 };
 
 use crate::{
@@ -32,8 +32,11 @@ use clock::Clock;
 use folders::archived;
 pub use folders::folders_by_age;
 use rename::Rename;
+use session_row::slot;
 
 const FOLDER_HEIGHT: f32 = 32.0;
+/// Above a folder, and above the row that shows more of them.
+const FOLDER_GAP: f32 = 10.0;
 /// The chats are smaller than their folders, so that they look like parts of them.
 const CHAT_HEIGHT: f32 = 28.0;
 /// Of more folders, the last used are shown.
@@ -55,10 +58,27 @@ pub struct Sidebar {
     arrival: Option<Arrival>,
 }
 
-/// A session that was just created. Its row slides in.
+/// A session that was just created, or that came back from the archive. Its row slides in.
 struct Arrival {
     id: String,
     at: Instant,
+}
+
+/// How far each row is there, from 0 to 1, by its key. A row that is gone is not in it.
+type Shown = HashMap<SharedString, f32>;
+
+const MORE_FOLDERS: &str = "more-folders";
+
+fn folder_key(folder: &Path) -> SharedString {
+    format!("folder {}", folder.display()).into()
+}
+
+fn show_all_key(folder: &Path) -> SharedString {
+    format!("all of {}", folder.display()).into()
+}
+
+fn archive_key(session: &SessionInfo) -> SharedString {
+    format!("archived {}", session.id).into()
 }
 
 impl Sidebar {
@@ -70,7 +90,7 @@ impl Sidebar {
         })
         .detach();
         keep_ages_fresh(cx);
-        let known = app.read(cx).sessions.iter().map(|session| session.id.clone()).collect();
+        let known = listed(&app.read(cx).sessions).map(|session| session.id.clone()).collect();
         Self {
             app,
             folded: HashSet::new(),
@@ -85,13 +105,12 @@ impl Sidebar {
     }
 
     fn notice_arrival(&mut self, cx: &Context<Self>) {
-        for session in &self.app.read(cx).sessions {
-            if !self.known.contains(&session.id) {
-                self.known.insert(session.id.clone());
-                self.folded.remove(&session.folder);
-                self.arrival = Some(Arrival { id: session.id.clone(), at: Instant::now() });
-            }
+        let sessions = &self.app.read(cx).sessions;
+        for session in listed(sessions).filter(|session| !self.known.contains(&session.id)) {
+            self.folded.remove(&session.folder);
+            self.arrival = Some(Arrival { id: session.id.clone(), at: Instant::now() });
         }
+        self.known = listed(sessions).map(|session| session.id.clone()).collect();
     }
 
     fn is_arriving(&self, id: &str) -> bool {
@@ -121,7 +140,7 @@ impl Sidebar {
 
     fn search(&self, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
-        let hovered = colors.ink.opacity(0.09);
+        let (hovered, pressed) = (colors.ink.opacity(0.09), colors.ink.opacity(0.13));
         let keys = div()
             .flex_none()
             .px(px(6.0))
@@ -134,6 +153,7 @@ impl Sidebar {
             .id("search")
             .cursor_pointer()
             .hover(move |field| field.bg(hovered))
+            .active(move |field| field.bg(pressed))
             .on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.toggle_overlay(Overlay::Palette, cx));
             }))
@@ -147,55 +167,106 @@ impl Sidebar {
         is_renamed || self.app.read(cx).current.as_deref() == Some(id)
     }
 
-    /// A folder and its chats. The open chat is always shown, also if the folder is folded.
+    /// The last used folders, and those with a chat that is always shown.
+    fn is_folder_shown(&self, place: usize, group: &FolderGroup, cx: &App) -> bool {
+        place < FOLDERS_SHOWN || group.sessions.iter().any(|session| self.is_always_shown(&session.id, cx))
+    }
+
+    /// Every row the list can have, by its key, and whether it shows now. The open chat always shows, also
+    /// if its folder is folded.
+    fn rows_to_show(&self, cx: &App) -> Vec<(SharedString, bool)> {
+        let sessions = &self.app.read(cx).sessions;
+        let mut rows = Vec::new();
+        let mut has_hidden_folders = false;
+        for (place, group) in group_by_folder(sessions).iter().enumerate() {
+            let is_shown = self.is_folder_shown(place, group, cx);
+            has_hidden_folders |= !is_shown;
+            let is_shown = is_shown || self.are_all_folders_shown;
+            let is_open = is_shown && !self.folded.contains(group.path);
+            let shows_all = self.unfolded.contains(group.path);
+            rows.push((folder_key(group.path), is_shown));
+            let mut has_hidden_chats = false;
+            for (place, session) in group.sessions.iter().enumerate() {
+                let is_shown = is_open && (shows_all || place < CHATS_SHOWN);
+                let is_shown = is_shown || self.is_always_shown(&session.id, cx);
+                has_hidden_chats |= !is_shown;
+                rows.push((session.id.clone().into(), is_shown));
+            }
+            rows.push((show_all_key(group.path), is_open && has_hidden_chats));
+        }
+        rows.push((MORE_FOLDERS.into(), has_hidden_folders && !self.are_all_folders_shown));
+        rows.extend(
+            archived(sessions).into_iter().map(|session| (archive_key(session), self.is_archive_open)),
+        );
+        rows
+    }
+
+    /// Moves every row a bit further to where it should be.
+    fn shown_rows(&self, window: &mut Window, cx: &mut App) -> Shown {
+        let mut shown = Shown::new();
+        for (key, is_shown) in self.rows_to_show(cx) {
+            let open = if is_shown { 1.0 } else { 0.0 };
+            let open = motion::glide(key.clone(), open, motion::STANDARD, window, cx);
+            if is_shown || open > 0.0 {
+                shown.insert(key, open);
+            }
+        }
+        if let Some(arrival) = &self.arrival
+            && let Some(open) = shown.get_mut(arrival.id.as_str())
+        {
+            *open = motion::ease(motion::passed(arrival.at, motion::GENTLE, window, cx));
+        }
+        shown
+    }
+
+    /// A folder and its chats.
     fn folder_rows(
         &self,
         group: &FolderGroup,
         order: usize,
+        shown: &Shown,
         clock: Clock,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
+        let Some(open) = shown.get(&folder_key(group.path)) else { return Vec::new() };
         let is_folded = self.folded.contains(group.path);
-        let shows_all = self.unfolded.contains(group.path);
         let app = self.app.read(cx);
-        let (shown, hidden): (Vec<_>, Vec<_>) =
-            group.sessions.iter().enumerate().partition(|(place, session)| {
-                self.is_always_shown(&session.id, cx) || !is_folded && (shows_all || *place < CHATS_SHOWN)
-            });
-        let is_working_unseen = hidden.iter().any(|(_, session)| app.is_working(&session.id));
-        let mut rows = vec![folder_row(group, order, is_folded, is_working_unseen, cx).into_any_element()];
-        rows.extend(
-            shown
-                .into_iter()
-                .map(|(_, session)| self.session_row(session, ui::folder_color(order), clock, cx)),
-        );
-        if !is_folded && !hidden.is_empty() {
+        let row_of = |session: &SessionInfo| shown.get(session.id.as_str()).copied();
+        let is_working_unseen =
+            group.sessions.iter().any(|session| row_of(session).is_none() && app.is_working(&session.id));
+        let folder = folder_row(group, order, is_folded, is_working_unseen, cx);
+        let mut rows = vec![slot(folder, FOLDER_GAP + FOLDER_HEIGHT, *open)];
+        rows.extend(group.sessions.iter().filter_map(|session| {
+            Some(self.session_row(session, ui::folder_color(order), row_of(session)?, clock, cx))
+        }));
+        let key = show_all_key(group.path);
+        if let Some(open) = shown.get(&key) {
             let folder = group.path.to_path_buf();
             let show = cx.listener(move |sidebar, _: &ClickEvent, _, cx| {
                 sidebar.unfolded.insert(folder.clone());
                 cx.notify();
             });
             let label = format!("Show all {}", group.sessions.len());
-            let id = SharedString::from(format!("all of {}", group.path.display()));
-            rows.push(more_row(id, IconName::ChevronDown, label, cx).on_click(show).into_any_element());
+            let row = more_row(key, IconName::ChevronDown, label, cx).on_click(show);
+            rows.push(slot(row, CHAT_HEIGHT, *open));
         }
         rows
     }
 
     /// The folders that were not used for the longest time are behind one row.
-    fn more_folders(&self, number: usize, cx: &Context<Self>) -> AnyElement {
+    fn more_folders(&self, number: usize, open: f32, cx: &Context<Self>) -> AnyElement {
         let label = format!("{number} more folder{}", if number == 1 { "" } else { "s" });
-        more_row("more-folders", IconName::ChevronRight, label, cx)
-            .mt(px(10.0))
-            .on_click(cx.listener(|sidebar, _, _, cx| {
+        let row = more_row(MORE_FOLDERS, IconName::ChevronRight, label, cx).mt(px(FOLDER_GAP)).on_click(
+            cx.listener(|sidebar, _, _, cx| {
                 sidebar.are_all_folders_shown = true;
                 cx.notify();
-            }))
-            .into_any_element()
+            }),
+        );
+        slot(row, FOLDER_GAP + CHAT_HEIGHT, open)
     }
 
     /// At the end of the list, and only if there is something in it.
-    fn archive_rows(&self, clock: Clock, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn archive_rows(&self, shown: &Shown, clock: Clock, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = archived(&self.app.read(cx).sessions);
         if sessions.is_empty() {
             return Vec::new();
@@ -208,10 +279,11 @@ impl Sidebar {
         let count = quiet_text(sessions.len().to_string(), cx);
         let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, cx);
         let mut rows = vec![archive.on_click(toggle).into_any_element()];
-        if self.is_archive_open {
-            let color = tokens::hex(tokens::tile::GREY);
-            rows.extend(sessions.iter().map(|session| self.session_row(session, color, clock, cx)));
-        }
+        let color = tokens::hex(tokens::tile::GREY);
+        rows.extend(sessions.iter().filter_map(|session| {
+            let open = shown.get(&archive_key(session))?;
+            Some(self.session_row(session, color, *open, clock, cx))
+        }));
         rows
     }
 
@@ -236,6 +308,11 @@ impl Sidebar {
         let app = self.app.clone();
         move |_, _, cx| app.update(cx, |app, cx| app.run(action, cx))
     }
+}
+
+/// The sessions that are not in the archive.
+fn listed(sessions: &[SessionInfo]) -> impl Iterator<Item = &SessionInfo> {
+    sessions.iter().filter(|session| !session.is_archived)
 }
 
 /// The ages in the list, such as `42m`, change without any event.
@@ -298,12 +375,11 @@ fn fold_row(
     cx: &App,
 ) -> Stateful<Div> {
     let colors = colors(cx);
-    let hovered = colors.on_shell;
-    let chevron = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
+    let (hovered, pressed) = (colors.on_shell, pressed(colors.on_shell));
     let chevron = div()
         .flex_none()
         .when(!is_folded, |chevron| chevron.invisible().group_hover("row", |chevron| chevron.visible()))
-        .child(ui::icon(chevron, 12.0, colors.quiet));
+        .child(ui::Chevron::new("chevron", is_folded, 12.0, colors.quiet));
     div()
         .id(id)
         .group("row")
@@ -312,13 +388,14 @@ fn fold_row(
         .items_center()
         .gap(px(9.0))
         .h(px(FOLDER_HEIGHT))
-        .mt(px(10.0))
+        .mt(px(FOLDER_GAP))
         .pl(px(8.0))
         .pr(px(10.0))
         .rounded(radius::ROW)
         .cursor_pointer()
         .font_weight(FontWeight::SEMIBOLD)
         .hover(move |row| row.bg(hovered))
+        .active(move |row| row.bg(pressed))
         .child(tile.relative().child(ui::thread_start(None)))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(end)
@@ -328,7 +405,7 @@ fn fold_row(
 /// A row that shows more rows.
 fn more_row(id: impl Into<ElementId>, chevron: IconName, label: String, cx: &App) -> Stateful<Div> {
     let colors = colors(cx);
-    let hovered = colors.on_shell;
+    let (hovered, pressed) = (colors.on_shell, pressed(colors.on_shell));
     let chevron =
         div().flex().flex_none().justify_center().w(px(20.0)).child(ui::icon(chevron, 12.0, colors.quiet));
     div()
@@ -343,10 +420,16 @@ fn more_row(id: impl Into<ElementId>, chevron: IconName, label: String, cx: &App
         .rounded(radius::ROW)
         .cursor_pointer()
         .hover(move |row| row.bg(hovered))
+        .active(move |row| row.bg(pressed))
         .text_caption()
         .text_color(colors.quiet)
         .child(chevron)
         .child(label)
+}
+
+/// A row of the shell while the mouse is down on it. `hovered` is its colour before that.
+fn pressed(hovered: Hsla) -> Hsla {
+    Hsla { a: hovered.a * 1.8, ..hovered }
 }
 
 /// A count, a time or a small fact at the end of a row.
@@ -386,18 +469,17 @@ fn add_button(cx: &App) -> Stateful<Div> {
 }
 
 impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let clock = Clock::read();
+        let shown = self.shown_rows(window, cx);
         let sessions = &self.app.read(cx).sessions;
         let groups = group_by_folder(sessions);
         let colors_of = folders_by_age(sessions);
-        let (shown, hidden): (Vec<_>, Vec<_>) = groups.iter().enumerate().partition(|(place, group)| {
-            let has_shown = |session: &&SessionInfo| self.is_always_shown(&session.id, cx);
-            self.are_all_folders_shown || *place < FOLDERS_SHOWN || group.sessions.iter().any(has_shown)
-        });
-        let rows = shown.into_iter().flat_map(|(_, group)| {
+        let is_more = |(place, group): &(usize, &FolderGroup)| !self.is_folder_shown(*place, group, cx);
+        let more = groups.iter().enumerate().filter(is_more).count();
+        let rows = groups.iter().flat_map(|group| {
             let order = colors_of.iter().position(|folder| *folder == group.path).unwrap_or_default();
-            self.folder_rows(group, order, clock, cx)
+            self.folder_rows(group, order, &shown, clock, cx)
         });
         let list = div()
             .id("sessions")
@@ -411,8 +493,8 @@ impl Render for Sidebar {
             .track_scroll(&self.scroll)
             .child(ui::thread())
             .children(rows)
-            .when(!hidden.is_empty(), |list| list.child(self.more_folders(hidden.len(), cx)))
-            .children(self.archive_rows(clock, cx));
+            .children(shown.get(MORE_FOLDERS).map(|open| self.more_folders(more, *open, cx)))
+            .children(self.archive_rows(&shown, clock, cx));
         div()
             .flex()
             .flex_col()

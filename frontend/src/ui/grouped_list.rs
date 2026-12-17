@@ -1,6 +1,9 @@
 use gpui_kit::{AnyElement, App, Div, SharedString, div, prelude::*, px};
 
-use crate::theme::{TextStyles, colors, radius};
+use crate::theme::{TextStyles, colors, radius, tokens::scaled};
+
+/// From the edge of a group to what is in it.
+pub const ROW_PADDING: f32 = 20.0;
 
 /// Rows on one quiet background with lines between them, as in Apple's settings.
 pub fn group(rows: Vec<AnyElement>, cx: &App) -> Div {
@@ -18,11 +21,12 @@ pub fn row(text: impl IntoElement, control: impl IntoElement) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(12.0))
-        .min_h(px(52.0))
-        .px(px(16.0))
-        .py(px(9.0))
+        .gap(px(24.0))
+        .min_h(px(60.0))
+        .px(px(ROW_PADDING))
+        .py(px(14.0))
         .text_body()
+        .line_height(scaled(20.0))
         .child(text)
         .child(control)
 }

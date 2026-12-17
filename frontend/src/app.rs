@@ -207,7 +207,7 @@ impl AppState {
             UserAction::FindInSession => {}
             UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
             UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
-            UserAction::Stop => self.stop(),
+            UserAction::Stop => self.stop(cx),
         }
     }
 
@@ -426,10 +426,13 @@ impl AppState {
     }
 
     /// Stops the task of the current session. Its last event then says so.
-    pub fn stop(&self) {
-        if let Some(id) = &self.current {
-            self.bridge.backend().stop(id);
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = &self.current else { return };
+        self.bridge.backend().stop(id);
+        if let Some(task) = self.open.get_mut(id).and_then(|session| session.task.as_mut()) {
+            task.is_stopping = true;
         }
+        cx.notify();
     }
 
     /// Shows commands in the side panel, with all of their output.

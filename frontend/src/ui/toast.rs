@@ -1,19 +1,12 @@
-use gpui_kit::{AnimationExt, AnyElement, App, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
+use gpui_kit::{AnyElement, App, Div, FontWeight, SharedString, Stateful, div, prelude::*, px};
 
 use super::{IconName, icon};
-use crate::theme::{TextStyles, colors, motion, radius, tokens::shadow};
+use crate::theme::{TextStyles, colors, radius, tokens::shadow};
 
-/// A short message at the bottom of the window, with at most one button. It slides up and fades in.
-pub fn toast(
-    id: usize,
-    text: SharedString,
-    is_success: bool,
-    button: Option<AnyElement>,
-    cx: &App,
-) -> impl IntoElement {
+/// A short message at the bottom of the window, with at most one button. The window moves it.
+pub fn toast(text: SharedString, is_success: bool, button: Option<AnyElement>, cx: &App) -> Div {
     let colors = colors(cx);
     div()
-        .relative()
         .flex()
         .items_center()
         .gap(px(10.0))
@@ -30,9 +23,6 @@ pub fn toast(
         .when(is_success, |toast| toast.child(icon(IconName::Check, 14.0, colors.done)))
         .child(div().min_w_0().child(text))
         .children(button)
-        .with_animation(("toast", id), motion::gentle(), |toast, t| {
-            toast.opacity(t).top(px(16.0 * (1.0 - t)))
-        })
 }
 
 /// The button of a toast.
@@ -52,5 +42,6 @@ pub fn toast_button(id: &'static str, label: &'static str, cx: &App) -> Stateful
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |button| button.bg(text.opacity(0.26)))
+        .active(move |button| button.bg(text.opacity(0.36)))
         .child(label)
 }

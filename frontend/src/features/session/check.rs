@@ -1,8 +1,8 @@
 //! The check that draws itself, after a command and in the Done pill.
 
 use gpui_kit::{
-    Animation, AnimationExt, App, Bounds, ElementId, Hsla, PathBuilder, Pixels, Window, canvas, div, point,
-    prelude::*, px,
+    Animation, AnimationExt, App, Bounds, Div, ElementId, Hsla, PathBuilder, Pixels, Window, canvas, div,
+    point, prelude::*, px,
 };
 
 /// The corners of Lucide's check, in its box of 24.
@@ -18,11 +18,13 @@ pub fn drawn_check(
     color: Hsla,
     animation: Animation,
 ) -> impl IntoElement {
-    let place = div().flex_none().size(px(size));
-    place.with_animation(id, animation, move |place, t| {
-        let paint = move |bounds, (), window: &mut Window, _: &mut App| paint_check(bounds, t, color, window);
-        place.child(canvas(|_, _, _| {}, paint).size_full())
-    })
+    div().flex_none().with_animation(id, animation, move |place, t| place.child(check_at(size, color, t)))
+}
+
+/// The check while it is drawn, from 0 to 1.
+pub fn check_at(size: f32, color: Hsla, drawn: f32) -> Div {
+    let paint = move |bounds, (), window: &mut Window, _: &mut App| paint_check(bounds, drawn, color, window);
+    div().flex_none().size(px(size)).child(canvas(|_, _, _| {}, paint).size_full())
 }
 
 fn paint_check(bounds: Bounds<Pixels>, drawn: f32, color: Hsla, window: &mut Window) {

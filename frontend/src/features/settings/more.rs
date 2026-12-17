@@ -17,7 +17,7 @@ impl SettingsView {
     pub(super) fn shortcuts(&self, cx: &Context<Self>) -> Div {
         let rows = Page::Shortcuts.rows().into_iter().zip(SHORTCUTS).map(|(row, shortcut)| {
             let keys = shortcut.keys.iter().map(|key| key_cap(key, cx));
-            let keys = div().flex().flex_none().gap(px(10.0)).children(keys);
+            let keys = div().flex().flex_none().gap(px(6.0)).children(keys);
             self.row(row, None, keys).into_any_element()
         });
         div().child(ui::group(rows.collect(), cx))

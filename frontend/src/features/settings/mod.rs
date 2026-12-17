@@ -243,7 +243,7 @@ impl SettingsView {
             None => text_field(input).w(px(280.0)),
         };
         let error = error.clone().map(|error| {
-            let line = div().px(px(16.0)).pb(px(10.0)).text_caption().text_color(colors.stop_text);
+            let line = div().px(px(ui::ROW_PADDING)).pb(px(14.0)).text_caption().text_color(colors.stop_text);
             line.child(error).with_animation(("error", field as usize), motion::standard(), motion::rise)
         });
         let about = field.about(&self.app.read(cx).settings).map(|about| detail(about, cx));
@@ -252,7 +252,7 @@ impl SettingsView {
 
     /// `detail` is the smaller line below the title.
     fn row(&self, row: Row, detail: Option<Div>, control: impl IntoElement) -> Div {
-        let text = div().flex().flex_col().min_w_0().gap(px(2.0)).child(row.title).children(detail);
+        let text = div().flex().flex_col().min_w_0().gap(px(3.0)).child(row.title).children(detail);
         self.highlight(row, ui::row(text, control))
     }
 
@@ -333,15 +333,15 @@ impl SettingsView {
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(14.0))
+            .gap(px(16.0))
             .w(px(680.0 + 2.0 * PAGE_PADDING))
             .max_w_full()
             .px(px(PAGE_PADDING))
-            .pt(px(32.0))
+            .pt(px(if is_first { 40.0 } else { 48.0 }))
             // Every page can then be scrolled to the top, which selects it in the sidebar.
             .when(is_last, |page| page.min_h_full())
             .child(title)
-            .child(content.flex().flex_col().gap(px(14.0)))
+            .child(content.flex().flex_col().gap(px(16.0)))
     }
 
     fn pages(&self, pages: &[Page], cx: &Context<Self>) -> Div {

@@ -407,3 +407,20 @@ fn a_missing_model_is_told_apart() {
     assert_eq!(Failure::of(message), Failure::NoSuchModel);
     assert_eq!(words::failure_title(Failure::NoSuchModel, None), "This model does not exist");
 }
+
+#[test]
+fn a_quick_command_after_another_does_not_flash() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, run("a", "ls", "x\n[exit 0, 0.1s]"), now);
+    let before = session.rows();
+    assert_eq!(before, [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+
+    let call = call("b", "pwd");
+    apply(&mut session, [Event::ToolStarted { call }], Instant::now());
+    assert_eq!(session.rows(), before, "nothing moves while it may still be quick");
+    session.command_mut(1).unwrap().started = Instant::now().checked_sub(Duration::from_secs(1));
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2)], "now it has its line");
+    apply(&mut session, [Event::ToolFinished { call_id: "b".into(), output: "[exit 0, 1.0s]".into() }], now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Commands(1..3), Row::Thinking]);
+}

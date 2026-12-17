@@ -5,15 +5,15 @@ pub mod state;
 use std::{path::Path, time::Instant};
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, HighlightStyle, Hsla, SharedString, StyledText, Window, div,
-    prelude::*, px,
+    AnimationExt, AnyElement, App, Context, Div, Entity, HighlightStyle, Hsla, SharedString, StyledText,
+    Window, div, prelude::*, px,
 };
 
 use crate::{
     app::{AppState, Overlay, Route},
     ollama,
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, motion, radius,
         tokens::{CODE_FONT, scaled},
     },
     ui::{self, Button, ButtonStyle, IconName},
@@ -176,12 +176,13 @@ fn skeleton(cx: &App) -> Div {
 
 impl Render for StateView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match Problem::of(self.app.read(cx), Instant::now()) {
-            Some(Problem::Loading) => skeleton(cx),
-            Some(Problem::NoModel) => self.no_model(cx),
-            Some(Problem::OllamaDown) => self.ollama_down(cx),
-            Some(Problem::FolderGone(folder)) => self.folder_gone(&folder, cx),
-            None => div(),
-        }
+        let (id, page) = match Problem::of(self.app.read(cx), Instant::now()) {
+            Some(Problem::Loading) => ("loading", skeleton(cx)),
+            Some(Problem::NoModel) => ("no-model", self.no_model(cx)),
+            Some(Problem::OllamaDown) => ("ollama-down", self.ollama_down(cx)),
+            Some(Problem::FolderGone(folder)) => ("folder-gone", self.folder_gone(&folder, cx)),
+            None => ("nothing", div()),
+        };
+        page.with_animation(id, motion::standard(), |page, t| page.opacity(t))
     }
 }

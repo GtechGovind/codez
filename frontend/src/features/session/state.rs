@@ -51,6 +51,8 @@ pub struct Command {
     pub result: Option<CommandResult>,
     /// `None` for a command of an earlier time.
     pub started: Option<Instant>,
+    /// When we saw it end, so that the signs that it ran can fade out.
+    pub ended: Option<Instant>,
     /// The start of `output` was dropped while it ran.
     pub has_lost_start: bool,
     /// All it printed, once the user asked for it. `output` then has a cut in the middle.
@@ -109,6 +111,8 @@ pub struct RunningTask {
     pub waiting_since: Instant,
     /// How many characters of the next command the AI has written. 0 if it is not writing one.
     pub command_characters: usize,
+    /// The user pressed Stop, and the task has not ended yet.
+    pub is_stopping: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -165,6 +169,7 @@ impl SessionState {
             retry: None,
             waiting_since: now,
             command_characters: 0,
+            is_stopping: false,
         });
         self.entries.push(Entry::User(text.into()));
         self.follow_ups.clear();
@@ -251,6 +256,10 @@ impl SessionState {
         self.task.is_some()
     }
 
+    pub fn is_stopping(&self) -> bool {
+        self.task.as_ref().is_some_and(|task| task.is_stopping)
+    }
+
     pub fn status(&self) -> Status {
         if let Some(task) = &self.task {
             return Status::Working { since: task.started };
@@ -310,17 +319,24 @@ impl SessionState {
 
     pub fn rows(&self) -> Vec<Row> {
         let is_finished = |entry: &Entry| matches!(entry, Entry::Command(command) if command.can_fold());
+        // A quick command after another one would show for a moment, and then go into the line of the
+        // commands. So the chat goes on thinking, and the line only counts it when it is done.
+        let is_last_hidden = match self.entries.as_slice() {
+            [.., before, Entry::Command(last)] => last.is_quick() && is_finished(before),
+            _ => false,
+        };
+        let entries = &self.entries[..self.entries.len() - usize::from(is_last_hidden)];
         let mut rows = Vec::new();
         let mut next = 0;
-        while next < self.entries.len() {
-            let finished = self.entries[next..].iter().take_while(|entry| is_finished(entry)).count();
+        while next < entries.len() {
+            let finished = entries[next..].iter().take_while(|entry| is_finished(entry)).count();
             rows.push(match finished {
                 0 | 1 => Row::Entry(next),
                 _ => Row::Commands(next..next + finished),
             });
             next += finished.max(1);
         }
-        if self.task.as_ref().is_some_and(|task| !self.shows_progress(task)) {
+        if self.task.as_ref().is_some_and(|task| is_last_hidden || !self.shows_progress(task)) {
             rows.push(Row::Thinking);
         }
         rows
@@ -408,6 +424,7 @@ impl Command {
             None => (text.into(), Some(CommandResult::Failed)),
         };
         self.has_lost_start = false;
+        self.ended = self.started.map(|_| Instant::now());
         let went_well = matches!(self.result, Some(CommandResult::Exit { code: 0, .. }));
         let is_sure = went_well && !names_an_error(&self.output);
         self.plain_words = if is_sure { plain_words(&self.text) } else { None };
@@ -498,6 +515,7 @@ fn stop_unfinished(entries: &mut [Entry]) {
             && command.result.is_none()
         {
             command.result = Some(CommandResult::Stopped);
+            command.ended = command.started.map(|_| Instant::now());
         }
     }
 }

@@ -1,7 +1,12 @@
 //! What the window keeps of one session while the app runs: its rows, its parsed texts, and the place
 //! where the user reads. So a session looks the same when the user comes back to it.
 
-use std::{cell::RefCell, mem, rc::Rc};
+use std::{
+    cell::RefCell,
+    mem,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
     Context, Entity, FollowMode, ListAlignment, ListState, component::text::TextViewState, prelude::*, px,
@@ -15,6 +20,8 @@ use super::{
 
 /// Rows this far outside the screen are measured already, so that scrolling is smooth.
 const OVERDRAW: f32 = 600.0;
+/// Longer than any row needs to come in.
+const ARRIVAL_KEPT: Duration = Duration::from_secs(1);
 
 /// A message or a reply as it is shown.
 struct Text {
@@ -35,8 +42,13 @@ pub struct Chat {
     /// The first entry of the commands that the user clicked, to see them in the side panel.
     pub shown: Option<usize>,
     is_working: bool,
-    /// The entry of an ending that happened while the user was looking.
-    pub new_ending: Option<usize>,
+    /// The entries that came while the user was looking, and when. Kept here, because a row that scrolls
+    /// out and back must not come again.
+    arrivals: Vec<(usize, Instant)>,
+    /// Since when the last row says that the AI is thinking.
+    pub thinking_since: Option<Instant>,
+    /// What the button to the latest message says. It keeps its text while it goes away.
+    pub shown_news: Option<&'static str>,
     /// What there was the last time the user was at the end.
     seen: Progress,
 }
@@ -83,8 +95,8 @@ pub struct Changes {
     /// The texts that are new or grew, as Markdown and with the length of their source.
     texts: Vec<(usize, Option<(String, usize)>)>,
     progress: Progress,
+    news: Option<&'static str>,
     is_working: bool,
-    last_entry: Option<usize>,
 }
 
 impl Changes {
@@ -103,7 +115,9 @@ impl Chat {
             texts,
             shown: None,
             is_working: false,
-            new_ending: None,
+            arrivals: Vec::new(),
+            thinking_since: None,
+            shown_news: None,
             seen: Progress::default(),
         }
     }
@@ -128,19 +142,22 @@ impl Chat {
             rows,
             same,
             progress: Progress::of(&session.entries),
+            news: self.news(session),
             is_working: session.is_working(),
-            last_entry: session.entries.len().checked_sub(1),
         }
     }
 
-    /// Takes the changes over, and tells the list. `was_shown`: the user saw the chat until now, so an
-    /// ending is new to him.
+    /// Takes the changes over, and tells the list. `was_shown`: the user saw the chat until now, so
+    /// what comes is new to him.
     pub fn take(&mut self, changes: Changes, was_shown: bool, cx: &mut Context<SessionPage>) {
-        let Changes { rows, same, texts, progress, is_working, last_entry } = changes;
+        let Changes { rows, same, texts, progress, news, is_working } = changes;
         // Asked first, because the list does not know the height of rows that are about to come.
         if self.is_at_end() {
             self.seen = progress;
+        } else {
+            self.shown_news = news;
         }
+        self.note_arrivals(&rows, was_shown);
         if same < self.rows.len().max(rows.len()) {
             self.list.splice(same..self.rows.len(), rows.len() - same);
             // Without this, the list measures new rows only when they come near the screen.
@@ -151,15 +168,33 @@ impl Chat {
         for (row, text) in texts {
             self.take_text(row, text, cx);
         }
-        match (mem::replace(&mut self.is_working, is_working), is_working) {
-            // The user sent a message and wants to see the answer, also after scrolling up.
-            (false, true) => {
-                self.shown = None;
-                self.go_to_end();
-            }
-            (true, false) if was_shown => self.new_ending = last_entry,
-            _ => {}
+        let was_working = mem::replace(&mut self.is_working, is_working);
+        // The user sent a message and wants to see the answer, also after scrolling up.
+        if is_working && !was_working {
+            self.shown = None;
+            self.go_to_end();
         }
+    }
+
+    /// Notes what is new in these rows. Nothing is new in a chat that was just opened.
+    fn note_arrivals(&mut self, rows: &[Row], was_shown: bool) {
+        let now = Instant::now();
+        let is_thinking = rows.last() == Some(&Row::Thinking);
+        self.thinking_since = is_thinking.then(|| self.thinking_since.unwrap_or(now));
+        self.arrivals.retain(|(_, at)| at.elapsed() < ARRIVAL_KEPT);
+        if was_shown && !self.rows.is_empty() {
+            let known = self.rows.iter().map(end_of).max().unwrap_or_default();
+            let new = rows.iter().filter_map(|row| match row {
+                Row::Entry(entry) if *entry >= known => Some((*entry, now)),
+                _ => None,
+            });
+            self.arrivals.extend(new);
+        }
+    }
+
+    /// When this entry came, if that was a moment ago.
+    pub fn arrival(&self, entry: usize) -> Option<Instant> {
+        self.arrivals.iter().rev().find(|(new, _)| *new == entry).map(|(_, at)| *at)
     }
 
     fn take_text(&self, row: usize, text: Option<(String, usize)>, cx: &mut Context<SessionPage>) {
@@ -208,6 +243,15 @@ impl Chat {
             Row::Commands(range) => range.contains(&entry),
             Row::Thinking => false,
         })
+    }
+}
+
+/// The first entry after a row.
+fn end_of(row: &Row) -> usize {
+    match row {
+        Row::Entry(entry) => entry + 1,
+        Row::Commands(range) => range.end,
+        Row::Thinking => 0,
     }
 }
 

@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use codez_app::{
     actions::{self, Run},
-    app::AppState,
+    app::{AppState, Route},
     bridge::Bridge,
     features::session::SessionView,
     theme,
@@ -219,4 +219,29 @@ fn finding_goes_to_messages(cx: &mut TestAppContext) {
     assert_eq!(chat.found().as_deref(), Some("No results"), "the chat does not show commands");
     chat.press("escape");
     assert_eq!(chat.found(), None);
+}
+
+#[gpui_kit::test]
+fn only_what_comes_before_your_eyes_is_new(cx: &mut TestAppContext) {
+    let (mut chat, [first, second]) = open(cx);
+    let count = |chat: &mut Chat| chat.app.read_with(chat.cx, |app, _| app.session().unwrap().entries.len());
+    let is_new = |chat: &mut Chat, entry| {
+        chat.view.read_with(chat.cx, |view, cx| view.page.read(cx).arrival(entry).is_some())
+    };
+    let last = count(&mut chat) - 1;
+    assert!(!is_new(&mut chat, last), "the session was only opened");
+
+    chat.app.update(chat.cx, |app, _| app.session_mut().unwrap().start("Go on", Instant::now()));
+    chat.task(Vec::new());
+    assert!(is_new(&mut chat, last + 1), "the message slides in");
+
+    chat.app.update(chat.cx, |app, cx| app.show(Route::Usage, cx));
+    chat.cx.run_until_parked();
+    chat.show(&second);
+    chat.app.update(chat.cx, |app, cx| {
+        app.open_session(&first, cx);
+        app.session_mut().unwrap().apply(Event::Stopped, Instant::now());
+    });
+    chat.cx.run_until_parked();
+    assert!(!is_new(&mut chat, last + 2), "it ended while another chat was on screen");
 }
