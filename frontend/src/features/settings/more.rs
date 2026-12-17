@@ -18,7 +18,7 @@ impl SettingsView {
         let rows = Page::Shortcuts.rows().into_iter().zip(SHORTCUTS).map(|(row, shortcut)| {
             let keys = shortcut.keys.iter().map(|key| key_cap(key, cx));
             let keys = div().flex().flex_none().gap(px(10.0)).children(keys);
-            self.row(row, None, keys, cx).into_any_element()
+            self.row(row, None, keys).into_any_element()
         });
         div().child(ui::group(rows.collect(), cx))
     }
@@ -38,12 +38,12 @@ impl SettingsView {
         });
         let show =
             Button::new("show-sessions", format!("Show in {FILE_MANAGER}"), ButtonStyle::Link).on_click(show);
-        div().child(ui::group(vec![self.row(SESSIONS_FOLDER, Some(place), show, cx).into_any_element()], cx))
+        div().child(ui::group(vec![self.row(SESSIONS_FOLDER, Some(place), show).into_any_element()], cx))
     }
 
     pub(super) fn about(&self, cx: &Context<Self>) -> Div {
         let what = detail("A coding agent for your desktop", cx);
-        div().child(ui::group(vec![self.row(VERSION, Some(what), div(), cx).into_any_element()], cx))
+        div().child(ui::group(vec![self.row(VERSION, Some(what), div()).into_any_element()], cx))
     }
 }
 

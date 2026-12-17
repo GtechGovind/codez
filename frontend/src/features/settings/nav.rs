@@ -1,11 +1,8 @@
 //! The sidebar of the settings.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, MouseButton, Stateful,
-    component::{input::Input, tooltip::Tooltip},
-    div,
-    prelude::*,
-    px, white,
+    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Stateful, component::input::Input, div,
+    prelude::*, px, white,
 };
 
 use super::{
@@ -79,7 +76,7 @@ impl SettingsView {
 
     fn back(&self, cx: &Context<Self>) -> impl IntoElement {
         round_button("back", IconName::ChevronLeft, cx)
-            .tooltip(|window, cx| Tooltip::new("Back to the chats (Esc)").build(window, cx))
+            .tooltip(ui::tooltip("Back to the chats (Esc)"))
             .on_mouse_down(MouseButton::Left, ui::take_press)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
@@ -88,7 +85,16 @@ impl SettingsView {
 
     fn search_field(&self, cx: &Context<Self>) -> impl IntoElement {
         let input = Input::new(&self.search_input).appearance(false).cleanable(true).text_ui().px_0();
-        search_box(cx).flex_none().child(div().flex_1().min_w_0().child(input))
+        let Hsla { a: strength, .. } = colors(cx).on_shell;
+        let hovered = Hsla { a: 1.6 * strength, ..colors(cx).on_shell };
+        let ring = div().absolute().inset_0().rounded(px(9.0)).border_1();
+        let ring = ring.border_color(colors(cx).accent.opacity(self.search_focus));
+        search_box(cx)
+            .relative()
+            .flex_none()
+            .hover(move |field| field.bg(hovered))
+            .child(div().flex_1().min_w_0().child(input))
+            .child(ring)
     }
 
     /// `is_first`: the line of its group starts here.
@@ -108,6 +114,7 @@ impl SettingsView {
             .pr(px(10.0))
             .text_ui()
             .cursor_pointer()
+            .active(|item| item.opacity(0.7))
             .map(|item| match is_selected {
                 true => item.font_weight(FontWeight::SEMIBOLD),
                 false => item.text_color(colors.quiet).hover(move |item| item.text_color(hovered)),

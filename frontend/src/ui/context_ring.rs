@@ -1,6 +1,11 @@
 use std::f32::consts::{PI, TAU};
 
-use gpui_kit::{Bounds, Hsla, PathBuilder, Pixels, Window, canvas, div, point, prelude::*, px, relative};
+use gpui_kit::{
+    App, Bounds, ElementId, Hsla, IntoElement, PathBuilder, Pixels, Window, canvas, div, point, prelude::*,
+    px, relative,
+};
+
+use crate::theme::motion;
 
 /// One coloured part of the bar. The shares of all parts add up to at most 1.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,12 +49,28 @@ fn paint_slice(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Win
     }
 }
 
-/// The same as a bar, split by kind.
-pub fn context_bar(parts: &[Part], track: Hsla, height: Pixels) -> impl IntoElement {
-    let parts = parts.iter().enumerate().map(|(index, part)| {
-        let part = div().h_full().w(relative(part.share)).bg(part.color);
-        // The bar does not clip to its round ends, so the first part has one itself.
-        part.when(index == 0, |part| part.rounded_l_full())
-    });
-    div().flex().h(height).rounded_full().overflow_hidden().bg(track).children(parts)
+/// The same as a bar, split by kind. The parts grow and shrink to their new shares.
+pub fn context_bar(parts: &[Part], track: Hsla, height: Pixels) -> impl IntoElement + use<> {
+    ContextBar { parts: parts.to_vec(), track, height }
+}
+
+#[derive(IntoElement)]
+struct ContextBar {
+    parts: Vec<Part>,
+    track: Hsla,
+    height: Pixels,
+}
+
+impl RenderOnce for ContextBar {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let parts = self.parts.into_iter().enumerate().map(|(index, part)| {
+            let id = ElementId::from(("context-part", index));
+            let share = motion::glide(id, part.share, motion::GENTLE, window, cx);
+            let part = div().h_full().w(relative(share)).bg(part.color);
+            // The bar does not clip to its round ends, so the first part has one itself.
+            part.when(index == 0, |part| part.rounded_l_full())
+        });
+        let parts: Vec<_> = parts.collect();
+        div().flex().h(self.height).rounded_full().overflow_hidden().bg(self.track).children(parts)
+    }
 }

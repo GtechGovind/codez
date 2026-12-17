@@ -2,10 +2,7 @@
 
 use std::{fs, path::Path, time::Duration};
 
-use gpui_kit::{
-    ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Task, component::tooltip::Tooltip, div,
-    prelude::*, px,
-};
+use gpui_kit::{ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Task, div, prelude::*, px};
 
 use super::{
     OutputPane,
@@ -14,7 +11,7 @@ use super::{
 };
 use crate::{
     theme::{TextStyles, Theme, code, colors, radius},
-    ui::{Button, ButtonStyle, IconName, round_button},
+    ui::{self, Button, ButtonStyle, IconName, round_button},
 };
 
 /// A larger file opens only in its own app.
@@ -132,7 +129,7 @@ impl OutputPane {
             .text_code()
             .font_weight(FontWeight::MEDIUM)
             .child(file.name.clone())
-            .tooltip(move |window, cx| Tooltip::new(full_path.clone()).build(window, cx));
+            .tooltip(ui::tooltip(full_path));
         let copy = small_button("copy-path", IconName::Copy, "Copy the path", cx)
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.copy(copied.clone(), cx)));
         let open = Button::new("open-file", "Open", ButtonStyle::Secondary)
@@ -180,7 +177,7 @@ impl OutputPane {
     /// A click shows the file.
     fn other_files(&self, shown: &WrittenFile, cx: &Context<Self>) -> Option<Stateful<Div>> {
         let colors = colors(cx);
-        let hovered = colors.fill;
+        let (hovered, pressed) = (colors.fill, colors.line);
         let others = self.files.all.iter().rev().filter(|file| file.path != shown.path);
         let rows: Vec<_> = others
             .enumerate()
@@ -197,6 +194,7 @@ impl OutputPane {
                     .rounded(radius::ROW)
                     .cursor_pointer()
                     .hover(move |row| row.bg(hovered))
+                    .active(move |row| row.bg(pressed))
                     .child(
                         div()
                             .flex_1()
@@ -240,5 +238,5 @@ fn small_button(
     label: &'static str,
     cx: &Context<OutputPane>,
 ) -> Stateful<Div> {
-    round_button(id, name, cx).size(px(28.0)).tooltip(move |window, cx| Tooltip::new(label).build(window, cx))
+    round_button(id, name, cx).size(px(28.0)).tooltip(ui::tooltip(label))
 }

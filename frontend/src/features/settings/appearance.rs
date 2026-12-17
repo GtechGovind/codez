@@ -24,7 +24,7 @@ impl SettingsView {
         let labels = THEMES.map(|theme| theme_label(theme).into()).to_vec();
         let themes = ui::segmented("theme", labels, selected, choose, cx);
         let rows =
-            vec![self.row(THEME, None, themes, cx).into_any_element(), self.field_row(Field::TextSize, cx)];
+            vec![self.row(THEME, None, themes).into_any_element(), self.field_row(Field::TextSize, cx)];
         div().child(ui::group(rows, cx))
     }
 }

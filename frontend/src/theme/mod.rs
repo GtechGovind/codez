@@ -5,7 +5,9 @@ pub mod mermaid;
 pub mod motion;
 pub mod tokens;
 
-use gpui_kit::{App, Global, Hsla, Pixels, Rgba, WindowAppearance, component, px};
+use std::time::Duration;
+
+use gpui_kit::{App, Global, Hsla, Pixels, Rgba, Task, WindowAppearance, component, px};
 
 use crate::preferences::{Preferences, ThemeChoice};
 pub use tokens::{Colors, TextStyles, radius};
@@ -13,7 +15,12 @@ pub use tokens::{Colors, TextStyles, radius};
 pub struct Theme {
     pub colors: Colors,
     pub is_dark: bool,
+    /// The way from the theme before to this one.
+    fade: Option<Task<()>>,
 }
+
+/// Between two steps of the way from one theme to the other.
+const FRAME: Duration = Duration::from_millis(16);
 
 impl Global for Theme {}
 
@@ -30,16 +37,91 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
     Rgba { r, g, b, a: between(from.a, to.a) }.into()
 }
 
-/// Shows the chosen theme and text size in the whole app, also in GPUI Kit's controls.
+/// Shows the chosen theme and text size in the whole app, also in GPUI Kit's controls. From light to dark
+/// and back it fades.
 pub fn apply(preferences: &Preferences, cx: &mut App) {
     let is_dark = is_dark(preferences.theme, cx.window_appearance());
     let colors = if is_dark { Colors::dark() } else { Colors::light() };
+    let text_size = preferences.text_size;
+    let before = cx.try_global::<Theme>().filter(|theme| theme.is_dark != is_dark);
+    match before.map(|theme| theme.colors.clone()) {
+        Some(before) if !cx.reduce_motion() => fade(before, colors, is_dark, text_size, cx),
+        _ => {
+            install(&colors, is_dark, text_size, cx);
+            cx.set_global(Theme { colors, is_dark, fade: None });
+        }
+    }
+    cx.refresh_windows();
+}
+
+/// What follows the theme but cannot fade: GPUI Kit's controls and the colours of code.
+fn install(colors: &Colors, is_dark: bool, text_size: f32, cx: &mut App) {
     let mode = if is_dark { component::ThemeMode::Dark } else { component::ThemeMode::Light };
     component::Theme::change(mode, None, cx);
-    component::Theme::update(cx, |theme| style_controls(theme, &colors, preferences.text_size));
-    code::install(&colors, is_dark, cx);
-    cx.set_global(Theme { colors, is_dark });
-    cx.refresh_windows();
+    component::Theme::update(cx, |theme| style_controls(theme, colors, text_size));
+    code::install(colors, is_dark, cx);
+}
+
+/// Mixes our colours in each frame. The rest changes once, halfway, where it stands out the least.
+fn fade(from: Colors, to: Colors, is_dark: bool, text_size: f32, cx: &mut App) {
+    let task = cx.spawn(async move |cx| {
+        let started = cx.background_executor().now();
+        let mut t = 0.0;
+        while t < 1.0 {
+            cx.background_executor().timer(FRAME).await;
+            let passed = cx.background_executor().now() - started;
+            t = motion::ease((passed.as_secs_f32() / motion::STANDARD.as_secs_f32()).min(1.0));
+            cx.update(|cx| {
+                if t >= 0.5 && cx.global::<Theme>().is_dark != is_dark {
+                    install(&to, is_dark, text_size, cx);
+                    cx.global_mut::<Theme>().is_dark = is_dark;
+                }
+                cx.global_mut::<Theme>().colors = if t < 1.0 { mix_all(&from, &to, t) } else { to.clone() };
+                cx.refresh_windows();
+            });
+        }
+    });
+    // A fade that still runs ends here, and the new one goes on from its colours.
+    cx.global_mut::<Theme>().fade = Some(task);
+}
+
+/// [`mix`] for every colour of a theme.
+fn mix_all(from: &Colors, to: &Colors, t: f32) -> Colors {
+    let between = |from: Hsla, to: Hsla| mix(from, to, t);
+    Colors {
+        shell: between(from.shell, to.shell),
+        sheet: between(from.sheet, to.sheet),
+        card: between(from.card, to.card),
+        group: between(from.group, to.group),
+        fill: between(from.fill, to.fill),
+        line: between(from.line, to.line),
+        hairline: between(from.hairline, to.hairline),
+        sheet_edge: between(from.sheet_edge, to.sheet_edge),
+        thread: between(from.thread, to.thread),
+        ink: between(from.ink, to.ink),
+        on_ink: between(from.on_ink, to.on_ink),
+        soft: between(from.soft, to.soft),
+        secondary: between(from.secondary, to.secondary),
+        quiet: between(from.quiet, to.quiet),
+        on_shell: between(from.on_shell, to.on_shell),
+        accent: between(from.accent, to.accent),
+        on_accent: between(from.on_accent, to.on_accent),
+        purple: between(from.purple, to.purple),
+        working: between(from.working, to.working),
+        working_text: between(from.working_text, to.working_text),
+        working_fill: between(from.working_fill, to.working_fill),
+        done: between(from.done, to.done),
+        done_text: between(from.done_text, to.done_text),
+        done_fill: between(from.done_fill, to.done_fill),
+        stop: between(from.stop, to.stop),
+        stop_text: between(from.stop_text, to.stop_text),
+        stop_fill: between(from.stop_fill, to.stop_fill),
+        ember: between(from.ember, to.ember),
+        off: between(from.off, to.off),
+        past_day: between(from.past_day, to.past_day),
+        idle: between(from.idle, to.idle),
+        raised: between(from.raised, to.raised),
+    }
 }
 
 pub fn is_dark(choice: ThemeChoice, system: WindowAppearance) -> bool {
@@ -95,4 +177,37 @@ fn style_controls(theme: &mut component::Theme, colors: &Colors, text_size: f32)
     theme.table_head = colors.fill;
     theme.table_head_foreground = colors.ink;
     theme.table_hover = colors.fill.opacity(0.5);
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn the_theme_fades_from_light_to_dark(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let choose = |theme: ThemeChoice, cx: &mut TestAppContext| {
+            cx.update(|cx| apply(&Preferences { theme, ..Preferences::default() }, cx));
+            cx.run_until_parked();
+        };
+        let sheet = |cx: &mut TestAppContext| cx.update(|cx| colors(cx).sheet);
+        choose(ThemeChoice::Light, cx);
+        assert_eq!(sheet(cx), Colors::light().sheet, "the first theme shows at once");
+
+        choose(ThemeChoice::Dark, cx);
+        cx.executor().advance_clock(FRAME);
+        let between = sheet(cx);
+        assert!(between != Colors::light().sheet && between != Colors::dark().sheet);
+
+        for _ in 0..20 {
+            cx.executor().advance_clock(FRAME);
+        }
+        cx.update(|cx| {
+            assert!(*colors(cx) == Colors::dark());
+            assert!(cx.global::<Theme>().is_dark);
+            assert!(component::Theme::global(cx).is_dark());
+        });
+    }
 }
