@@ -56,7 +56,7 @@ Measured on 17 December 2026 with version 0.0.1 on a Mac with an M5 processor an
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
 | A command that prints 100 MB | **40 KB** reach the model. All of it stays in a file |
 | Memory with the app open | **288 MB** |
-| Download | **@MAC@** on a Mac, **@WIN@** on Windows, **@LINUX@** on Linux |
+| Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
 | Automatic tests | **231**, none needs a key or costs money |
 
 ### What a task costs
