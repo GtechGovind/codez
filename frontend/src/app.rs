@@ -58,6 +58,8 @@ pub enum AppEvent {
     /// Put this text in the composer, without sending it.
     FillComposer(String),
     FocusComposer,
+    /// Show the command at this place among the commands in the output pane.
+    ShowCommand(usize),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -412,6 +414,43 @@ impl AppState {
         if let Some(id) = &self.current {
             self.bridge.backend().stop(id);
         }
+    }
+
+    /// Shows a command in the output pane, with every line it printed.
+    pub fn show_all_output(&mut self, command: usize, cx: &mut Context<Self>) {
+        if !self.preferences.output_pane_open {
+            self.save_preferences(|preferences| preferences.output_pane_open = true, cx);
+        }
+        cx.emit(AppEvent::ShowCommand(command));
+        self.load_full_output(command, cx);
+    }
+
+    /// Reads what is missing in the middle of a command's output, if something is.
+    pub fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else { return };
+        let shown = self.session().and_then(|session| session.commands().nth(command));
+        let Some(output) = shown.filter(|shown| shown.cut().is_some()).map(|shown| shown.output.clone())
+        else {
+            return;
+        };
+        let loaded = self.bridge.run(cx, {
+            let (id, output) = (id.clone(), output.clone());
+            move |backend| backend.full_output(&id, &output)
+        });
+        cx.spawn(async move |app, cx| {
+            let loaded = loaded.await;
+            let _ = app.update(cx, |app, cx| {
+                let command = app.open.get_mut(&id).and_then(|session| session.command_mut(command));
+                match (loaded, command.filter(|command| command.output == output)) {
+                    (Ok(Some(full)), Some(command)) => command.full_output = Some(full.into()),
+                    (Ok(Some(_)), None) => {}
+                    (Ok(None), _) => app.toast("The full output is not saved any more", cx),
+                    (Err(error), _) => app.toast(format!("The output could not be read: {error:#}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- Settings and keys ----

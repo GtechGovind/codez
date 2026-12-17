@@ -77,6 +77,7 @@ Codez/
    │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
    │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
    │  │  │  ├─ follow_ups.rs, recall.rs   what to send next, earlier messages
+   │  │  │  ├─ plain_words.rs, shell.rs   what a command did, read from the command
    │  │  │  └─ context/       ring, details popover, warning
    │  │  ├─ output/           output pane and All commands                                 F5
    │  │  ├─ model_picker/                                                                  F8

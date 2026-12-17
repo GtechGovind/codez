@@ -3,12 +3,18 @@
 use std::{
     ops::Range,
     path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage, title_of};
 
 use super::follow_ups::follow_ups;
+
+use super::plain_words::{PlainWords, names_an_error, plain_words};
+
+/// While a command runs, at least this much of the end of its output is kept, in bytes.
+pub const LIVE_OUTPUT: usize = 200_000;
 
 pub struct SessionState {
     pub info: SessionInfo,
@@ -31,7 +37,7 @@ pub enum Entry {
     Ending(Ending),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Command {
     pub call_id: String,
     pub text: String,
@@ -41,6 +47,12 @@ pub struct Command {
     pub result: Option<CommandResult>,
     /// `None` for a command of an earlier time.
     pub started: Option<Instant>,
+    /// The start of `output` was dropped while it ran.
+    pub has_lost_start: bool,
+    /// All it printed, once the user asked for it. `output` then has a cut in the middle.
+    pub full_output: Option<Arc<str>>,
+    /// What it did, if it went well and we are sure.
+    pub plain_words: Option<PlainWords>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,7 +172,7 @@ impl SessionState {
             Event::WritingCommand { characters } => task.command_characters = characters,
             Event::ToolOutput { call_id, text } => {
                 if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
-                    command.output.push_str(&text);
+                    command.print(&text);
                 }
             }
             Event::ToolStarted { call } => self.entries.push(Entry::Command(Command::started(&call, now))),
@@ -233,6 +245,22 @@ impl SessionState {
         })
     }
 
+    /// The place among the commands of the command at this entry.
+    pub fn place_of_command(&self, entry: usize) -> Option<usize> {
+        let is_command = |entry: &&Entry| matches!(entry, Entry::Command(_));
+        self.entries.get(entry).filter(is_command)?;
+        Some(self.entries[..entry].iter().filter(is_command).count())
+    }
+
+    /// The command at this place among the commands.
+    pub fn command_mut(&mut self, place: usize) -> Option<&mut Command> {
+        let mut commands = self.entries.iter_mut().filter_map(|entry| match entry {
+            Entry::Command(command) => Some(command),
+            _ => None,
+        });
+        commands.nth(place)
+    }
+
     pub fn running_command(&self) -> Option<&Command> {
         self.commands().rev().find(|command| command.result.is_none())
     }
@@ -296,18 +324,46 @@ impl Command {
 
     fn of(call: &ToolCall) -> Self {
         let text = call.input.get("command").and_then(|command| command.as_str());
-        Self {
-            call_id: call.id.clone(),
-            text: text.unwrap_or(&call.tool).into(),
-            output: String::new(),
-            result: None,
-            started: None,
-        }
+        Self { call_id: call.id.clone(), text: text.unwrap_or(&call.tool).into(), ..Self::default() }
     }
 
     /// A command that hit the time limit keeps its own line, because the user should notice it.
     fn can_fold(&self) -> bool {
         self.result.as_ref().is_some_and(|result| !matches!(result, CommandResult::TimedOut { .. }))
+    }
+
+    /// More output while it runs. Only the end is kept, so that a command can print for hours.
+    fn print(&mut self, text: &str) {
+        self.output.push_str(text);
+        if self.output.len() <= 2 * LIVE_OUTPUT {
+            return;
+        }
+        let from = self.output.len() - LIVE_OUTPUT;
+        let line = self.output.as_bytes()[from..].iter().position(|byte| *byte == b'\n');
+        let start = line.map_or_else(|| self.output.ceil_char_boundary(from), |line| from + line + 1);
+        self.output.drain(..start);
+        self.has_lost_start = true;
+    }
+
+    /// The longest output we have.
+    pub fn shown_output(&self) -> &str {
+        self.full_output.as_deref().unwrap_or(&self.output)
+    }
+
+    /// Where the line stands that the backend puts in place of the middle of a long output:
+    /// `...[5 bytes cut; full output: FILE]...`. `None` if nothing is missing in the middle.
+    pub fn cut(&self) -> Option<Range<usize>> {
+        if self.full_output.is_some() || self.result.is_none() {
+            return None;
+        }
+        let mut start = 0;
+        self.output.split_inclusive('\n').find_map(|line| {
+            let place = start..start + line.trim_end().len();
+            start += line.len();
+            let (bytes, _) = line.strip_prefix("...[")?.split_once(" bytes cut; full output: ")?;
+            let is_cut = bytes.parse::<u64>().is_ok() && line.trim_end().ends_with("]...");
+            is_cut.then_some(place)
+        })
     }
 
     /// Splits the text the AI sees into the output and how the command ended.
@@ -318,6 +374,10 @@ impl Command {
             Some(result) => (output.into(), Some(result)),
             None => (text.into(), Some(CommandResult::Failed)),
         };
+        self.has_lost_start = false;
+        let went_well = matches!(self.result, Some(CommandResult::Exit { code: 0, .. }));
+        let is_sure = went_well && !names_an_error(&self.output);
+        self.plain_words = if is_sure { plain_words(&self.text) } else { None };
     }
 }
 

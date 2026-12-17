@@ -2,7 +2,10 @@
 
 use serde_json::Value;
 
-use super::state::{Command, CommandResult, Failure};
+use super::{
+    plain_words::useful_line,
+    state::{Command, CommandResult, Failure},
+};
 
 /// The message that goes on with a task after it was stopped or failed.
 pub const CONTINUE: &str = "Continue";
@@ -85,11 +88,38 @@ pub fn failed_count(commands: &[&Command]) -> Option<String> {
     (failed > 0).then(|| format!("{failed} failed"))
 }
 
-/// A command can be a whole script, but its row has one line.
-pub fn first_line(command: &str) -> String {
-    let mut lines = command.trim().lines();
-    let first = lines.next().unwrap_or_default();
-    if lines.next().is_some() { format!("{first} …") } else { first.into() }
+/// What a finished command did: `Wrote` and `src/llm/retry.rs`, or `Ran` and the command itself.
+pub fn deed(command: &Command) -> (&'static str, String) {
+    match (&command.plain_words, &command.result) {
+        (Some(words), _) => (words.verb, words.what.clone()),
+        (None, result) => (result.as_ref().map_or("Running", verb), useful_line(&command.text)),
+    }
+}
+
+/// What several commands did: `wrote src/llm/retry.rs, read client.rs`.
+pub fn deeds(commands: &[&Command]) -> String {
+    const MOST: usize = 4;
+    let deed = |command: &&Command| {
+        let (verb, what) = deed(command);
+        format!("{} {what}", verb.to_lowercase())
+    };
+    let mut deeds: Vec<String> = commands.iter().take(MOST).map(deed).collect();
+    if commands.len() > MOST {
+        deeds.push(format!("and {} more", commands.len() - MOST));
+    }
+    deeds.join(", ")
+}
+
+/// The command in full, or the content of the file if writing it was all the command did.
+pub fn code_of(command: &Command) -> &str {
+    let content = command.plain_words.as_ref().and_then(|words| words.content.clone());
+    content.and_then(|content| command.text.get(content)).unwrap_or(&command.text).trim_end()
+}
+
+/// The start of a long text, and how many lines it has in total.
+pub fn first_lines(text: &str, most: usize) -> (&str, usize) {
+    let end = text.match_indices('\n').nth(most - 1).map_or(text.len(), |(end, _)| end);
+    (&text[..end], text.lines().count())
 }
 
 /// The end of a long output, and how many lines it has in total.
@@ -140,4 +170,20 @@ fn http_reason(message: &str) -> Option<String> {
     let body: Option<Value> = serde_json::from_str(body).ok();
     let text = body.as_ref().and_then(|body| body.pointer("/error/message")?.as_str());
     Some(text.map_or_else(|| format!("Error {code}"), |text| format!("Error {code}: {text}")))
+}
+
+/// What the line above an output says about how much of it is shown. `None` if it is all there.
+pub fn output_note(command: &Command, shown_lines: usize, total: usize) -> Option<String> {
+    let is_long = total > shown_lines;
+    if command.cut().is_some() {
+        let shown = if is_long { format!("The last {shown_lines} lines. ") } else { String::new() };
+        return Some(format!("{shown}Rows in the middle are left out."));
+    }
+    match (total, &command.result) {
+        (0, None) => Some("Nothing printed yet".into()),
+        (0, Some(_)) => Some("No output".into()),
+        _ if command.has_lost_start => Some(format!("The last {} lines", total.min(shown_lines))),
+        _ if is_long => Some(format!("The last {shown_lines} of {total} lines")),
+        _ => None,
+    }
 }

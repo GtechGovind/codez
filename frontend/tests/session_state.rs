@@ -195,7 +195,7 @@ fn chips_fit_what_happened() {
     let command = |text: &str, output: &str, code| {
         let result = Some(CommandResult::Exit { code, seconds: 0.1 });
         let (text, output) = (text.into(), output.into());
-        Entry::Command(Command { call_id: String::new(), text, output, result, started: None })
+        Entry::Command(Command { text, output, result, ..Command::default() })
     };
     let reply = |text: &str| Entry::Reply(text.into());
     let write = || command("cat > src/a.rs <<'EOF'\nfn a() {}\nEOF", "", 0);
@@ -314,8 +314,8 @@ fn long_texts_are_cut_for_the_rows() {
     assert_eq!(words::last_lines("a\nb\nc\nd", 2), ("c\nd", 4));
     assert_eq!(words::last_lines("a\nb\n", 2), ("a\nb\n", 2));
     assert_eq!(words::last_lines("", 2), ("", 0));
-    assert_eq!(words::first_line("cd src\nls"), "cd src …");
-    assert_eq!(words::first_line("ls "), "ls");
+    assert_eq!(words::first_lines("a\nb\nc", 2), ("a\nb", 3));
+    assert_eq!(words::first_lines("a\nb", 2), ("a\nb", 2));
 }
 
 #[test]
@@ -324,4 +324,64 @@ fn times_are_short() {
     assert_eq!([words::command_time(9.82), words::command_time(134.0)], ["9.8 s", "2m 14s"]);
     let limited = CommandResult::TimedOut { seconds: 90.0 };
     assert_eq!(words::time_note(&limited).as_deref(), Some("after 90 s. The agent was told."));
+}
+
+/// The only command of a session in which it just ran.
+fn command_after(events: impl IntoIterator<Item = Event>) -> Command {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, events, now);
+    session.commands().next().expect("a command ran").clone()
+}
+
+#[test]
+fn a_row_says_what_the_command_did() {
+    let write = "cat > src/retry.rs <<'EOF'\nfn retry() {}\nEOF";
+    let wrote = command_after(run("a", write, "[exit 0, 0.1s]"));
+    assert_eq!(words::deed(&wrote), ("Wrote", "src/retry.rs".into()));
+    assert_eq!(words::code_of(&wrote), "fn retry() {}", "an open row shows the file");
+
+    let failed = command_after(run("a", write, "bash: src/retry.rs: No such file\n[exit 1, 0.1s]"));
+    assert_eq!(words::deed(&failed), ("Ran", "cat > src/retry.rs <<'EOF' …".into()), "it wrote nothing");
+    assert_eq!(words::code_of(&failed), write);
+
+    let missing = command_after(run("a", "cat a; ls", "cat: a: No such file\nsrc\n[exit 0, 0.1s]"));
+    assert_eq!(words::deed(&missing), ("Ran", "cat a; ls".into()));
+
+    let running = command_after([Event::ToolStarted { call: call("a", "cd src && cargo test") }]);
+    assert_eq!(words::deed(&running), ("Running", "cargo test".into()));
+
+    let tests = command_after(run("a", "cargo test", "[exit 101, 0.1s]"));
+    assert_eq!(words::deeds(&[&wrote, &tests]), "wrote src/retry.rs, ran cargo test");
+}
+
+#[test]
+fn a_stopped_command_keeps_its_output() {
+    let start = || Event::ToolStarted { call: call("a", "cargo test") };
+    let output = "Compiling\n[stopped by the user, 4.2s]".into();
+    let stopped = command_after([start(), Event::ToolFinished { call_id: "a".into(), output }]);
+    assert_eq!((stopped.output.as_str(), stopped.result), ("Compiling", Some(CommandResult::Stopped)));
+
+    // Without a last word from the backend, what was printed so far stays.
+    let printed = Event::ToolOutput { call_id: "a".into(), text: "Compiling\n".into() };
+    let stopped = command_after([start(), printed, Event::Stopped]);
+    assert_eq!((stopped.output.as_str(), stopped.result), ("Compiling\n", Some(CommandResult::Stopped)));
+}
+
+#[test]
+fn a_cut_output_says_so() {
+    let cut = "start\n...[70 bytes cut; full output: /tmp/a.txt]...\nend";
+    let mut command = command_after(run("a", "seq 100", &format!("{cut}\n[exit 0, 0.1s]")));
+    assert_eq!(&cut[command.cut().expect("it is cut")], "...[70 bytes cut; full output: /tmp/a.txt]...");
+    assert_eq!(words::output_note(&command, 20, 1).as_deref(), Some("Rows in the middle are left out."));
+    let long = words::output_note(&command, 20, 50);
+    assert_eq!(long.as_deref(), Some("The last 20 lines. Rows in the middle are left out."));
+
+    command.full_output = Some("start\nmiddle\nend".into());
+    assert_eq!((command.cut(), command.shown_output()), (None, "start\nmiddle\nend"));
+    assert_eq!(words::output_note(&command, 20, 3), None);
+    assert_eq!(words::output_note(&command, 20, 50).as_deref(), Some("The last 20 of 50 lines"));
+
+    let similar = command_after(run("a", "cat x", "...[a] and [b]...\n[exit 0, 0.1s]"));
+    assert_eq!(similar.cut(), None);
 }

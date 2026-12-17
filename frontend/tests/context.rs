@@ -41,7 +41,7 @@ fn context_details_add_up() {
         text: "ls".into(),
         output: "a line of output\n".repeat(500),
         result: Some(CommandResult::Exit { code: 0, seconds: 0.1 }),
-        started: None,
+        ..Command::default()
     };
     let entries =
         [Entry::User("Explain this".into()), Entry::Reply("I'll look.".into()), Entry::Command(command)];

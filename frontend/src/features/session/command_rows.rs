@@ -3,8 +3,9 @@
 use std::time::{Duration, Instant};
 
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, Stateful,
-    StyledText, div, prelude::*, px,
+    Animation, AnimationExt, AnyElement, App, ClipboardItem, Context, Div, FontWeight, HighlightStyle, Hsla,
+    SharedString, Stateful, StyledText, base::SelectableText, component::tooltip::Tooltip, div, prelude::*,
+    px,
 };
 
 use super::{
@@ -14,11 +15,11 @@ use super::{
     words,
 };
 use crate::{
-    theme::{TextStyles, colors, motion, radius},
-    ui::{IconName, icon, spinner},
+    theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    ui::{Button, ButtonStyle, IconName, icon, round_button, spinner},
 };
 
-/// Longer output is cut here. The output pane shows all of it.
+/// Longer output and longer code are cut here. The output pane shows all of the output.
 const MOST_LINES: usize = 20;
 /// How long a finished command shows its check.
 const CHECK_TIME: Duration = Duration::from_secs(1);
@@ -29,9 +30,24 @@ pub fn command_row(
     command: &Command,
     cx: &mut Context<SessionPage>,
 ) -> Div {
-    let Some(result) = &command.result else { return running_row(command, cx) };
     let fold = Fold::Output(entry);
-    let is_open = page.is_open(fold);
+    let line = match &command.result {
+        Some(result) => finished_line(page, entry, command, result, cx),
+        None => running_line(entry, command, cx),
+    };
+    let line = line.on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)));
+    let details = page.is_open(fold).then(|| details(page, entry, command, cx));
+    div().flex().flex_col().w_full().child(line).children(details)
+}
+
+fn finished_line(
+    page: &SessionPage,
+    entry: usize,
+    command: &Command,
+    result: &CommandResult,
+    cx: &mut Context<SessionPage>,
+) -> Stateful<Div> {
+    let is_open = page.is_open(Fold::Output(entry));
     let lead = if just_finished_well(command) { new_check(entry, cx) } else { chevron(is_open, cx) };
     let colors = colors(cx).clone();
     let timed_out = matches!(result, CommandResult::TimedOut { .. });
@@ -41,16 +57,14 @@ pub fn command_row(
     });
     let failed = words::exit_note(result)
         .map(|note| div().flex_none().text_caption().text_color(colors.stop_text).child(note));
-    let line = quiet_line(("command", entry), cx)
+    let (verb, what) = words::deed(command);
+    quiet_line(("command", entry), cx)
         .when(timed_out, |line| line.h(px(36.0)).px(px(12.0)).bg(colors.group).text_color(colors.ink))
         .child(lead)
-        .child(div().flex_none().child(words::verb(result)))
-        .child(code(&command.text, colors.ink))
-        .children(time)
+        .child(div().flex_none().child(verb))
+        .child(code(what, colors.ink))
         .children(failed)
-        .on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)));
-    let output = is_open.then(|| output_block(&command.output, cx));
-    div().flex().flex_col().w_full().child(line).children(output)
+        .children(time)
 }
 
 /// Several finished commands in a row.
@@ -65,10 +79,12 @@ pub fn group_row(page: &SessionPage, first: usize, entries: &[Entry], cx: &mut C
         })
         .collect();
     let failed = words::failed_count(&commands)
-        .map(|failed| div().text_caption().text_color(colors(cx).stop_text).child(failed));
+        .map(|failed| div().flex_none().text_caption().text_color(colors(cx).stop_text).child(failed));
+    let deeds = div().min_w_0().truncate().text_caption().child(format!("· {}", words::deeds(&commands)));
     let line = quiet_line(("commands", first), cx)
         .child(chevron(is_open, cx))
-        .child(format!("Ran {}", words::commands(commands.len())))
+        .child(div().flex_none().child(format!("Ran {}", words::commands(commands.len()))))
+        .children((!is_open).then_some(deeds))
         .children(failed)
         .on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)));
     let group = div().flex().flex_col().w_full().child(line);
@@ -80,24 +96,26 @@ pub fn group_row(page: &SessionPage, first: usize, entries: &[Entry], cx: &mut C
     group.child(div().flex().flex_col().gap(px(4.0)).pt(px(4.0)).pl(px(20.0)).children(rows))
 }
 
-fn running_row(command: &Command, cx: &App) -> Div {
+fn running_line(entry: usize, command: &Command, cx: &App) -> Stateful<Div> {
     let colors = colors(cx);
     let seconds = command.started.map_or(0.0, |started| started.elapsed().as_secs_f64());
-    let row = div()
+    let (verb, what) = words::deed(command);
+    div()
+        .id(("running", entry))
         .flex()
         .items_center()
         .gap(px(10.0))
-        .min_w_0()
+        .w_full()
         .h(px(34.0))
         .px(px(11.0))
         .rounded(radius::ROW)
         .bg(colors.working_fill)
         .text_color(colors.working_text)
+        .cursor_pointer()
         .child(spinner("running", 14.0, colors.working_text))
-        .child(div().flex_none().child("Running"))
-        .child(code(&command.text, colors.working_text))
-        .child(div().flex_none().text_code().child(words::clock(seconds)));
-    div().flex().w_full().child(row)
+        .child(div().flex_none().child(verb))
+        .child(code(what, colors.working_text))
+        .child(div().flex_none().text_code().child(words::clock(seconds)))
 }
 
 /// One line that can be clicked.
@@ -108,7 +126,7 @@ fn quiet_line(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .max_w_full()
+        .w_full()
         .h(px(26.0))
         .rounded(radius::ROW)
         .text_color(colors(cx).secondary)
@@ -126,8 +144,9 @@ fn new_check(entry: usize, cx: &App) -> AnyElement {
     drawn_check(("check", entry), 12.0, colors(cx).done, animation).into_any_element()
 }
 
-fn code(command: &str, color: Hsla) -> Div {
-    div().min_w_0().truncate().text_code().text_color(color).child(words::first_line(command))
+/// Takes the room that is left, so that the time is always at the right edge.
+fn code(text: String, color: Hsla) -> Div {
+    div().flex_1().min_w_0().truncate().text_code().text_color(color).child(text)
 }
 
 fn just_finished_well(command: &Command) -> bool {
@@ -139,29 +158,82 @@ fn just_finished_well(command: &Command) -> bool {
     }
 }
 
-fn output_block(output: &str, cx: &App) -> Div {
-    let colors = colors(cx);
-    let (shown, total) = words::last_lines(output, MOST_LINES);
-    let note = match total {
-        0 => Some("No output".to_owned()),
-        _ if total > MOST_LINES => {
-            Some(format!("The last {MOST_LINES} of {total} lines. The output pane shows all."))
-        }
-        _ => None,
-    };
+/// What an open row shows: the code, and under it what it printed.
+fn details(page: &SessionPage, entry: usize, command: &Command, cx: &mut Context<SessionPage>) -> Div {
+    let line = colors(cx).line;
     div()
         .flex()
         .flex_col()
-        .gap(px(6.0))
         .w_full()
         .mt(px(4.0))
-        .p(px(12.0))
         .rounded(radius::ROW)
-        .bg(colors.group)
-        .children(note.map(|note| div().text_caption().text_color(colors.secondary).child(note)))
-        .when(total > 0, |block| {
-            block.child(div().w_full().text_code().text_color(colors.ink).child(shown.to_owned()))
-        })
+        .bg(colors(cx).group)
+        .child(code_block(page, entry, command, cx))
+        .child(output_block(page, entry, command, cx).border_t_1().border_color(line))
+}
+
+fn code_block(page: &SessionPage, entry: usize, command: &Command, cx: &mut Context<SessionPage>) -> Div {
+    let fold = Fold::Code(entry);
+    let is_open = page.is_open(fold);
+    let code = words::code_of(command);
+    let (start, total) = words::first_lines(code, MOST_LINES);
+    let shown = if is_open { code } else { start };
+    let more = (total > MOST_LINES).then(|| {
+        let label = if is_open { "Show less".into() } else { format!("Show all {total} lines") };
+        link(("more-code", entry), label).on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)))
+    });
+    let copied = code.to_owned();
+    let copy = round_button(("copy-code", entry), IconName::Copy, cx)
+        .absolute()
+        .top(px(4.0))
+        .right(px(4.0))
+        .size(px(26.0))
+        .tooltip(|window, cx| Tooltip::new("Copy").build(window, cx))
+        .on_click(cx.listener(move |page, _, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+            page.app.update(cx, |app, cx| app.toast_success("Copied", cx));
+        }));
+    block(cx)
+        .relative()
+        .pr(px(38.0))
+        .child(text(("code", entry), shown))
+        .children(more.map(|more| div().flex().child(more)))
+        .child(copy)
+}
+
+fn output_block(page: &SessionPage, entry: usize, command: &Command, cx: &mut Context<SessionPage>) -> Div {
+    let output = command.shown_output();
+    // Of an output that is cut in the middle, only the end is whole.
+    let output = command.cut().map_or(output, |cut| output[cut.end..].trim_start_matches(['\r', '\n']));
+    let (shown, total) = words::last_lines(output, MOST_LINES);
+    let note = words::output_note(command, MOST_LINES, total);
+    let can_show_more = total > MOST_LINES || command.cut().is_some();
+    let place = page.app.read(cx).session().and_then(|session| session.place_of_command(entry));
+    let show_all = place.filter(|_| can_show_more).map(|place| {
+        link(("show-all", entry), "Show all").on_click(cx.listener(move |page, _, _, cx| {
+            page.app.update(cx, |app, cx| app.show_all_output(place, cx));
+        }))
+    });
+    let secondary = colors(cx).secondary;
+    let top = note.map(|note| {
+        let note = div().text_caption().text_color(secondary).child(note);
+        div().flex().flex_wrap().items_center().gap(px(8.0)).child(note).children(show_all)
+    });
+    block(cx).children(top).when(total > 0, |block| block.child(text(("output", entry), shown)))
+}
+
+fn block(cx: &App) -> Div {
+    div().flex().flex_col().gap(px(6.0)).w_full().p(px(12.0)).text_color(colors(cx).ink)
+}
+
+/// Code that can be selected and copied.
+fn text(id: (&'static str, usize), text: &str) -> Div {
+    let text = text.replace('\t', "    ");
+    div().w_full().min_w_0().text_code().line_height(scaled(19.75)).child(SelectableText::new(id, text))
+}
+
+fn link(id: (&'static str, usize), label: impl Into<SharedString>) -> Button {
+    Button::new(id, label, ButtonStyle::Link).small()
 }
 
 /// Shows that we wait for the AI, or when a failed request is sent again.

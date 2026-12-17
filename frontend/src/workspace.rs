@@ -1,8 +1,9 @@
 //! The layout of the window: sidebar, sheet, output pane, and what opens above them.
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, TaskExt, Window, WindowBounds,
-    WindowOptions, component::TitleBar, deferred, div, point, prelude::*, px, size,
+    AnimationExt, AnyElement, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity, MouseButton,
+    MouseDownEvent, TaskExt, Window, WindowBounds, WindowOptions, component::TitleBar, deferred, div, point,
+    prelude::*, px, size,
 };
 
 use crate::{
@@ -25,6 +26,10 @@ const GAP: f32 = 8.0;
 /// The least width of a session and of the output pane beside it.
 const SESSION_WIDTH: f32 = 420.0;
 const OUTPUT_WIDTH: f32 = 250.0;
+/// The output pane takes at most this much of the window.
+const OUTPUT_SHARE: f32 = 0.6;
+/// Inside the output pane, its edge can still be dragged.
+const EDGE_INSET: f32 = 6.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarPlace {
@@ -44,9 +49,26 @@ pub fn sidebar_place(window_width: f32, is_open: bool, is_peeking: bool) -> Side
     }
 }
 
+/// What is dragged to change the width of the output pane.
+struct OutputEdge;
+
+/// The widest the output pane can be beside the session.
+fn output_room(window_width: f32, sidebar: SidebarPlace) -> f32 {
+    let sidebar = if sidebar == SidebarPlace::Beside { SIDEBAR_WIDTH + GAP } else { 0.0 };
+    window_width - sidebar - SESSION_WIDTH - 3.0 * GAP
+}
+
+/// Keeps a dragged width of the output pane within its limits.
+pub fn dragged_width(width: f32, window_width: f32, room: f32) -> f32 {
+    let widest = room.min(window_width * OUTPUT_SHARE).max(OUTPUT_WIDTH);
+    width.clamp(OUTPUT_WIDTH, widest)
+}
+
 pub struct Workspace {
     app: Entity<AppState>,
     is_peeking: bool,
+    /// While the output pane is resized: how far from its edge the mouse holds it.
+    edge_grip: Option<f32>,
     onboarding: Entity<Onboarding>,
     sidebar: Entity<Sidebar>,
     session: Entity<SessionView>,
@@ -139,6 +161,7 @@ impl Workspace {
         let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
         Self {
             is_peeking: false,
+            edge_grip: None,
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
@@ -169,9 +192,60 @@ impl Workspace {
     fn output_width(&self, sidebar: SidebarPlace, window: &Window, app: &AppState) -> Option<f32> {
         let is_open =
             app.route == Route::Session && app.preferences.output_pane_open && app.session().is_some();
-        let sidebar = if sidebar == SidebarPlace::Beside { SIDEBAR_WIDTH + GAP } else { 0.0 };
-        let room = f32::from(window.viewport_size().width) - sidebar - SESSION_WIDTH - 3.0 * GAP;
+        let room = output_room(window.viewport_size().width.into(), sidebar);
         (is_open && room >= OUTPUT_WIDTH).then(|| app.preferences.output_pane_width.min(room))
+    }
+
+    /// The gap before the output pane and a bit of the pane. Dragging it changes the width.
+    fn output_edge(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = div().absolute().left(px(GAP / 2.0 - 1.0)).top(px(12.0)).bottom(px(12.0)).w(px(2.0));
+        let line = line.rounded(px(1.0)).group_hover("output-edge", {
+            let color = colors(cx).off;
+            move |line| line.bg(color)
+        });
+        let line = line.when(self.edge_grip.is_some(), |line| line.bg(colors(cx).off));
+        let grab = cx.listener(move |workspace, event: &MouseDownEvent, window: &mut Window, _| {
+            let edge = f32::from(window.viewport_size().width) - GAP - width;
+            workspace.edge_grip = Some(f32::from(event.position.x) - edge);
+        });
+        div()
+            .id("output-edge")
+            .group("output-edge")
+            .absolute()
+            .left(px(-GAP))
+            .top_0()
+            .h_full()
+            .w(px(GAP + EDGE_INSET))
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, grab)
+            .on_drag(OutputEdge, |_, _, _, cx| cx.new(|_| EmptyView))
+            .on_drag_move(cx.listener(Self::resize_output))
+            .capture_any_mouse_up(cx.listener(|workspace, _, _, cx| workspace.end_resize(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.end_resize(cx)))
+            .child(line)
+    }
+
+    fn resize_output(
+        &mut self,
+        drag: &DragMoveEvent<OutputEdge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let window_width = f32::from(window.viewport_size().width);
+        let edge = f32::from(drag.event.position.x) - self.edge_grip.unwrap_or_default();
+        let room = output_room(window_width, self.sidebar_place(window, cx));
+        let width = dragged_width(window_width - GAP - edge, window_width, room);
+        self.app.update(cx, |app, cx| {
+            app.preferences.output_pane_width = width;
+            cx.notify();
+        });
+    }
+
+    /// The width is saved once, when the drag ends.
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if self.edge_grip.take().is_some() {
+            self.app.update(cx, |app, cx| app.save_preferences(|_| {}, cx));
+        }
     }
 
     /// The sidebar, the sheet and the output pane.
@@ -198,7 +272,9 @@ impl Workspace {
             })
             .child(sheet(cx).flex_1().child(page))
             .when_some(output_width, |screen, width| {
-                let pane = sheet(cx).flex_none().child(self.output.clone());
+                let pane = div().relative().flex_none().h_full();
+                let pane = pane.child(sheet(cx).size_full().child(self.output.clone()));
+                let pane = pane.child(self.output_edge(width, cx));
                 // The session makes room while the pane slides in.
                 screen.child(
                     pane.with_animation("output-pane", motion::gentle(), move |pane, t| {

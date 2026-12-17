@@ -132,13 +132,7 @@ impl Item {
 impl Output {
     fn of(text: &str) -> Self {
         // The session already knows how to read the line a command ends with.
-        let mut command = Command {
-            call_id: String::new(),
-            text: String::new(),
-            output: String::new(),
-            result: None,
-            started: None,
-        };
+        let mut command = Command::default();
         command.finish(text);
         Self {
             text: text.into(),
