@@ -65,3 +65,5 @@ embed-resource = "3.0.12"
 [dev-dependencies]
 gpui-kit = { version = "1.0.0", features = ["test-support"] }
 tempfile = "3"
+keyring = "4.2.0"
+keyring-core = { version = "1.1", features = ["sample"] } # its store in memory, so that tests never touch the real one
