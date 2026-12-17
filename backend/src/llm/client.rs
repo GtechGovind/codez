@@ -1,8 +1,8 @@
 //! Sends the transcript to an AI provider and reads the reply.
 //!
-//! This is the only file that uses the genai library. It translates between genai's types and ours.
+//! It translates between the types of the genai library and ours.
 
-use std::{fmt, time::Duration};
+use std::time::{Duration, Instant};
 
 use futures::StreamExt;
 use genai::{
@@ -17,6 +17,7 @@ use genai::{
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
+use super::{AiError, ErrorKind, without_effort};
 use crate::{
     domain::{AssistantMessage, Event, Message, Settings, Tokens, ToolCall},
     tools::Tools,
@@ -26,6 +27,8 @@ use crate::{
 const RETRY_WAITS: [u64; 5] = [1, 2, 4, 8, 16];
 /// A connection that stays silent this long is treated as broken.
 const SILENCE_LIMIT: Duration = Duration::from_secs(600);
+/// How often the app hears that the AI is still writing a tool call.
+const WRITING_PERIOD: Duration = Duration::from_millis(250);
 
 pub struct AiClient {
     client: Client,
@@ -38,33 +41,6 @@ pub struct Reply {
     pub tokens: Tokens,
     /// The reply reached the provider's length limit before it was complete.
     pub cut_off: bool,
-}
-
-#[derive(Debug)]
-pub struct AiError {
-    pub kind: ErrorKind,
-    message: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum ErrorKind {
-    /// May work if sent again: network, rate limit, server error.
-    Temporary,
-    /// The provider does not accept the content of the request.
-    Refused,
-    /// Will not work without a change, such as a wrong key.
-    Permanent,
-}
-
-/// The provider a model belongs to, such as `anthropic` or `openai`. API keys are saved by this name.
-pub fn provider_of(model: &str) -> Result<&'static str, AiError> {
-    let kind = AdapterKind::from_model(model).map_err(AiError::from)?;
-    Ok(match kind {
-        // One company, two kinds of API, the same key.
-        AdapterKind::OpenAIResp => AdapterKind::OpenAI.as_lower_str(),
-        AdapterKind::GeminiIx => AdapterKind::Gemini.as_lower_str(),
-        kind => kind.as_lower_str(),
-    })
 }
 
 impl AiClient {
@@ -130,11 +106,21 @@ impl AiClient {
             .with_stream_read_timeout(SILENCE_LIMIT);
         let request = self.request(prompt, messages);
 
-        let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await?;
-        let mut stream = response.stream;
+        let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await;
+        let mut stream = response.map_err(|error| AiError::of_request(error, &self.model))?.stream;
+        let mut last_writing: Option<Instant> = None;
         while let Some(event) = stream.next().await {
-            match event? {
+            match event.map_err(|error| AiError::of_request(error, &self.model))? {
                 ChatStreamEvent::Chunk(chunk) => on_event(Event::Text { text: chunk.content }),
+                // Each chunk has the whole call so far. Gemini and Ollama send a call in one chunk.
+                ChatStreamEvent::ToolCallChunk(chunk) => {
+                    let is_due = last_writing.is_none_or(|last| last.elapsed() >= WRITING_PERIOD);
+                    let characters = if is_due { length(&chunk.tool_call.fn_arguments) } else { 0 };
+                    if characters > 0 {
+                        last_writing = Some(Instant::now());
+                        on_event(Event::WritingCommand { characters });
+                    }
+                }
                 ChatStreamEvent::End(end) => return self.reply(end),
                 _ => {}
             }
@@ -171,8 +157,8 @@ impl AiClient {
     }
 
     fn assistant_content(&self, message: &AssistantMessage) -> MessageContent {
-        // Reasoning is only understood by the model that wrote it.
-        let same_model = message.model == self.model;
+        // Reasoning is only understood by the model that wrote it, with any effort.
+        let same_model = without_effort(&message.model) == without_effort(&self.model);
         let mut parts: Vec<ContentPart> = Vec::new();
         if same_model {
             parts.extend(
@@ -246,50 +232,14 @@ fn tool_call(call: GenaiToolCall) -> ToolCall {
     }
 }
 
+/// How many characters a tool call has. While it is written, its input is a text.
+fn length(input: &Value) -> usize {
+    match input {
+        Value::String(text) => text.chars().count(),
+        input => input.to_string().chars().count(),
+    }
+}
+
 fn count(tokens: Option<i32>) -> u64 {
     tokens.and_then(|tokens| u64::try_from(tokens).ok()).unwrap_or(0)
-}
-
-// ---- Errors ----
-
-impl AiError {
-    fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
-    }
-}
-
-impl fmt::Display for AiError {
-    fn fmt(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
-        formatter.write_str(&self.message)
-    }
-}
-
-impl std::error::Error for AiError {}
-
-impl From<genai::Error> for AiError {
-    fn from(error: genai::Error) -> Self {
-        use genai::Error;
-        match error {
-            Error::HttpError { status, body, .. } => {
-                let kind = match status.as_u16() {
-                    400 | 413 | 422 => ErrorKind::Refused,
-                    408 | 409 | 429 | 500.. => ErrorKind::Temporary,
-                    _ => ErrorKind::Permanent,
-                };
-                Self::new(kind, format!("HTTP {status}: {body}"))
-            }
-            // While streaming, genai wraps the real error.
-            Error::WebStream { error, cause, .. } => match error.downcast::<Error>() {
-                Ok(inner) => Self::from(*inner),
-                Err(_) => Self::new(ErrorKind::Temporary, format!("connection problem: {cause}")),
-            },
-            // The provider reported a problem in the middle of a reply.
-            Error::ChatResponse { body, .. } => Self::new(ErrorKind::Temporary, body.to_string()),
-            Error::Resolver {
-                resolver_error: genai::resolver::Error::ApiKeyEnvNotFound { env_name },
-                ..
-            } => Self::new(ErrorKind::Permanent, format!("no API key: save one, or set {env_name}")),
-            other => Self::new(ErrorKind::Permanent, other.to_string()),
-        }
-    }
 }

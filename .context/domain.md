@@ -11,13 +11,14 @@ network, no AI library.
 | **Tool call** | A request from the assistant to run a tool. `bash` is the only tool for now |
 | **Task** | Everything that happens from one user message to the final answer |
 | **Turn** | One request to the AI and the tool calls it asked for. A task is one or more turns |
-| **Usage** | Turns, tokens, cost and time of a session so far |
+| **Task end** | How the last task ended: done, stopped or failed, and what it took |
+| **Usage** | Turns, commands, tokens, cost and time of a session so far, also for each model |
 | **Event** | Something the app can show while a task runs |
 | **Settings** | What the user can change: model, endpoint, limits |
 
 ```
 Session
-├─ SessionInfo     id, folder, title, dates, Usage
+├─ SessionInfo     id, folder, title, model, marks (pinned, archived), dates, last TaskEnd, Usage
 └─ Transcript
    └─ Message      User | Assistant (text + ToolCalls) | Output
 ```
@@ -30,3 +31,6 @@ Session
 4. No tool calls in the reply: save, and the task is done.
 5. Otherwise each tool call runs and its output is added to the transcript, with a status line.
 6. Back to step 2.
+
+However the task ends, the session is saved with its task end. If the user stops it, the running command is
+killed and keeps what it printed, and the commands after it get a note that they did not run.

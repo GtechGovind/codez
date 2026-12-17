@@ -13,6 +13,7 @@ use codez_backend::{
 };
 use support::{FakeAi, FakeReply, bash_path, claude, error};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 const LONG: &str = "a very long message";
 
@@ -38,7 +39,8 @@ impl Setup {
         let settings = ai.settings("claude-opus-5-5");
         let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
         let tools = Tools::new(self.home.path(), &settings).unwrap();
-        run_task(&client, &tools, &mut self.session, text, &|_| {}).await.unwrap();
+        run_task(&client, &tools, &mut self.session, text, &CancellationToken::new(), &|_| {}).await.unwrap();
+        self.session.save().unwrap();
         ai
     }
 

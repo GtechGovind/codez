@@ -9,7 +9,7 @@ mod settings;
 mod usage;
 
 pub use event::Event;
-pub use message::{AssistantMessage, Message, ToolCall};
+pub use message::{AssistantMessage, Message, ToolCall, without_notes};
 pub use session::{SearchHit, SessionDetails, SessionInfo, TaskEnd, title_of};
 pub use settings::Settings;
 pub use usage::{ModelUsage, Tokens, Usage};

@@ -22,7 +22,10 @@ the steps myself.
 | 5 | 5 | Server refuses, then works | Error, then the next message completes | `the_session_works_again_after_an_error` |
 | 6 | 1 | A reply is cut off by the length limit | The AI is asked to continue | `a_cut_off_reply_is_continued` |
 | 7 | all | `cargo run --example chat` with a real coding task | The task is done | manual |
+| 8 | 2 | A command prints and goes on running | Its output so far is reported | `a_running_command_reports_its_output` |
 
 **Code:** `backend/src/agent.rs`, `backend/prompt.md`
 
 **Result (17 Dec 2026, Windows 11):** all test cases pass. TC7 was checked by Govind.
+
+**Result (17 Dec 2026, macOS):** all automatic test cases pass.

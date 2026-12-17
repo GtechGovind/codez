@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 #[serde(default)]
 pub struct Settings {
     /// Selects the provider too: `claude-opus-5-5`, `gpt-6-sol`, `gemini-4-carbon`, `groq::<model>`,
-    /// `ollama::<model>`. An ending such as `-high` sets how much the AI thinks.
+    /// `ollama::<model>`. An ending such as `-high` sets how much the AI thinks, but not for Ollama.
     pub model: String,
     /// Replaces the provider's own address, for a gateway or a local server. Includes the version, such
     /// as `http://localhost:8000/v1`.

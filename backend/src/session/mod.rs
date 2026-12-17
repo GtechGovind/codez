@@ -8,8 +8,11 @@
 //! └─ outputs/          full output of every command
 //! ```
 
+mod markdown;
+mod search;
 mod store;
 mod transcript;
 
+pub use markdown::to_markdown;
 pub use store::{Session, SessionStore};
 pub use transcript::Transcript;

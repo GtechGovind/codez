@@ -6,12 +6,15 @@ use std::{
     collections::VecDeque,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Once,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use codez_backend::domain::{Event, Settings};
+use codez_backend::{
+    domain::{Event, Settings},
+    keys::Keys,
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -84,7 +87,11 @@ async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>
 }
 
 pub fn error(status: u16, message: &str) -> FakeReply {
-    FakeReply { status, body: json!({ "error": { "message": message } }).to_string() }
+    error_body(status, json!({ "error": { "message": message } }))
+}
+
+pub fn error_body(status: u16, body: Value) -> FakeReply {
+    FakeReply { status, body: body.to_string() }
 }
 
 /// A reply in Claude's format: some thinking, then text, then bash commands.
@@ -185,6 +192,17 @@ impl EventLog {
         });
         texts.collect()
     }
+}
+
+/// Keys in memory, so that tests never touch the credential store of this computer.
+pub fn test_keys(name: &str) -> Keys {
+    static IN_MEMORY: Once = Once::new();
+    IN_MEMORY.call_once(|| {
+        // The first use sets the real store. Replace it after that.
+        let _ = keyring::Entry::store_status();
+        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+    });
+    Keys::new(&format!("codez-test-{name}"))
 }
 
 /// A path as bash wants it.

@@ -11,6 +11,9 @@ company.
 - **AC4** Commands the AI asks for are understood, whichever provider it is.
 - **AC5** Short problems (network, rate limit, server error) are retried. A wrong key is not.
 - **AC6** I see tokens and cost. If the price is not known, I see tokens only, never a wrong cost.
+- **AC7** A model that does not exist gives a clear message. Another 404, such as a wrong endpoint, does not.
+- **AC8** An ending such as `-high` sets how much the AI thinks, and is not part of the model's name.
+- **AC9** I hear that the AI is writing a command, and how long it is so far.
 
 ## Test cases
 
@@ -23,7 +26,23 @@ company.
 | 5 | 5 | Server answers 401 | Error at once, one request only | `does_not_retry_a_wrong_key` |
 | 6 | 6 | Price known, unknown and long-context models | Right cost, or none | tests in `pricing.rs` |
 | 7 | all | `cargo run --example chat` with a real key | A real answer, with its cost | manual |
+| 8 | 7 | Each provider's answer for an unknown model | One clear message | `an_unknown_model_is_explained` |
+| 9 | 7 | A 404 that names no model | The provider's own message | `another_404_keeps_its_own_message` |
+| 10 | 8 | Each listed model with each ending | Plain name and the level are sent | `the_ending_of_a_model_name_sets_the_effort` |
+| 11 | 8 | Change only the level | The AI keeps its earlier reasoning | `reasoning_is_kept_when_only_the_effort_changes` |
+| 12 | 9 | Reply with a command | Its length is reported | `reads_a_claude_reply` |
+
+## Levels of thinking
+
+| Provider | Endings that work |
+|---|---|
+| Anthropic | `-low`, `-medium`, `-high`, `-xhigh`, `-max` |
+| OpenAI (GPT-6 and later) | `-low`, `-medium`, `-high`, `-xhigh`, `-max` |
+| Gemini 4 | `-low`, `-medium`, `-high`. genai 0.7.7 sends `-xhigh` and `-max` as high |
+| Ollama | none: the ending would be sent as part of the name |
 
 **Code:** `backend/src/llm/`
 
 **Result (17 Dec 2026, Windows 11):** all test cases pass. TC7 was checked by Govind.
+
+**Result (17 Dec 2026, macOS):** all automatic test cases pass.
