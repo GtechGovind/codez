@@ -1,4 +1,4 @@
-//! How a task ended: the green pill, the red card, or the stopped row.
+//! How a task ended: the quiet Done line, the red card, or the stopped row.
 
 use gpui_kit::{AnyElement, ClickEvent, Context, Div, FontWeight, Window, div, prelude::*, px};
 
@@ -26,7 +26,7 @@ pub fn ending_row(
     let is_last = page.app.read(cx).session().is_some_and(|session| entry + 1 == session.entries.len());
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
-            done_pill(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
+            done_line(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
                 .into_any_element()
         }
         Ending::Stopped { seconds } => stopped_row(page, entry, *seconds, is_last, cx).into_any_element(),
@@ -34,7 +34,7 @@ pub fn ending_row(
     }
 }
 
-fn done_pill(
+fn done_line(
     page: &SessionPage,
     entry: usize,
     summary: String,
@@ -49,29 +49,18 @@ fn done_pill(
         true => icon(IconName::Check, 14.0, colors.done).into_any_element(),
         false => check_at(14.0, colors.done, popped).into_any_element(),
     };
-    let pill = div()
+    div()
         .relative()
         .opacity(popped.min(1.0))
         .top(px(6.0 * (1.0 - popped)))
         .flex()
         .items_center()
-        .gap(px(9.0))
-        .h(px(34.0))
-        .pl(px(12.0))
-        .pr(px(15.0))
-        .rounded(radius::PILL)
-        .bg(colors.done_fill)
+        .w_full()
+        .gap(px(8.0))
         .child(check)
-        .text_body()
-        .text_color(colors.done_text)
-        .child(
-            div()
-                .flex()
-                .gap(px(4.0))
-                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(colors.ink).child("Done"))
-                .child(summary),
-        );
-    div().flex().w_full().child(pill)
+        .text_size(scaled(13.0))
+        .text_color(colors.secondary)
+        .child(format!("Done {summary}"))
 }
 
 fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Context<SessionPage>) -> Div {
