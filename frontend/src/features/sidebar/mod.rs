@@ -410,6 +410,7 @@ impl Render for Sidebar {
             .pb(px(20.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
+            .child(ui::bubble())
             .children(rows)
             .when(!hidden.is_empty(), |list| list.child(self.more_folders(hidden.len(), cx)))
             .children(self.archive_rows(clock, cx));
