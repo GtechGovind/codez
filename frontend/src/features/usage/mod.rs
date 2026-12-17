@@ -11,6 +11,8 @@ use gpui_kit::{
 
 use crate::{
     app::AppState,
+    models::{label, provider_of},
+    numbers::thousands,
     platform::utc_offset_s,
     theme::{TextStyles, colors, radius, tokens::scaled},
     ui,
@@ -61,13 +63,15 @@ fn tiles(summary: &Summary, cx: &App) -> impl IntoElement {
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors(cx).secondary)
         .child(format!("/ {}", tokens(summary.output_tokens)));
-    let tiles = [
+    let mut tiles = vec![
         tile("Cost", dollars(summary.cost_usd), cx),
         tile("Tokens in / out", tokens(summary.input_tokens), cx).child(output),
         tile("From cache", summary.cached_share(), cx),
-        div().child(ui::coming_soon("commands-run", tile("Commands run", "–", cx))),
     ];
-    let tiles = tiles.map(|tile| div().flex_1().min_w(px(170.0)).child(tile));
+    if !summary.models.is_empty() {
+        tiles.push(tile("Commands run", thousands(summary.commands), cx));
+    }
+    let tiles = tiles.into_iter().map(|tile| div().flex_1().min_w(px(170.0)).child(tile));
     div().flex().flex_wrap().gap(px(12.0)).children(tiles)
 }
 
@@ -147,25 +151,42 @@ fn cell(day: &Day, cx: &App) -> Div {
     }
 }
 
-/// The backend does not keep usage per model yet, so there are no rows.
-fn models(cx: &App) -> impl IntoElement {
-    let row =
-        |height| div().flex().items_center().h(px(height)).px(px(16.0)).text_color(colors(cx).secondary);
-    let head = row(39.0)
-        .text_caption()
-        .child(div().flex_1().child("Model"))
-        .child(div().flex_1().child("Provider"))
-        .children(
-            ["Turns", "Tokens", "Cached", "Cost"].map(|name| div().w(px(90.0)).text_right().child(name)),
-        );
-    let line = row(41.0).child("Codez does not keep usage per model yet.");
-    let table = ui::group(vec![head.into_any_element(), line.into_any_element()], cx);
+/// Nothing if no session has the numbers.
+fn models(summary: &Summary, cx: &App) -> Option<impl IntoElement> {
+    if summary.models.is_empty() {
+        return None;
+    }
+    let secondary = colors(cx).secondary;
+    let head = ["Tokens in", "Tokens out", "Cached", "Cost"].map(|name| div().child(name));
+    let head = model_row(39.0, div().child("Model"), div().child("Provider"), head);
+    let rows = summary.models.iter().map(|row| {
+        let provider = provider_of(&row.name).map_or("–", |provider| provider.name);
+        let (used, cost) = (&row.usage, row.cost());
+        let numbers = [tokens(used.input_tokens), tokens(used.output_tokens), row.cached_share()];
+        let [input, output, cached] = numbers.map(|number| div().child(number));
+        let cost = match cost.as_str() {
+            "Free" | "–" => div().text_color(secondary).child(cost),
+            _ => div().font_weight(FontWeight::MEDIUM).child(cost),
+        };
+        let name = div().font_weight(FontWeight::MEDIUM).child(label(&row.name).to_owned());
+        model_row(41.0, name, div().child(provider), [input, output, cached, cost]).into_any_element()
+    });
+    let head = head.text_caption().text_color(secondary).into_any_element();
+    let table = ui::group([head].into_iter().chain(rows).collect(), cx);
+    let note = summary.not_counted_note();
+    let note = note.map(|note| div().text_caption().text_color(secondary).child(note));
+    Some(div().flex().flex_col().gap(px(12.0)).child(section_title("By model")).child(table).children(note))
+}
+
+fn model_row(height: f32, name: Div, provider: Div, numbers: [Div; 4]) -> Div {
     div()
         .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(section_title("By model"))
-        .child(ui::coming_soon("usage-by-model", table))
+        .items_center()
+        .h(px(height))
+        .px(px(16.0))
+        .child(name.flex_1().min_w_0().truncate())
+        .child(provider.flex_1().min_w_0().truncate())
+        .children(numbers.map(|number| number.flex_none().w(px(84.0)).text_right()))
 }
 
 fn section_title(title: &'static str) -> Div {
@@ -190,7 +211,7 @@ impl Render for UsageView {
             .child(self.header(cx))
             .child(div().flex().flex_col().gap(px(10.0)).child(tiles(&summary, cx)).child(note))
             .child(chart(&summary, self.range, cx))
-            .child(models(cx));
+            .children(models(&summary, cx));
         div().id("usage").size_full().overflow_y_scroll().px(px(24.0)).py(px(32.0)).child(page)
     }
 }

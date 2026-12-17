@@ -22,13 +22,14 @@ use super::{
 };
 use crate::{
     actions::UserAction,
-    app::AppState,
+    app::{AppState, SessionPopup},
+    paths::short_path,
     platform::MAIN_KEY,
     theme::{
         TextStyles, colors,
         tokens::{scaled, text_size},
     },
-    ui::{IconName, coming_soon, round_button},
+    ui::{self, IconName, round_button},
 };
 
 /// Of the composer. The messages are a little narrower, so that their text is in line with its text.
@@ -36,6 +37,8 @@ const WIDTH: f32 = 710.0;
 const INSET: f32 = 15.0;
 /// Rows this far outside the screen are measured already, so that scrolling is smooth.
 const OVERDRAW: f32 = 600.0;
+/// Characters of the folder in the header.
+const LONGEST_PATH: usize = 44;
 
 /// A row the user can open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -162,21 +165,33 @@ impl SessionPage {
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
         let title = app.session().map(|session| session.info.title.clone());
-        let folder = app.folder().map(|folder| folder.display().to_string());
+        let folder = app.folder().map(|folder| {
+            let full = SharedString::from(folder.display().to_string());
+            div()
+                .id("folder")
+                .flex_shrink(100.0)
+                .min_w_0()
+                // If there is still no room, the start goes, not the folder's own name.
+                .truncate()
+                .text_ellipsis_start()
+                .text_code()
+                .text_color(colors(cx).secondary)
+                .child(short_path(folder, LONGEST_PATH))
+                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+        });
+        let menu = app.current.clone().map(|id| {
+            let app = self.app.clone();
+            ui::menu_button("session-menu", cx, move |place, _, cx| {
+                app.update(cx, |app, cx| app.open_popup(SessionPopup::Menu { id: id.clone(), place }, cx));
+            })
+            .tooltip(|window, cx| Tooltip::new("Rename, pin, archive and more").build(window, cx))
+        });
         let title = div()
             .min_w_0()
             .truncate()
             .text_size(scaled(text_size::READING))
             .font_weight(FontWeight::SEMIBOLD)
             .children(title);
-        // The folder gives way before the title.
-        let folder = div()
-            .flex_shrink(100.0)
-            .min_w_0()
-            .truncate()
-            .text_code()
-            .text_color(colors(cx).secondary)
-            .children(folder);
         div()
             .flex()
             .flex_none()
@@ -186,10 +201,11 @@ impl SessionPage {
             .pl(px(20.0))
             .pr(px(16.0))
             .child(title)
-            .child(folder)
+            // The folder gives way before the title.
+            .children(folder)
             .child(div().flex_1())
             .child(self.pane_button(cx))
-            .child(coming_soon("session-menu", round_button("session-menu-button", IconName::Ellipsis, cx)))
+            .children(menu)
     }
 
     fn pane_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

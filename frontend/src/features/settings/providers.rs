@@ -23,7 +23,7 @@ use crate::{
     ollama,
     platform::KEY_STORE,
     theme::{TextStyles, colors, radius, tokens::high_shadow},
-    ui::{self, Button, ButtonStyle, IconName, coming_soon, icon},
+    ui::{self, Button, ButtonStyle, IconName, icon},
 };
 
 /// The field for a new key of one provider.
@@ -193,10 +193,10 @@ impl SettingsView {
                 .child(format!("Running, {}", count(models.len() as u64, "model"))),
             None => div().text_color(colors.secondary).child("Not running"),
         };
-        let address = fixed_value(format!("http://{}", ollama::ADDRESS), 200.0, cx).text_code();
+        let address = div().flex_none().text_code().text_color(colors.secondary).child(ollama::ADDRESS);
         let initial = div().font_weight(FontWeight::SEMIBOLD).child("L");
         let text = with_tile(initial, state::OLLAMA.title, detail, cx);
-        let row = ui::row(text, coming_soon("ollama-address", address).flex_none());
+        let row = ui::row(text, address);
         self.highlight(state::OLLAMA, row, cx).into_any_element()
     }
 
@@ -272,20 +272,4 @@ fn with_tile(sign: impl IntoElement, title: &'static str, detail: Div, cx: &App)
     let title = div().font_weight(FontWeight::MEDIUM).child(title);
     let text = div().flex().flex_col().min_w_0().child(title).child(detail.text_caption());
     div().flex().items_center().gap(px(10.0)).min_w_0().child(tile).child(text)
-}
-
-/// Looks like a text field, for a value that cannot be changed yet.
-pub(super) fn fixed_value(text: impl Into<SharedString>, width: f32, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(px(width))
-        .h(px(30.0))
-        .px(px(12.0))
-        .rounded(radius::ROW)
-        .border_1()
-        .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
-        .child(text.into())
 }

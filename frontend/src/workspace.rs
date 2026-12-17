@@ -7,11 +7,11 @@ use gpui_kit::{
 
 use crate::{
     actions::Quit,
-    app::{AppState, Overlay, Route},
+    app::{AppState, Overlay, Route, SessionPopup},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
-        session::SessionView, settings::SettingsView, sidebar::Sidebar, states::StateView,
-        transcript::TranscriptView, usage::UsageView,
+        session::SessionView, session_menu::SessionMenu, settings::SettingsView, sidebar::Sidebar,
+        states::StateView, transcript::TranscriptView, usage::UsageView,
     },
     preferences::{Preferences, WindowPlace},
     theme::{self, TextStyles, colors, motion, radius, tokens},
@@ -50,6 +50,7 @@ pub struct Workspace {
     onboarding: Entity<Onboarding>,
     sidebar: Entity<Sidebar>,
     session: Entity<SessionView>,
+    session_menu: Entity<SessionMenu>,
     output: Entity<OutputPane>,
     transcript: Entity<TranscriptView>,
     settings: Entity<SettingsView>,
@@ -141,6 +142,7 @@ impl Workspace {
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
+            session_menu: cx.new(|cx| SessionMenu::new(app.clone(), window, cx)),
             output: cx.new(|cx| OutputPane::new(app.clone(), window, cx)),
             transcript: cx.new(|cx| TranscriptView::new(app.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(app.clone(), window, cx)),
@@ -152,8 +154,15 @@ impl Workspace {
     }
 
     fn sidebar_place(&self, window: &Window, cx: &App) -> SidebarPlace {
-        let is_open = self.app.read(cx).preferences.sidebar_open;
-        sidebar_place(window.viewport_size().width.into(), is_open, self.is_peeking)
+        let app = self.app.read(cx);
+        let width = window.viewport_size().width.into();
+        match sidebar_place(width, app.preferences.sidebar_open, self.is_peeking) {
+            // A session is renamed in the sidebar, so it comes back for that.
+            SidebarPlace::Folded if matches!(app.popup, Some(SessionPopup::Rename { .. })) => {
+                SidebarPlace::Above
+            }
+            place => place,
+        }
     }
 
     /// `None` if the output pane is closed, or if the session would get too narrow beside it.
@@ -253,12 +262,18 @@ impl Workspace {
             .gap(px(8.0))
             .children(toasts.map(|toast| {
                 let (app, id) = (self.app.clone(), toast.id);
+                let undo = toast.archived.is_some().then(|| {
+                    let app = app.clone();
+                    ui::toast_button("undo", "Undo", cx)
+                        .on_click(move |_, _, cx| app.update(cx, |app, cx| app.undo_archive(id, cx)))
+                        .into_any_element()
+                });
                 div()
                     .id(id)
                     .on_hover(move |is_hovered, _, cx| {
                         app.update(cx, |app, _| app.hover_toast(id, *is_hovered));
                     })
-                    .child(ui::toast(id, toast.text.clone(), toast.is_success, cx))
+                    .child(ui::toast(id, toast.text.clone(), toast.is_success, undo, cx))
             }))
     }
 }
@@ -297,6 +312,7 @@ impl Render for Workspace {
             .text_ui()
             .child(self.title_bar(window, cx))
             .child(div().flex_1().min_h_0().child(screen))
+            .child(self.session_menu.clone())
             .child(self.toasts(cx))
             .when(overlay == Some(Overlay::Palette), |window| window.child(self.palette.clone()))
     }

@@ -2,6 +2,8 @@
 //!
 //! Every feature reads this and calls its methods. Features never call each other.
 
+mod session_actions;
+
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -19,6 +21,8 @@ pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status,
 };
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
+pub use session_actions::SessionPopup;
+
 use crate::{
     actions::{Run, UserAction},
     bridge::{Bridge, next_events},
@@ -64,6 +68,8 @@ pub struct Toast {
     pub is_success: bool,
     /// It stays as long as the mouse is on it.
     pub is_hovered: bool,
+    /// Shows Undo, which brings back this session from the archive.
+    pub archived: Option<String>,
 }
 
 const TOAST_TIME: Duration = Duration::from_secs(4);
@@ -73,6 +79,8 @@ pub struct AppState {
     bridge: Bridge,
     pub route: Route,
     pub overlay: Option<Overlay>,
+    /// The menu of a session, or what it opened.
+    pub popup: Option<SessionPopup>,
     pub preferences: Preferences,
     pub settings: Settings,
     /// The last used first.
@@ -112,6 +120,7 @@ impl AppState {
             home,
             bridge,
             overlay: None,
+            popup: None,
             preferences,
             settings,
             sessions,
@@ -181,6 +190,7 @@ impl AppState {
             UserAction::EditTranscript => {}
             UserAction::NextSession => self.step_session(1, cx),
             UserAction::PreviousSession => self.step_session(-1, cx),
+            UserAction::RenameSession => self.rename_current(cx),
             UserAction::OpenSettings => self.show(Route::Settings, cx),
             UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
             UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
@@ -522,17 +532,23 @@ impl AppState {
     // ---- Toasts ----
 
     pub fn toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.add_toast(text.into(), false, cx);
+        self.add_toast(text.into(), false, None, cx);
     }
 
     pub fn toast_success(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.add_toast(text.into(), true, cx);
+        self.add_toast(text.into(), true, None, cx);
     }
 
-    fn add_toast(&mut self, text: SharedString, is_success: bool, cx: &mut Context<Self>) {
+    fn add_toast(
+        &mut self,
+        text: SharedString,
+        is_success: bool,
+        archived: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.next_toast += 1;
         let id = self.next_toast;
-        self.toasts.push(Toast { id, text, is_success, is_hovered: false });
+        self.toasts.push(Toast { id, text, is_success, is_hovered: false, archived });
         cx.notify();
         cx.spawn(async move |app, cx| {
             loop {
@@ -551,6 +567,14 @@ impl AppState {
         self.toasts.retain(|toast| toast.id != id || toast.is_hovered);
         cx.notify();
         self.toasts.iter().all(|toast| toast.id != id)
+    }
+
+    /// Brings back the session that this toast says is archived.
+    pub fn undo_archive(&mut self, toast: usize, cx: &mut Context<Self>) {
+        let Some(place) = self.toasts.iter().position(|shown| shown.id == toast) else { return };
+        if let Some(session) = self.toasts.remove(place).archived {
+            self.bring_back_session(&session, cx);
+        }
     }
 
     pub fn hover_toast(&mut self, id: usize, is_hovered: bool) {

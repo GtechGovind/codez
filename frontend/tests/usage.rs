@@ -1,7 +1,7 @@
 //! Story F12: see my usage.
 
 use codez_app::features::usage::state::{Range, Summary, dollars, tokens};
-use codez_backend::domain::{SessionInfo, Usage};
+use codez_backend::domain::{ModelUsage, SessionInfo, Usage};
 
 const HOUR_MS: u64 = 60 * 60 * 1000;
 const DAY_MS: u64 = 24 * HOUR_MS;
@@ -67,6 +67,49 @@ fn usage_adds_up() {
     let empty = Summary::new(&[], Range::All, NOW, 0);
     assert_eq!((empty.cost_usd, empty.cached_share().as_str()), (0.0, "–"));
     assert_eq!(empty.note(), "Each session counts on the day it was last used.");
+}
+
+#[test]
+fn usage_by_model() {
+    let part = |input_tokens, cost_usd| ModelUsage {
+        input_tokens,
+        cached_tokens: input_tokens / 2,
+        output_tokens: 10,
+        cost_usd,
+    };
+    let with = |commands, parts: &[(&str, ModelUsage)]| {
+        let mut session = session(NOW, Some(1.0));
+        session.usage.commands = commands;
+        session.usage.by_model = parts.iter().map(|(name, part)| ((*name).into(), part.clone())).collect();
+        session
+    };
+    let sessions = [
+        with(
+            12,
+            &[("claude-opus-5-5-high", part(600, Some(0.25))), ("claude-opus-5-5", part(400, Some(0.5)))],
+        ),
+        with(8, &[("claude-opus-5-5-max", part(800, Some(1.0))), ("ollama::qwen3.8-max", part(200, None))]),
+        with(1, &[("gpt-6.2-sol", part(500, Some(3.0))), ("gpt-unknown-low", part(500, None))]),
+        session(NOW, Some(1.0)),
+    ];
+    let summary = Summary::new(&sessions, Range::Week, NOW, 0);
+
+    assert_eq!(summary.commands, 21);
+    let rows: Vec<_> =
+        summary.models.iter().map(|row| (row.name.as_str(), row.usage.input_tokens, row.cost())).collect();
+    let expected = [
+        ("gpt-6.2-sol", 500, "$3.00"),
+        ("claude-opus-5-5", 1_800, "$1.75"),
+        ("gpt-unknown", 500, "–"),
+        ("ollama::qwen3.8-max", 200, "Free"),
+    ];
+    assert_eq!(rows, expected.map(|(name, input, cost)| (name, input, cost.to_owned())));
+    assert_eq!(summary.models[0].cached_share(), "50%");
+    assert_eq!(summary.not_counted, 1, "the session from before this was counted");
+    assert!(summary.not_counted_note().unwrap().starts_with("1 older session is"));
+
+    let old = Summary::new(&sessions[3..], Range::Week, NOW, 0);
+    assert!(old.models.is_empty(), "then the page shows neither the table nor the commands");
 }
 
 #[test]

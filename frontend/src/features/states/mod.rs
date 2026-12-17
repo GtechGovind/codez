@@ -89,15 +89,12 @@ impl StateView {
     }
 
     fn folder_gone(&self, folder: &Path, cx: &App) -> Div {
-        let locate =
-            Button::new("locate", "Locate folder", ButtonStyle::Secondary).suffix(ui::later_badge(cx));
-        let locate = ui::coming_soon("locate-later", locate);
         let app = self.app.clone();
-        let choose = Button::new("choose-folder", "Choose another folder", ButtonStyle::Link)
+        let choose = Button::new("choose-folder", "Choose another folder", ButtonStyle::Secondary)
             .on_click(move |_, _, cx| app.update(cx, |app, cx| app.choose_folder(cx)));
         let tile = tile(IconName::FolderX, colors(cx).ink, colors(cx).fill);
-        let text = "You can still read these sessions. Point them at the new location to keep working.";
-        let actions = vec![locate.into_any_element(), choose.into_any_element()];
+        let text = "You can still read its sessions. To start a new one, choose a folder that is there.";
+        let actions = vec![choose.into_any_element()];
         card(tile, format!("{} is gone", folder.display()), text, actions)
     }
 }

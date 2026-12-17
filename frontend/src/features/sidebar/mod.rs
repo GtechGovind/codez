@@ -1,9 +1,9 @@
-//! Stories F3 and F15: find and manage my sessions.
+//! Story F3: find my sessions. Their menu is in `session_menu`.
 
 pub mod clock;
 pub mod cost_card;
 pub mod folders;
-mod menu;
+mod rename;
 pub mod session_row;
 
 use std::{
@@ -13,8 +13,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, Entity, FontWeight, Hsla, SharedString, Stateful, Window,
-    component::tooltip::Tooltip, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, ScrollHandle,
+    SharedString, Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px,
 };
 
 use crate::{
@@ -24,14 +24,17 @@ use crate::{
     ui::{self, IconName},
 };
 use clock::Clock;
-use menu::SessionMenu;
+use folders::archived;
+use rename::Rename;
 
 const ROW_HEIGHT: f32 = 34.0;
 
 pub struct Sidebar {
     app: Entity<AppState>,
     folded: HashSet<PathBuf>,
-    menu: Option<SessionMenu>,
+    is_archive_open: bool,
+    rename: Option<Rename>,
+    scroll: ScrollHandle,
     /// The ids of the sessions in the list, to notice a new one.
     known: HashSet<String>,
     arrival: Option<Arrival>,
@@ -44,15 +47,24 @@ struct Arrival {
 }
 
 impl Sidebar {
-    pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |sidebar, _, cx| {
+    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe_in(&app, window, |sidebar, _, window, cx| {
             sidebar.notice_arrival(cx);
+            sidebar.follow_rename(window, cx);
             cx.notify();
         })
         .detach();
         keep_ages_fresh(cx);
         let known = app.read(cx).sessions.iter().map(|session| session.id.clone()).collect();
-        Self { app, folded: HashSet::new(), menu: None, known, arrival: None }
+        Self {
+            app,
+            folded: HashSet::new(),
+            is_archive_open: false,
+            rename: None,
+            scroll: ScrollHandle::new(),
+            known,
+            arrival: None,
+        }
     }
 
     fn notice_arrival(&mut self, cx: &Context<Self>) {
@@ -141,6 +153,25 @@ impl Sidebar {
         rows
     }
 
+    /// At the end of the list, and only if there is something in it.
+    fn archive_rows(&self, clock: Clock, cx: &Context<Self>) -> Vec<AnyElement> {
+        let sessions = archived(&self.app.read(cx).sessions);
+        if sessions.is_empty() {
+            return Vec::new();
+        }
+        let toggle = cx.listener(|sidebar, _: &ClickEvent, _, cx| {
+            sidebar.is_archive_open ^= true;
+            cx.notify();
+        });
+        let count = row_count(sessions.len(), cx);
+        let fold = fold_row("archived", IconName::Archive, "Archived".into(), !self.is_archive_open, cx);
+        let mut rows = vec![fold.on_click(toggle).child(count).into_any_element()];
+        if self.is_archive_open {
+            rows.extend(sessions.iter().map(|session| self.session_row(session, clock, cx)));
+        }
+        rows
+    }
+
     fn settings_row(&self, cx: &App) -> Stateful<Div> {
         let colors = colors(cx);
         let hovered = hairline(cx);
@@ -183,11 +214,7 @@ fn keep_ages_fresh(cx: &Context<Sidebar>) {
 
 /// A click folds the folder, or opens it again.
 fn folder_row(group: &FolderGroup, is_folded: bool, cx: &Context<Sidebar>) -> Stateful<Div> {
-    let colors = colors(cx);
-    let hovered = hairline(cx);
-    let chevron = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
-    let count =
-        div().text_size(scaled(12.0)).text_color(colors.secondary).child(group.sessions.len().to_string());
+    let count = row_count(group.sessions.len(), cx);
     let folder = group.path.to_path_buf();
     let add = add_button("add-session", "New session here", cx).on_click(cx.listener({
         let folder = folder.clone();
@@ -197,8 +224,30 @@ fn folder_row(group: &FolderGroup, is_folded: bool, cx: &Context<Sidebar>) -> St
             sidebar.app.update(cx, |app, cx| app.new_session_in(Some(folder.clone()), cx));
         }
     }));
+    let id = SharedString::from(folder.display().to_string());
+    fold_row(id, IconName::Folder, folder_name(group.path), is_folded, cx)
+        .on_click(cx.listener(move |sidebar, _, _, cx| {
+            if !sidebar.folded.remove(&folder) {
+                sidebar.folded.insert(folder.clone());
+            }
+            cx.notify();
+        }))
+        .child(row_end(count, add))
+}
+
+/// A row that folds the rows below it.
+fn fold_row(
+    id: impl Into<ElementId>,
+    icon: IconName,
+    name: String,
+    is_folded: bool,
+    cx: &App,
+) -> Stateful<Div> {
+    let colors = colors(cx);
+    let hovered = hairline(cx);
+    let chevron = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
     div()
-        .id(SharedString::from(folder.display().to_string()))
+        .id(id)
         .group("row")
         .flex()
         .flex_none()
@@ -210,16 +259,13 @@ fn folder_row(group: &FolderGroup, is_folded: bool, cx: &Context<Sidebar>) -> St
         .rounded(radius::ROW)
         .cursor_pointer()
         .hover(move |row| row.bg(hovered))
-        .on_click(cx.listener(move |sidebar, _, _, cx| {
-            if !sidebar.folded.remove(&folder) {
-                sidebar.folded.insert(folder.clone());
-            }
-            cx.notify();
-        }))
         .child(ui::icon(chevron, 12.0, colors.secondary))
-        .child(ui::icon(IconName::Folder, 16.0, colors.ink))
-        .child(div().flex_1().min_w_0().truncate().text_ui().child(folder_name(group.path)))
-        .child(row_end(count, add))
+        .child(ui::icon(icon, 16.0, colors.ink))
+        .child(div().flex_1().min_w_0().truncate().text_ui().child(name))
+}
+
+fn row_count(number: usize, cx: &App) -> Div {
+    div().text_size(scaled(12.0)).text_color(colors(cx).secondary).child(number.to_string())
 }
 
 /// The end of a row: a text, and a button in its place while the mouse is on the row.
@@ -260,8 +306,16 @@ impl Render for Sidebar {
         let clock = Clock::read();
         let groups = group_by_folder(&self.app.read(cx).sessions);
         let rows = groups.iter().flat_map(|group| self.folder_rows(group, clock, cx));
-        let list =
-            div().id("sessions").flex().flex_col().flex_1().min_h_0().overflow_y_scroll().children(rows);
+        let list = div()
+            .id("sessions")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .children(rows)
+            .children(self.archive_rows(clock, cx));
         div()
             .flex()
             .flex_col()
@@ -275,6 +329,5 @@ impl Render for Sidebar {
             .child(list)
             .child(div().flex_none().mt(px(8.0)).mb(px(6.0)).child(self.cost_card(clock, cx)))
             .child(self.settings_row(cx))
-            .children(self.menu.as_ref().map(|menu| self.session_menu(menu, cx)))
     }
 }

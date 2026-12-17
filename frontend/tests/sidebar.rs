@@ -12,6 +12,7 @@ use codez_app::{
     features::sidebar::{
         clock::Clock,
         cost_card::Costs,
+        folders::archived,
         session_row::{dot_color, timer},
     },
     theme::Colors,
@@ -68,6 +69,32 @@ fn sidebar_groups_sessions_by_folder() {
         |group: usize| groups[group].sessions.iter().map(|session| session.id.as_str()).collect::<String>();
     assert_eq!([ids(0), ids(1), ids(2)], ["138", "24579", "6"], "newest first");
     assert_eq!(next_session(&sessions, Some("8"), 1), Some("2"), "the next session follows the same order");
+}
+
+#[test]
+fn pinned_sessions_are_first_in_their_folder() {
+    let mut sessions = [session("1", "F:/Codez", 0), session("2", "F:/api", 1), session("3", "F:/Codez", 2)];
+    sessions[2].is_pinned = true;
+
+    let groups = group_by_folder(&sessions);
+    let ids: Vec<_> = groups[0].sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(ids, ["3", "1"]);
+    assert_eq!(groups[0].path, Path::new("F:/Codez"), "the folders keep their order");
+    assert_eq!(next_session(&sessions, None, 1), Some("3"), "the first one on screen");
+    assert_eq!(next_session(&sessions, Some("3"), 1), Some("1"));
+}
+
+#[test]
+fn archived_sessions_are_apart() {
+    let mut sessions = [session("1", "F:/Codez", 0), session("2", "F:/api", 1), session("3", "F:/Codez", 2)];
+    sessions[0].is_archived = true;
+    sessions[1].is_archived = true;
+
+    let groups = group_by_folder(&sessions);
+    assert_eq!(groups.len(), 1, "a folder with only archived sessions is not in the list");
+    assert_eq!(groups[0].sessions, [&sessions[2]]);
+    assert_eq!(archived(&sessions), [&sessions[0], &sessions[1]]);
+    assert_eq!(next_session(&sessions, Some("3"), 1), None, "the keys pass the archive by");
 }
 
 #[test]

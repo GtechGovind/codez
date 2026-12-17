@@ -43,6 +43,9 @@ Codez/
    │  ├─ paths.rs             short paths, for little room
    │  ├─ ollama.rs            asks a local Ollama which models it has
    │  ├─ app.rs               AppState: Backend, settings, session list, current route
+   │  ├─ app/session_actions.rs   what the menu of a session does: rename, pin, archive, delete
+   │  ├─ numbers.rs           1234567 -> 1,234,567
+   │  ├─ paths.rs             short paths, with ~
    │  ├─ bridge.rs            runs Backend calls on tokio; feeds Events into GPUI with cx.spawn
    │  ├─ actions.rs           every action and its shortcut, in one list                  F10
    │  ├─ theme/
@@ -56,13 +59,15 @@ Codez/
    │  │  ├─ coming_soon.rs    draws a control the backend cannot serve yet, disabled
    │  │  ├─ grouped_list.rs   Apple-style grouped rows for settings
    │  │  ├─ icon.rs
+   │  │  ├─ menu_button.rs    the … button, which says where its menu goes
    │  │  ├─ segmented.rs
    │  │  ├─ skeleton.rs
    │  │  └─ toast.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
    │  ├─ features/
    │  │  ├─ onboarding/       state.rs, welcome.rs, connect_model.rs, pick_folder.rs       F2
-   │  │  ├─ sidebar/          folders.rs, session_row.rs, cost_card.rs, clock.rs, menu.rs  F3, F15
+   │  │  ├─ sidebar/          folders.rs, session_row.rs, rename.rs, cost_card.rs, clock.rs   F3, F15
+   │  │  ├─ session_menu/     the menu of a session, and the question before deleting it   F15
    │  │  ├─ session/          the heart of the app                                         F4, F6, F7
    │  │  │  ├─ state.rs       SessionState::apply(&Event): text, commands, ending, usage
    │  │  │  ├─ home.rs        Home: the heading, the folder, the three cards
@@ -75,7 +80,7 @@ Codez/
    │  │  │  └─ context/       ring, details popover, warning
    │  │  ├─ output/           output pane and All commands                                 F5
    │  │  ├─ model_picker/                                                                  F8
-   │  │  ├─ transcript/       read-only until the backend can save: list, search, filters  F9
+   │  │  ├─ transcript/       for reading: list, search, filters. The file is edited in an editor   F9
    │  │  ├─ palette/          Ctrl K                                                       F10
    │  │  ├─ settings/         nav.rs, and one file per page                             F11
    │  │  ├─ usage/                                                                         F12
@@ -117,7 +122,7 @@ fast and need no window.
 ## Testing
 
 - **State tests (most tests):** feed a list of `Event`s, check the state. Same style as the backend.
-- **UI tests:** none yet. Keys and clicks are checked in the running window.
+- **Window tests:** `#[gpui_kit::test]` for keys, clicks and focus, as in `session_menu.rs`.
 - **Manual TCs:** the ones the stories mark manual, on Windows 11.
 
 No fake backend trait is needed at first: state tests use events directly. Add one only if a UI

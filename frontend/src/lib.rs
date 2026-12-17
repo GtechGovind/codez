@@ -10,6 +10,7 @@ pub mod assets;
 pub mod bridge;
 pub mod features;
 pub mod models;
+pub mod numbers;
 pub mod ollama;
 pub mod paths;
 pub mod platform;

@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
-    div, prelude::*, px, transparent_black, white,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement, SharedString,
+    Stateful, Window, div, prelude::*, px, transparent_black, white,
 };
 
 use super::{IconName, icon};
@@ -32,6 +32,7 @@ pub struct Button {
     is_small: bool,
     is_disabled: bool,
     suffix: Option<AnyElement>,
+    focus: Option<FocusHandle>,
     on_click: Option<OnClick>,
 }
 
@@ -45,6 +46,7 @@ impl Button {
             is_small: false,
             is_disabled: false,
             suffix: None,
+            focus: None,
             on_click: None,
         }
     }
@@ -68,6 +70,12 @@ impl Button {
     /// Something behind the label, such as a LATER badge.
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    /// For a dialog: Tab goes to this button, and Enter presses it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -121,6 +129,9 @@ impl RenderOnce for Button {
             .children(self.icon.map(|name| icon(name, 14.0, text)))
             .child(self.label)
             .children(self.suffix)
+            .when_some(self.focus, |button, focus| {
+                button.track_focus(&focus).tab_index(0).focus(|button| button.border_color(colors.accent))
+            })
             .map(|button| match self.on_click {
                 _ if self.is_disabled => button.opacity(0.45),
                 Some(on_click) => button

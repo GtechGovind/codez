@@ -4,18 +4,18 @@ use std::time::Duration;
 
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnimationExt, AnyElement, ClickEvent, Context, Div, Hsla, MouseButton, MouseDownEvent, Stateful, div,
-    prelude::*, px, transparent_black,
+    AnimationExt, AnyElement, App, Context, Hsla, MouseButton, Pixels, Point, div, prelude::*, px,
+    transparent_black,
 };
 
 use super::{ROW_HEIGHT, Sidebar, clock::Clock, hairline, row_end};
 use crate::{
-    app::{Route, Status},
+    app::{Route, SessionPopup, Status},
     theme::{Colors, TextStyles, colors, motion, radius, tokens::scaled},
     ui::{self, IconName},
 };
 
-const INDENT: f32 = 11.0;
+pub(super) const INDENT: f32 = 11.0;
 
 /// `None` is only a ring.
 pub fn dot_color(status: Status, colors: &Colors) -> Option<Hsla> {
@@ -35,6 +35,9 @@ pub fn timer(elapsed: Duration) -> String {
 
 impl Sidebar {
     pub(super) fn session_row(&self, session: &SessionInfo, clock: Clock, cx: &Context<Self>) -> AnyElement {
+        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.id == session.id) {
+            return self.name_field(rename, cx).into_any_element();
+        }
         let app = self.app.read(cx);
         let colors = colors(cx);
         let status = app.status(&session.id);
@@ -54,7 +57,17 @@ impl Sidebar {
 
         let hovered = hairline(cx);
         let id = session.id.clone();
-        let folder = session.folder.clone();
+        let menu_app = self.app.clone();
+        let menu_id = id.clone();
+        let open_menu = move |place: Point<Pixels>, cx: &mut App| {
+            let popup = SessionPopup::Menu { id: menu_id.clone(), place };
+            menu_app.update(cx, |app, cx| app.open_popup(popup, cx));
+        };
+        let menu_button = ui::menu_button("menu", cx, {
+            let open_menu = open_menu.clone();
+            move |place, _, cx| open_menu(place, cx)
+        });
+        let pin = session.is_pinned.then(|| ui::icon(IconName::Pin, 12.0, colors.secondary));
         let row = div()
             .id(session.id.clone())
             .group("row")
@@ -77,31 +90,16 @@ impl Sidebar {
             .on_click(cx.listener(move |sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.open_session(&id, cx));
             }))
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |sidebar, event: &MouseDownEvent, window, cx| {
-                    sidebar.open_menu(&folder, event.position, window, cx);
-                }),
-            )
+            .on_mouse_down(MouseButton::Right, move |event, _, cx| open_menu(event.position, cx))
             .child(dot)
             .child(div().flex_1().min_w_0().truncate().text_ui().child(title.to_owned()))
-            .child(row_end(time, menu_button(session, cx)));
+            .children(pin)
+            .child(row_end(time, menu_button.size(px(24.0))));
         match self.is_arriving(&session.id) {
             true => slide_in(row, colors.accent),
             false => row.into_any_element(),
         }
     }
-}
-
-fn menu_button(session: &SessionInfo, cx: &Context<Sidebar>) -> Stateful<Div> {
-    let folder = session.folder.clone();
-    ui::round_button("menu", IconName::Ellipsis, cx).size(px(24.0)).on_click(cx.listener(
-        move |sidebar, event: &ClickEvent, window, cx| {
-            // The row below would open the session.
-            cx.stop_propagation();
-            sidebar.open_menu(&folder, event.position(), window, cx);
-        },
-    ))
 }
 
 /// The list opens a gap, and the row arrives in it with a short blue tint.

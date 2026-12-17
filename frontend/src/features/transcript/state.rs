@@ -2,7 +2,10 @@
 
 use codez_backend::domain::Message;
 
-use crate::app::{Command, CommandResult};
+use crate::{
+    app::{Command, CommandResult},
+    numbers::thousands,
+};
 
 /// A longer transcript shows its old turns as one row.
 const FOLD_OVER: usize = 50;
@@ -15,8 +18,6 @@ const BIG_OUTPUT: usize = 4_000;
 pub enum Filter {
     #[default]
     All,
-    /// Empty until the backend can save edits.
-    Edited,
     BigOutput,
 }
 
@@ -59,8 +60,6 @@ pub struct Fold {
 pub enum Row {
     Fold(Fold),
     Item(usize),
-    /// "Remove everything after this point".
-    End,
 }
 
 #[derive(Default)]
@@ -76,12 +75,17 @@ pub struct TranscriptState {
 }
 
 impl TranscriptState {
-    /// Takes in what the AI sees now. Search and filter stay.
-    pub fn read(&mut self, messages: &[Message]) {
-        self.items = items_of(messages);
+    /// Takes in what the AI sees now. Search and filter stay. False if nothing is new.
+    pub fn read(&mut self, messages: &[Message]) -> bool {
+        let items = items_of(messages);
+        if items == self.items && messages.len() == self.messages {
+            return false;
+        }
+        self.items = items;
         self.messages = messages.len();
         self.big_outputs = self.items.iter().filter(|item| item.has_big_output()).count();
         self.fold = fold_of(messages);
+        true
     }
 
     /// A search or a filter looks in the folded turns too.
@@ -96,9 +100,6 @@ impl TranscriptState {
         let shown = self.items.iter().enumerate().filter(|(_, item)| is_shown(item));
         let mut rows: Vec<Row> = fold.map(Row::Fold).into_iter().collect();
         rows.extend(shown.map(|(index, _)| Row::Item(index)));
-        if matches!(rows.last(), Some(Row::Item(_))) {
-            rows.push(Row::End);
-        }
         rows
     }
 }
@@ -107,7 +108,6 @@ impl Filter {
     fn accepts(self, item: &Item) -> bool {
         match self {
             Self::All => true,
-            Self::Edited => false,
             Self::BigOutput => item.has_big_output(),
         }
     }
@@ -153,7 +153,7 @@ impl Output {
         let lines = match self.lines {
             0 => "no output".into(),
             1 => "1 line of output".into(),
-            lines => format!("{} lines of output", thousands(lines)),
+            lines => format!("{} lines of output", thousands(lines as u64)),
         };
         let end = match &self.result {
             Some(CommandResult::Exit { code, .. }) => format!("exit {code}"),
@@ -210,12 +210,4 @@ fn fold_of(messages: &[Message]) -> Option<Fold> {
     let is_reply = |message: &&Message| matches!(message, Message::Assistant(_));
     let turns = messages[..end].iter().filter(is_reply).count();
     (turns > 0).then_some(Fold { turns, messages: end })
-}
-
-/// `1284` -> `1,284`.
-pub fn thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let parts: Vec<&str> =
-        digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-    parts.join(",")
 }

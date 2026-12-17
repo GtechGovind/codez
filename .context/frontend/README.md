@@ -11,7 +11,7 @@ The window for Codez, built with GPUI. The backend stories live in [../backend](
 
 ## Stories
 
-Suggested order: F1 to F4 make a usable app. F5 to F14 complete it. F15 waits for the backend.
+Suggested order: F1 to F4 make a usable app. F5 to F15 complete it.
 
 | # | Story | Status |
 |---|---|---|
@@ -23,18 +23,18 @@ Suggested order: F1 to F4 make a usable app. F5 to F14 complete it. F15 waits fo
 | F6 | [See the result](stories/F06-see-the-result.md) | Done, manual checks left |
 | F7 | [Know my context and cost](stories/F07-know-my-context.md) | Partly done: waits for the backend |
 | F8 | [Pick a model](stories/F08-pick-a-model.md) | Done, manual checks left |
-| F9 | [Edit the transcript](stories/F09-edit-the-transcript.md) | Partly done: waits for the backend |
+| F9 | [Read and edit the transcript](stories/F09-edit-the-transcript.md) | Done, manual checks left |
 | F10 | [Do anything from the keyboard](stories/F10-use-the-keyboard.md) | Done, manual checks left |
-| F11 | [Change settings](stories/F11-change-settings.md) | Partly done: waits for the backend |
-| F12 | [See my usage](stories/F12-see-my-usage.md) | Partly done: waits for the backend |
-| F13 | [Handle problems clearly](stories/F13-handle-problems.md) | Partly done: waits for the backend |
+| F11 | [Change settings](stories/F11-change-settings.md) | Done, manual checks left |
+| F12 | [See my usage](stories/F12-see-my-usage.md) | Done |
+| F13 | [Handle problems clearly](stories/F13-handle-problems.md) | Done |
 | F14 | [Feel smooth](stories/F14-feel-smooth.md) | Done, manual checks left |
-| F15 | [Manage my sessions (later)](stories/F15-manage-sessions.md) | Waits for the backend |
+| F15 | [Manage my sessions](stories/F15-manage-sessions.md) | Done |
 
 ## Rules for every story
 
 - Match the design PNG. Where GPUI cannot, follow [gpui-fit.md](gpui-fit.md).
-- What the backend does not support yet is drawn but disabled, with the tooltip "Coming soon": wrap it
-  in `ui::coming_soon`. A purple **LATER** badge stays as in the design.
+- What Codez cannot do yet is built or hidden. It is never drawn greyed, with "Coming soon" or with a
+  LATER badge, also where the design shows one. The story says what is left out.
 - The window only calls `Backend` and shows its events. No agent logic in the frontend.
 - Tests check the state of a screen without a window. Manual TCs are run on Windows 11.

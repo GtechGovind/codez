@@ -1,5 +1,5 @@
-//! Story F9: what the AI sees, message by message. It can only be read: the backend cannot save
-//! edits yet.
+//! Story F9: what the AI sees, message by message. It is read here, and edited in its file: the
+//! backend takes in what changes there.
 
 pub mod state;
 
@@ -20,15 +20,16 @@ use gpui_kit::{
 
 use crate::{
     app::{AppState, Route},
+    numbers::thousands,
     theme::{TextStyles, colors, radius, tokens::scaled},
-    ui::{self, ButtonStyle, IconName, coming_soon},
+    ui::{self, ButtonStyle, IconName},
 };
-use state::{Filter, Fold, Item, Output, Row, Speaker, TranscriptState, thousands};
+use state::{Filter, Fold, Item, Output, Row, Speaker, TranscriptState};
 
 const PAGE_WIDTH: f32 = 720.0;
 /// A folded row shows two lines, so it needs no more text than this.
 const PREVIEW_CHARS: usize = 400;
-const FILTERS: [Filter; 3] = [Filter::All, Filter::Edited, Filter::BigOutput];
+const FILTERS: [Filter; 2] = [Filter::All, Filter::BigOutput];
 
 pub struct TranscriptView {
     app: Entity<AppState>,
@@ -53,6 +54,13 @@ impl TranscriptView {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx));
         cx.observe_in(&app, window, |view, _, window, cx| view.follow_app(window, cx)).detach();
+        // The user may come back from editing the file.
+        cx.observe_window_activation(window, |view, window, cx| {
+            if window.is_window_active() {
+                view.read_again(cx);
+            }
+        })
+        .detach();
         cx.subscribe(&search, |view, search, event, cx| {
             if matches!(event, InputEvent::Change) {
                 view.state.search = search.read(cx).value().into();
@@ -88,15 +96,23 @@ impl TranscriptView {
             self.state = TranscriptState::default();
             self.search.update(cx, |search, cx| search.set_value("", window, cx));
         }
-        self.read_messages(window, cx);
+        self.read_messages(is_opened, window, cx);
         let was_working = before.is_some_and(|before| before.is_working);
         if (is_opened || was_working) && !shown.is_working && !shown.is_loading {
-            self.app.update(cx, |app, cx| {
-                app.load_session(&shown.session, cx);
-                // So that this view sees when the loading ends.
-                cx.notify();
-            });
+            self.read_again(cx);
         }
+    }
+
+    /// Reads the session from disk, unless a task is changing it.
+    fn read_again(&self, cx: &mut Context<Self>) {
+        let Some(shown) = self.shown.as_ref().filter(|shown| !shown.is_working && !shown.is_loading) else {
+            return;
+        };
+        self.app.update(cx, |app, cx| {
+            app.load_session(&shown.session, cx);
+            // So that this view sees when the loading ends.
+            cx.notify();
+        });
     }
 
     fn shown_now(&self, cx: &App) -> Option<Shown> {
@@ -109,9 +125,11 @@ impl TranscriptView {
         })
     }
 
-    fn read_messages(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(session) = self.app.read(cx).session() {
-            self.state.read(&session.messages);
+    fn read_messages(&mut self, is_opened: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let messages = self.app.read(cx).session().map(|session| session.messages.as_slice());
+        let is_new = self.state.read(messages.unwrap_or_default());
+        if !is_new && !is_opened {
+            return; // The list keeps its place.
         }
         let placeholder = format!("Search {}", messages_text(self.state.messages));
         self.search.update(cx, |search, cx| search.set_placeholder(placeholder, window, cx));
@@ -147,17 +165,21 @@ impl TranscriptView {
         let is_working = self.shown.as_ref().is_some_and(|shown| shown.is_working);
         let line = match is_working {
             true => "Codez is working. New messages show here when it is done",
-            false => "The model sees exactly this on its next turn",
+            false => "The AI sees exactly this on its next turn. Changes you save in the file show here.",
         };
         let close = ui::round_button("close-transcript", IconName::X, cx)
             .tooltip(|window, cx| Tooltip::new("Back to the session (Esc)").build(window, cx))
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
             }));
-        let title = div().text_size(scaled(15.0)).font_weight(FontWeight::SEMIBOLD).child("Edit transcript");
+        let title = div().text_size(scaled(15.0)).font_weight(FontWeight::SEMIBOLD).child("Transcript");
         let text = div().flex_1().min_w_0().child(title).child(caption(line, cx).truncate());
-        let discard = ui::Button::new("discard", "Discard", ButtonStyle::Secondary);
-        let save = ui::Button::new("save", "Save", ButtonStyle::Primary);
+        let edit = ui::Button::new("edit-file", "Edit file", ButtonStyle::Secondary)
+            // The AI adds to the file now, so an edit would lose what it adds.
+            .disabled(is_working)
+            .on_click(cx.listener(|view, _, _, cx| {
+                view.app.update(cx, |app, cx| app.open_transcript_file(cx));
+            }));
         div()
             .flex()
             .flex_none()
@@ -169,16 +191,15 @@ impl TranscriptView {
             .border_b_1()
             .border_color(colors(cx).line)
             .child(text)
-            .child(coming_soon("discard-soon", discard))
-            .child(coming_soon("save-soon", save))
+            .child(edit)
             .child(close)
     }
 
     fn tools(&self, cx: &Context<Self>) -> Div {
         let view = cx.entity();
         let selected = FILTERS.iter().position(|filter| *filter == self.state.filter).unwrap_or_default();
-        let big_output = format!("Big output · {}", thousands(self.state.big_outputs));
-        let labels = vec!["All".into(), "Edited · 0".into(), big_output.into()];
+        let big_output = format!("Big output · {}", thousands(self.state.big_outputs as u64));
+        let labels = vec!["All".into(), big_output.into()];
         let select = move |index: usize, _: &mut Window, cx: &mut App| {
             view.update(cx, |view, cx| view.set_filter(FILTERS[index], cx));
         };
@@ -193,67 +214,52 @@ impl TranscriptView {
             .bg(colors(cx).fill)
             .child(ui::icon(IconName::Search, 14.0, colors(cx).secondary))
             .child(Input::new(&self.search).appearance(false).cleanable(true));
-        div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(8.0))
-            .child(search)
-            .child(ui::segmented("transcript-filter", labels, selected, select, cx))
-            .child(soon("select", "Select"))
+        div().flex().flex_wrap().items_center().gap(px(8.0)).child(search).child(ui::segmented(
+            "transcript-filter",
+            labels,
+            selected,
+            select,
+            cx,
+        ))
     }
 
     fn row(&self, index: usize, cx: &Context<Self>) -> AnyElement {
         match self.rows[index] {
             Row::Fold(fold) => self.fold(fold, cx).into_any_element(),
             Row::Item(item) => self.item(index, item, cx).into_any_element(),
-            Row::End => end(cx).into_any_element(),
         }
     }
 
     fn fold(&self, fold: Fold, cx: &Context<Self>) -> Div {
-        let (chevron, state) = match self.state.is_unfolded {
-            true => (IconName::ChevronDown, ""),
-            false => (IconName::ChevronRight, ", collapsed"),
+        let (chevron, hint) = match self.state.is_unfolded {
+            true => (IconName::ChevronDown, "Click to fold the older turns"),
+            false => (IconName::ChevronRight, "Click to show the older turns"),
         };
         let secondary = colors(cx).secondary;
-        let turns =
-            div().font_weight(FontWeight::MEDIUM).child(format!("Turns 1 to {}", thousands(fold.turns)));
-        let messages = format!("· {}{state}", messages_text(fold.messages));
+        let turns = div()
+            .font_weight(FontWeight::MEDIUM)
+            .child(format!("Turns 1 to {}", thousands(fold.turns as u64)));
+        let messages = format!("· {}", messages_text(fold.messages));
         let title = div()
             .flex()
             .flex_wrap()
             .gap_x(px(4.0))
             .child(turns)
             .child(div().text_color(secondary).child(messages));
-        let hint = "Only the rows on screen are drawn, so scrolling stays smooth at any length.";
-        let toggle = div()
+        let row = div()
             .id("fold")
             .flex()
-            .flex_1()
-            .min_w(px(300.0))
             .items_center()
             .gap(px(12.0))
-            .cursor_pointer()
-            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_fold(cx)))
-            .child(ui::icon(chevron, 14.0, secondary))
-            .child(div().flex_1().min_w_0().child(title).child(caption(hint, cx)));
-        let summarize = ui::Button::new("summarize", "Summarize into one note", ButtonStyle::Secondary)
-            .small()
-            .suffix(ui::later_badge(cx));
-        let row = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(10.0))
             .p(px(14.0))
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors(cx).line)
             .bg(colors(cx).group)
-            .child(toggle)
-            .child(soon("trim-all", "Trim all output"))
-            .child(coming_soon("summarize-soon", summarize));
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _: &ClickEvent, _, cx| view.toggle_fold(cx)))
+            .child(ui::icon(chevron, 14.0, secondary))
+            .child(div().flex_1().min_w_0().child(title).child(caption(hint, cx)));
         div().pb(px(24.0)).child(row)
     }
 
@@ -283,7 +289,6 @@ impl TranscriptView {
             .on_click(cx.listener(move |view, _: &ClickEvent, _, cx| view.toggle_text(row, index, cx)))
             .child(speaker)
             .child(text_of(item, is_expanded, cx))
-            .child(controls(item, index, cx))
     }
 }
 
@@ -309,50 +314,13 @@ fn body(text: &str, is_expanded: bool) -> Div {
     div().line_clamp(2).text_ellipsis().child(preview)
 }
 
-fn controls(item: &Item, index: usize, cx: &App) -> Div {
-    let controls = div().flex().flex_none().gap(px(12.0));
-    if item.speaker != Speaker::Command {
-        return controls.child(soon(("edit", index), "Edit"));
-    }
-    let delete = pill("Delete", cx).text_color(colors(cx).stop_text);
-    controls.child(soon(("trim", index), "Trim")).child(coming_soon(("delete", index), delete))
-}
-
-/// A small button that the backend cannot serve yet.
-fn soon(id: impl Into<gpui_kit::ElementId>, label: &'static str) -> Stateful<Div> {
-    coming_soon(id, ui::Button::new(label, label, ButtonStyle::Secondary).small())
-}
-
-fn pill(label: &'static str, cx: &App) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .h(px(28.0))
-        .px(px(12.0))
-        .rounded(radius::PILL)
-        .border_1()
-        .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
-        .text_caption()
-        .font_weight(FontWeight::MEDIUM)
-        .child(label)
-}
-
-fn end(cx: &App) -> Div {
-    let remove = pill("Remove everything after this point", cx)
-        .h(px(32.0))
-        .border_dashed()
-        .text_color(colors(cx).secondary);
-    div().flex().justify_center().py(px(24.0)).child(coming_soon("remove-after", remove))
-}
-
 fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
     div().text_caption().text_color(colors(cx).secondary).child(text.into())
 }
 
 fn messages_text(count: usize) -> String {
     let unit = if count == 1 { "message" } else { "messages" };
-    format!("{} {unit}", thousands(count))
+    format!("{} {unit}", thousands(count as u64))
 }
 
 /// Keeps its content in the middle of the sheet.
