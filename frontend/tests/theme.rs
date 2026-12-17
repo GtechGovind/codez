@@ -32,11 +32,11 @@ fn theme_matches_the_design_tokens() {
 
     let dark = Colors::dark();
     assert_eq!(dark.shell, hex(0x151516));
-    assert_eq!(dark.sheet, hex(0x1F1F21));
+    assert_eq!(dark.sheet, hex(0x18181A));
     assert_eq!(dark.fill, hex(0x2C2C2F));
     assert_eq!(dark.accent, hex(0x5AA2FF));
 
-    assert_eq!([text_size::DISPLAY, text_size::TITLE, text_size::HEADING], [32.0, 28.0, 17.0]);
+    assert_eq!([text_size::DISPLAY, text_size::TITLE, text_size::HEADING], [44.0, 28.0, 17.0]);
     assert_eq!([text_size::READING, text_size::UI, text_size::CAPTION], [15.0, 13.5, 12.5]);
     assert_eq!([radius::ROW, radius::GROUP, radius::COMPOSER], [px(8.0), px(14.0), px(22.0)]);
 }

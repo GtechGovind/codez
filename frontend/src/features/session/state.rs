@@ -2,10 +2,23 @@
 
 use std::{
     ops::Range,
+    path::Path,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+use codez_backend::domain::{
+    Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+};
+
+/// After this time without new text, the chat says that we wait.
+const QUIET_TIME: Duration = Duration::from_secs(2);
+
+use super::follow_ups::follow_ups;
+use super::plain_words::{PlainWords, names_an_error, plain_words};
+
+/// While a command runs, at least this much of the end of its output is kept, in bytes.
+pub const LIVE_OUTPUT: usize = 200_000;
 
 pub struct SessionState {
     pub info: SessionInfo,
@@ -14,6 +27,8 @@ pub struct SessionState {
     pub task: Option<RunningTask>,
     /// The messages of the transcript, as of the last time the session was opened.
     pub messages: Vec<Message>,
+    /// What the user may want next, after a finished task.
+    follow_ups: Vec<&'static str>,
 }
 
 /// One row in a session.
@@ -26,16 +41,24 @@ pub enum Entry {
     Ending(Ending),
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Command {
     pub call_id: String,
     pub text: String,
-    /// What it printed. Empty until it is finished: the backend sends the output at the end.
+    /// What it printed. Grows while it runs; the final text replaces it.
     pub output: String,
     /// `None` while it runs.
     pub result: Option<CommandResult>,
     /// `None` for a command of an earlier time.
     pub started: Option<Instant>,
+    /// When we saw it end, so that the signs that it ran can fade out.
+    pub ended: Option<Instant>,
+    /// The start of `output` was dropped while it ran.
+    pub has_lost_start: bool,
+    /// All it printed, once the user asked for it. `output` then has a cut in the middle.
+    pub full_output: Option<Arc<str>>,
+    /// What it did, if it went well and we are sure.
+    pub plain_words: Option<PlainWords>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -62,6 +85,18 @@ pub enum Ending {
     Failed { message: String },
 }
 
+impl From<TaskEnd> for Ending {
+    fn from(end: TaskEnd) -> Self {
+        match end {
+            TaskEnd::Done { seconds, commands, tokens, cost_usd } => {
+                Self::Done { seconds, commands, tokens, cost_usd }
+            }
+            TaskEnd::Stopped { seconds } => Self::Stopped { seconds },
+            TaskEnd::Failed { message } => Self::Failed { message },
+        }
+    }
+}
+
 pub struct RunningTask {
     pub started: Instant,
     /// The session's usage before this task, to know what the task alone cost.
@@ -74,6 +109,10 @@ pub struct RunningTask {
     pub retry: Option<Retry>,
     /// Since when we wait for the AI, if nothing else is going on.
     pub waiting_since: Instant,
+    /// How many characters of the next command the AI has written. 0 if it is not writing one.
+    pub command_characters: usize,
+    /// The user pressed Stop, and the task has not ended yet.
+    pub is_stopping: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -97,25 +136,30 @@ pub enum Row {
     Entry(usize),
     /// At least two finished commands.
     Commands(Range<usize>),
-    /// The task runs, but there is nothing to show yet.
+    /// The task runs, but nothing else on screen moves: we wait, or the AI writes a command.
     Thinking,
 }
 
 impl SessionState {
     pub fn new(details: SessionDetails) -> Self {
-        Self {
-            entries: entries_of(&details.messages),
-            info: details.info,
-            task: None,
-            messages: details.messages,
-        }
+        let mut entries = entries_of(&details.messages);
+        let ending = last_ending(&details.info, &entries);
+        let follow_ups = match ending {
+            Some(Ending::Done { .. }) => {
+                let question = entries.iter().rposition(|entry| matches!(entry, Entry::User(_)));
+                follow_ups(&entries[question.unwrap_or(0)..], is_in_git(&details.info.folder))
+            }
+            _ => Vec::new(),
+        };
+        entries.extend(ending.map(Entry::Ending));
+        Self { entries, info: details.info, task: None, messages: details.messages, follow_ups }
     }
 
     /// The user sent a message. Shown at once, before the backend answers.
     pub fn start(&mut self, text: &str, now: Instant) {
         let text = text.trim();
         if self.info.title.is_empty() {
-            self.info.title = text.lines().next().unwrap_or_default().chars().take(60).collect();
+            self.info.title = title_of(text);
         }
         self.task = Some(RunningTask {
             started: now,
@@ -124,8 +168,11 @@ impl SessionState {
             turn_start: self.entries.len() + 1,
             retry: None,
             waiting_since: now,
+            command_characters: 0,
+            is_stopping: false,
         });
         self.entries.push(Entry::User(text.into()));
+        self.follow_ups.clear();
     }
 
     pub fn apply(&mut self, event: Event, now: Instant) {
@@ -133,16 +180,28 @@ impl SessionState {
         if !matches!(event, Event::Retrying { .. }) {
             task.retry = None;
         }
+        if !matches!(event, Event::WritingCommand { .. }) {
+            task.command_characters = 0;
+        }
         match event {
             // Each turn has its own reply, so that a retry can discard it.
-            Event::Text { text } => match self.entries[task.turn_start..].last_mut() {
-                Some(Entry::Reply(reply)) => reply.push_str(&text),
-                _ => self.entries.push(Entry::Reply(text)),
-            },
+            Event::Text { text } => {
+                task.waiting_since = now;
+                match self.entries[task.turn_start..].last_mut() {
+                    Some(Entry::Reply(reply)) => reply.push_str(&text),
+                    _ => self.entries.push(Entry::Reply(text)),
+                }
+            }
             Event::Retrying { reason, wait_s } => {
                 task.retry = Some(Retry { reason, at: now + Duration::from_secs(wait_s) });
                 task.waiting_since = now;
                 self.entries.truncate(task.turn_start);
+            }
+            Event::WritingCommand { characters } => task.command_characters = characters,
+            Event::ToolOutput { call_id, text } => {
+                if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
+                    command.print(&text);
+                }
             }
             Event::ToolStarted { call } => self.entries.push(Entry::Command(Command::started(&call, now))),
             Event::ToolFinished { call_id, output } => {
@@ -153,10 +212,13 @@ impl SessionState {
             }
             Event::UsageUpdated { usage } => {
                 self.info.usage = usage;
+                task.waiting_since = now;
                 task.turn_start = self.entries.len();
             }
             Event::Done { .. } => {
                 let ending = self.done(now);
+                let first = self.task.as_ref().map_or(0, |task| task.first_entry);
+                self.follow_ups = follow_ups(&self.entries[first..], is_in_git(&self.info.folder));
                 self.end(ending);
             }
             Event::Stopped => {
@@ -194,6 +256,10 @@ impl SessionState {
         self.task.is_some()
     }
 
+    pub fn is_stopping(&self) -> bool {
+        self.task.as_ref().is_some_and(|task| task.is_stopping)
+    }
+
     pub fn status(&self) -> Status {
         if let Some(task) = &self.task {
             return Status::Working { since: task.started };
@@ -212,78 +278,141 @@ impl SessionState {
         })
     }
 
+    /// The place among the commands of the command at this entry.
+    pub fn place_of_command(&self, entry: usize) -> Option<usize> {
+        let is_command = |entry: &&Entry| matches!(entry, Entry::Command(_));
+        self.entries.get(entry).filter(is_command)?;
+        Some(self.entries[..entry].iter().filter(is_command).count())
+    }
+
+    /// The command at this place among the commands.
+    pub fn command_mut(&mut self, place: usize) -> Option<&mut Command> {
+        let mut commands = self.entries.iter_mut().filter_map(|entry| match entry {
+            Entry::Command(command) => Some(command),
+            _ => None,
+        });
+        commands.nth(place)
+    }
+
     pub fn running_command(&self) -> Option<&Command> {
         self.commands().rev().find(|command| command.result.is_none())
     }
 
     /// The last message of the user, to send it again.
     pub fn last_message(&self) -> Option<&str> {
-        self.entries.iter().rev().find_map(|entry| match entry {
+        self.sent_message(0)
+    }
+
+    /// A message of the user, counted from the last one, which is 0.
+    pub fn sent_message(&self, back: usize) -> Option<&str> {
+        let mut sent = self.entries.iter().rev().filter_map(|entry| match entry {
             Entry::User(text) => Some(text.as_str()),
             _ => None,
-        })
+        });
+        sent.nth(back)
     }
 
-    /// The last reply before an entry. This is what the copy button of an ending copies.
-    pub fn reply_before(&self, entry: usize) -> Option<&str> {
-        self.entries[..entry].iter().rev().find_map(|entry| match entry {
-            Entry::Reply(text) => Some(text.as_str()),
-            _ => None,
-        })
-    }
-
-    /// What the user may want next. Fixed texts, so they cost nothing.
-    pub fn follow_ups(&self) -> &'static [&'static str] {
-        match self.status() {
-            Status::Done => &["Commit with a good message", "Add a test for this", "Explain the change"],
-            _ => &[],
-        }
+    /// What the user may want next. Empty unless a task has just finished.
+    pub fn follow_ups(&self) -> &[&'static str] {
+        &self.follow_ups
     }
 
     pub fn rows(&self) -> Vec<Row> {
         let is_finished = |entry: &Entry| matches!(entry, Entry::Command(command) if command.can_fold());
+        // A quick command after another one would show for a moment, and then go into the line of the
+        // commands. So the chat goes on thinking, and the line only counts it when it is done.
+        let is_last_hidden = match self.entries.as_slice() {
+            [.., before, Entry::Command(last)] => last.is_quick() && is_finished(before),
+            _ => false,
+        };
+        let entries = &self.entries[..self.entries.len() - usize::from(is_last_hidden)];
         let mut rows = Vec::new();
         let mut next = 0;
-        while next < self.entries.len() {
-            let finished = self.entries[next..].iter().take_while(|entry| is_finished(entry)).count();
+        while next < entries.len() {
+            let finished = entries[next..].iter().take_while(|entry| is_finished(entry)).count();
             rows.push(match finished {
                 0 | 1 => Row::Entry(next),
                 _ => Row::Commands(next..next + finished),
             });
             next += finished.max(1);
         }
-        let shows_progress = match self.entries.last() {
-            // While a request is sent again, the last reply is of an earlier turn.
-            Some(Entry::Reply(_)) => self.task.as_ref().is_some_and(|task| task.retry.is_none()),
-            Some(Entry::Command(command)) => command.result.is_none(),
-            _ => false,
-        };
-        if self.is_working() && !shows_progress {
+        if self.task.as_ref().is_some_and(|task| is_last_hidden || !self.shows_progress(task)) {
             rows.push(Row::Thinking);
         }
         rows
     }
+
+    /// Whether the last entry itself shows that the task goes on.
+    fn shows_progress(&self, task: &RunningTask) -> bool {
+        if task.command_characters > 0 {
+            return false;
+        }
+        match self.entries.last() {
+            // A reply before `turn_start` is finished.
+            Some(Entry::Reply(_)) => {
+                task.turn_start < self.entries.len() && task.waiting_since.elapsed() < QUIET_TIME
+            }
+            Some(Entry::Command(command)) => command.result.is_none(),
+            _ => false,
+        }
+    }
 }
 
+/// Most commands take less. Until then nothing says that one runs, because it would only flash.
+pub const NOTICE_TIME: Duration = Duration::from_millis(400);
+
 impl Command {
+    /// It runs, but not long enough to show it.
+    pub fn is_quick(&self) -> bool {
+        self.result.is_none() && self.started.is_some_and(|started| started.elapsed() < NOTICE_TIME)
+    }
+
     fn started(call: &ToolCall, now: Instant) -> Self {
         Self { started: Some(now), ..Self::of(call) }
     }
 
     fn of(call: &ToolCall) -> Self {
         let text = call.input.get("command").and_then(|command| command.as_str());
-        Self {
-            call_id: call.id.clone(),
-            text: text.unwrap_or(&call.tool).into(),
-            output: String::new(),
-            result: None,
-            started: None,
-        }
+        Self { call_id: call.id.clone(), text: text.unwrap_or(&call.tool).into(), ..Self::default() }
     }
 
     /// A command that hit the time limit keeps its own line, because the user should notice it.
     fn can_fold(&self) -> bool {
         self.result.as_ref().is_some_and(|result| !matches!(result, CommandResult::TimedOut { .. }))
+    }
+
+    /// More output while it runs. Only the end is kept, so that a command can print for hours.
+    fn print(&mut self, text: &str) {
+        self.output.push_str(text);
+        if self.output.len() <= 2 * LIVE_OUTPUT {
+            return;
+        }
+        let from = self.output.len() - LIVE_OUTPUT;
+        let line = self.output.as_bytes()[from..].iter().position(|byte| *byte == b'\n');
+        let start = line.map_or_else(|| self.output.ceil_char_boundary(from), |line| from + line + 1);
+        self.output.drain(..start);
+        self.has_lost_start = true;
+    }
+
+    /// The longest output we have.
+    pub fn shown_output(&self) -> &str {
+        self.full_output.as_deref().unwrap_or(&self.output)
+    }
+
+    /// Where the line stands that the backend puts in place of the middle of a long output:
+    /// `...[5 bytes cut; full output: FILE]...`. `None` if nothing is missing in the middle.
+    pub fn cut(&self) -> Option<Range<usize>> {
+        if self.full_output.is_some() || self.result.is_none() {
+            return None;
+        }
+        let mut start = 0;
+        self.output.split_inclusive('\n').find_map(|line| {
+            let place = start..start + line.trim_end().len();
+            start += line.len();
+            let (bytes, _) = line.strip_prefix("...[")?.split_once(" bytes cut; full output: ")?;
+            let is_cut = bytes.parse::<u64>().is_ok() && line.trim_end().ends_with("]...");
+            is_cut.then_some(place)
+        })
     }
 
     /// Splits the text the AI sees into the output and how the command ended.
@@ -294,6 +423,11 @@ impl Command {
             Some(result) => (output.into(), Some(result)),
             None => (text.into(), Some(CommandResult::Failed)),
         };
+        self.has_lost_start = false;
+        self.ended = self.started.map(|_| Instant::now());
+        let went_well = matches!(self.result, Some(CommandResult::Exit { code: 0, .. }));
+        let is_sure = went_well && !names_an_error(&self.output);
+        self.plain_words = if is_sure { plain_words(&self.text) } else { None };
     }
 }
 
@@ -307,7 +441,7 @@ fn parse_result(line: &str) -> Option<CommandResult> {
     if let Some(rest) = line.strip_prefix("killed after ") {
         return Some(CommandResult::TimedOut { seconds: parse_seconds(rest.strip_suffix(" timeout")?)? });
     }
-    let was_stopped = line.starts_with("killed by a signal") || line.starts_with("stopped before");
+    let was_stopped = line.starts_with("killed by a signal") || line.starts_with("stopped ");
     was_stopped.then_some(CommandResult::Stopped)
 }
 
@@ -325,6 +459,18 @@ fn without_notes(text: &str) -> &str {
         }
         text = text[..start].trim_end();
     }
+}
+
+fn is_in_git(folder: &Path) -> bool {
+    folder.ancestors().any(|folder| folder.join(".git").exists())
+}
+
+/// How the last task ended, for a session from disk. If a message follows it, the app was closed before
+/// that one was answered, and "Done" would be wrong.
+fn last_ending(info: &SessionInfo, entries: &[Entry]) -> Option<Ending> {
+    let ending = Ending::from(info.last_task.clone()?);
+    let is_unanswered = matches!(entries.last(), None | Some(Entry::User(_)));
+    (!is_unanswered || !matches!(ending, Ending::Done { .. })).then_some(ending)
 }
 
 fn entries_of(messages: &[Message]) -> Vec<Entry> {
@@ -369,6 +515,7 @@ fn stop_unfinished(entries: &mut [Entry]) {
             && command.result.is_none()
         {
             command.result = Some(CommandResult::Stopped);
+            command.ended = command.started.map(|_| Instant::now());
         }
     }
 }
@@ -378,6 +525,7 @@ fn stop_unfinished(entries: &mut [Entry]) {
 pub enum Failure {
     NoKey,
     KeyRejected,
+    NoSuchModel,
     /// The provider, or Ollama, does not answer.
     Unreachable,
     Other,
@@ -391,6 +539,8 @@ impl Failure {
             Self::NoKey
         } else if starts(&["HTTP 401", "HTTP 403"]) {
             Self::KeyRejected
+        } else if message.starts_with("The model ") && message.contains(" does not exist") {
+            Self::NoSuchModel
         } else if starts(&["connection problem", "HTTP 5", "Web call failed"]) {
             Self::Unreachable
         } else {

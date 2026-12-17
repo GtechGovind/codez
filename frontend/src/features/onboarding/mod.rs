@@ -16,6 +16,7 @@ use gpui_kit::{
 use crate::{
     app::AppState,
     theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    ui,
 };
 use state::{OnboardingState, Step};
 
@@ -52,20 +53,24 @@ impl Onboarding {
 
     /// The end of steps 2 and 3: the way back on the left, the way on on the right.
     fn footer(&self, back: Step, next: impl IntoElement, cx: &mut Context<Self>) -> Div {
+        let ink = colors(cx).ink;
         let back_button = div()
             .id("back")
             .py(px(8.0))
             .text_ui()
             .text_color(colors(cx).secondary)
             .cursor_pointer()
+            .hover(move |back| back.text_color(ink))
+            .active(move |back| back.text_color(ink.opacity(0.6)))
             .on_click(cx.listener(move |onboarding, _, window, cx| onboarding.show(back, window, cx)))
             .child("Back");
         div().flex().items_center().justify_between().mt(px(28.0)).child(back_button).child(next)
     }
 }
 
-/// The dark button that leads to the next step. It is larger than the buttons in the app.
-fn next_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div> {
+/// The dark button that leads to the next step. It is larger than the buttons in the app. If something is
+/// missing, it is not ready and looks pale.
+fn next_button(id: &'static str, label: &'static str, is_ready: bool, cx: &App) -> Stateful<Div> {
     let ink = colors(cx).ink;
     div()
         .id(id)
@@ -80,21 +85,32 @@ fn next_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div>
         .text_color(colors(cx).on_ink)
         .text_size(scaled(15.0))
         .font_weight(FontWeight::MEDIUM)
+        .map(|button| match is_ready {
+            true => button
+                .cursor_pointer()
+                .hover(move |button| button.bg(ink.opacity(0.88)))
+                .active(move |button| button.bg(ink.opacity(0.76))),
+            false => button.opacity(0.45),
+        })
         .child(label)
 }
 
 /// The top of steps 2 and 3.
 fn heading(step: &'static str, title: &'static str, text: &'static str, cx: &App) -> Div {
-    let title = div()
-        .mt(px(8.0))
-        .text_size(scaled(30.0))
-        .line_height(scaled(38.0))
-        .font_weight(FontWeight::BOLD)
-        .child(title);
+    let title = div().mt(px(8.0)).child(ui::title(title, 30.0, FontWeight::BOLD, -0.015));
     div()
-        .child(div().text_caption().text_color(colors(cx).secondary).child(step))
+        .child(
+            div().text_caption().font_weight(FontWeight::MEDIUM).text_color(colors(cx).secondary).child(step),
+        )
         .child(title)
-        .child(div().mt(px(6.0)).text_size(scaled(15.0)).line_height(scaled(23.0)).child(text))
+        .child(
+            div()
+                .mt(px(8.0))
+                .text_reading()
+                .line_height(scaled(23.25))
+                .text_color(colors(cx).soft)
+                .child(text),
+        )
 }
 
 /// The small title above the key and above the first tasks.
@@ -103,33 +119,39 @@ fn label(text: impl Into<SharedString>) -> Div {
 }
 
 /// Where the user is: a bar for this step, dark dots for the steps before it.
-fn dots(current: Step, cx: &App) -> Div {
+fn dots(current: Step, window: &mut Window, cx: &mut App) -> Div {
     let dots = Step::ALL.map(|step| {
-        let is_reached = step as usize <= current as usize;
-        let color = if is_reached { colors(cx).ink } else { colors(cx).off };
+        let number = step as usize;
+        let color = if number <= current as usize { colors(cx).ink } else { colors(cx).off };
+        let color = motion::glide_color((number, "dot-color"), color, motion::GENTLE, window, cx);
         let width = if step == current { 18.0 } else { 6.0 };
+        let width = motion::glide((number, "dot"), width, motion::GENTLE, window, cx);
         div().w(px(width)).h(px(6.0)).rounded_full().bg(color)
     });
     div().flex().justify_center().gap(px(6.0)).children(dots)
 }
 
 impl Render for Onboarding {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.state.step;
         let (width, content) = match step {
             Step::Welcome => (460.0, self.welcome(cx)),
             Step::ConnectModel => (520.0, self.connect_model(cx)),
             Step::PickFolder => (520.0, self.pick_folder(cx)),
         };
+        let content =
+            div()
+                .child(content)
+                .with_animation(("step", step as usize), motion::gentle(), |content, t| content.opacity(t));
         let page = div()
             .flex()
             .flex_col()
-            .gap(px(26.0))
+            .gap(px(if step == Step::Welcome { 28.0 } else { 24.0 }))
             .w_full()
             .max_w(px(width))
             .child(content)
-            .child(dots(step, cx))
-            .with_animation(("step", step as usize), motion::gentle(), |page, t| page.opacity(t));
+            // They stay while the steps change, so that one sees where one goes.
+            .child(dots(step, window, cx));
         // A small window scrolls.
         div()
             .id("onboarding")

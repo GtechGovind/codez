@@ -66,8 +66,8 @@ fn wrong_settings_are_refused_in_the_ui() {
     for (field, text, reason) in [
         (Field::CommandTimeout, "0", "at least 1 second"),
         (Field::CommandTimeout, "soon", "\"soon\" is not a number"),
-        (Field::OutputLimit, "0", "at least 1 byte"),
-        (Field::OutputLimit, "-5", "not a number that fits"),
+        (Field::OutputLimit, "0", "at least 1 KB"),
+        (Field::OutputLimit, "-5", "at least 1 KB"),
         (Field::Endpoint, "localhost:8000", "must start with http"),
         (Field::Shell, "C:/nowhere/bash.exe", "there is no program at C:/nowhere/bash.exe"),
         (Field::TextSize, "40", "from 12 to 20"),
@@ -86,6 +86,25 @@ fn wrong_settings_are_refused_in_the_ui() {
 
     type_in(Field::Endpoint, "").unwrap();
     assert_eq!(backend.settings().unwrap().endpoint, None, "empty means none");
+}
+
+#[test]
+fn numbers_have_units_and_separators() {
+    let (mut settings, mut preferences) = (Settings::default(), Preferences::default());
+    assert_eq!(Field::OutputLimit.text(&settings, &preferences), "40");
+    assert_eq!(Field::OutputLimit.unit(), Some("KB"));
+    assert!(Field::OutputLimit.about(&settings).unwrap().contains("10,000 tokens"));
+
+    for (typed, bytes, shown) in
+        [("1,200", 1_200_000, "1,200"), ("64 KB", 64_000, "64"), ("32.768", 32_768, "32.768")]
+    {
+        Field::OutputLimit.edit(typed, &mut settings, &mut preferences).unwrap();
+        assert_eq!(settings.output_limit, bytes);
+        assert_eq!(Field::OutputLimit.text(&settings, &preferences), shown);
+    }
+    Field::CommandTimeout.edit("3,600", &mut settings, &mut preferences).unwrap();
+    assert_eq!(settings.command_timeout_s, 3_600);
+    assert_eq!(Field::CommandTimeout.text(&settings, &preferences), "3,600");
 }
 
 #[test]

@@ -40,10 +40,12 @@ pub fn providers() -> impl Iterator<Item = Provider> {
     MAIN_PROVIDERS.into_iter().chain(OTHER_PROVIDERS).chain([OLLAMA])
 }
 
-/// `None` for a provider we do not list, or a name without one.
+/// `None` for a provider we do not list, or a name that does not tell its provider.
 pub fn provider_of(model: &str) -> Option<Provider> {
     let id = llm::provider_of(model).ok()?;
-    providers().find(|provider| provider.id == id)
+    // The backend takes every name it does not know, such as `sonnet`, for a model of Ollama.
+    let is_guess = id == OLLAMA.id && !model.starts_with("ollama::");
+    providers().find(|provider| provider.id == id && !is_guess)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -78,15 +80,89 @@ const fn model(
     Model { name, label, provider, note, context_window }
 }
 
+/// The listed model with this name. An effort level at the end does not matter.
 pub fn find(name: &str) -> Option<&'static Model> {
+    find_exact(split_effort(name).0)
+}
+
+fn find_exact(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.name == name)
 }
 
-/// `claude-opus-5-5` -> `Opus 5.5`, `ollama::qwen3-coder:30b` -> `qwen3-coder:30b`.
+/// `claude-opus-5-5-high` -> `Opus 5.5`, `ollama::qwen3-coder:30b` -> `qwen3-coder:30b`.
 pub fn label(name: &str) -> &str {
     match find(name) {
         Some(model) => model.label,
         None => name.rsplit("::").next().unwrap_or(name),
+    }
+}
+
+/// How much the AI thinks. The backend reads it from the end of the model name: `claude-opus-5-5-high`.
+/// Without it, the provider uses its own default.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effort {
+    Low,
+    Medium,
+    High,
+    ExtraHigh,
+    Max,
+}
+
+impl Effort {
+    pub const ALL: [Self; 5] = [Self::Low, Self::Medium, Self::High, Self::ExtraHigh, Self::Max];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Low => "Low",
+            Self::Medium => "Medium",
+            Self::High => "High",
+            Self::ExtraHigh => "Extra high",
+            Self::Max => "Max",
+        }
+    }
+
+    fn ending(self) -> &'static str {
+        match self {
+            Self::Low => "-low",
+            Self::Medium => "-medium",
+            Self::High => "-high",
+            Self::ExtraHigh => "-xhigh",
+            Self::Max => "-max",
+        }
+    }
+}
+
+/// `Default` if no level is set.
+pub fn effort_label(effort: Option<Effort>) -> &'static str {
+    effort.map_or("Default", Effort::label)
+}
+
+/// The levels a model has. Empty if it has none, or if we do not list the model and so do not know.
+pub fn efforts(name: &str) -> &'static [Effort] {
+    match find(name).map(|model| model.provider) {
+        Some(ANTHROPIC) => &Effort::ALL,
+        // Not every OpenAI model has Max, and a level it does not have is an error.
+        Some(OPENAI) => &[Effort::Low, Effort::Medium, Effort::High, Effort::ExtraHigh],
+        // The backend sends the levels above High as High.
+        Some(GEMINI) => &[Effort::Low, Effort::Medium, Effort::High],
+        _ => &[],
+    }
+}
+
+/// `claude-opus-5-5-high` -> `claude-opus-5-5` and High. Only for listed models: the name of another
+/// one can end in such a word itself.
+pub fn split_effort(name: &str) -> (&str, Option<Effort>) {
+    let split = |effort: Effort| Some((name.strip_suffix(effort.ending())?, Some(effort)));
+    let mut splits = Effort::ALL.into_iter().filter_map(split);
+    splits.find(|(model, _)| find_exact(model).is_some()).unwrap_or((name, None))
+}
+
+/// The model name with this level instead of the one it has. A level the model does not have is left out.
+pub fn with_effort(name: &str, effort: Option<Effort>) -> String {
+    let model = split_effort(name).0;
+    match effort.filter(|effort| efforts(model).contains(effort)) {
+        Some(effort) => format!("{model}{}", effort.ending()),
+        None => model.into(),
     }
 }
 

@@ -1,0 +1,9 @@
+<!-- The icon of the Mac app: the logo on its coral tile, as `ui::logo` draws it, with the margin Apple's
+     icon grid asks for (a tile of 824 in 1024). After a change, run `scripts/mac-icon.sh`. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="#F2542D"/>
+  <g transform="translate(240 240) scale(22.667)" fill="none" stroke="#fff" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M6.5 7.2H16L7 16.8H14.5"/>
+    <path d="M18.4 16.8h.1"/>
+  </g>
+</svg>

@@ -24,4 +24,6 @@ cheap.
 
 **Code:** `backend/src/session/transcript.rs`
 
-**Result (17 Dec 2026, Windows 11):** all test cases pass.
+**Status:** Done
+
+**Checked (17 Dec 2026):** all automatic test cases pass on macOS and Windows 11.

@@ -33,7 +33,7 @@ pub fn command_time(seconds: f64) -> String {
 }
 
 /// `90 s`, `2 min`.
-fn time_limit(seconds: f64) -> String {
+pub fn time_limit(seconds: f64) -> String {
     let seconds = seconds.round() as u64;
     if seconds >= 60 && seconds.is_multiple_of(60) {
         format!("{} min", seconds / 60)
@@ -46,27 +46,25 @@ fn money(dollars: f64) -> String {
     if dollars > 0.0 && dollars < 0.01 { "<$0.01".into() } else { format!("${dollars:.2}") }
 }
 
-pub fn commands(count: usize) -> String {
-    format!("{count} command{}", if count == 1 { "" } else { "s" })
+/// While the AI writes a command: `Writing a command, 2.1k characters`.
+pub fn writing_command(characters: usize) -> String {
+    let count = match characters {
+        0..1_000 => characters.to_string(),
+        _ => format!("{:.1}k", characters as f64 / 1e3),
+    };
+    format!("Writing a command, {count} characters")
 }
 
-/// The first word of a finished command's row.
-pub fn verb(result: &CommandResult) -> &'static str {
-    match result {
-        CommandResult::Exit { .. } => "Ran",
-        CommandResult::TimedOut { .. } | CommandResult::Stopped => "Stopped",
-        CommandResult::Failed => "Could not run",
-    }
+/// `1 command`, `2 files`.
+pub fn plural(count: usize, thing: &str) -> String {
+    format!("{count} {thing}{}", if count == 1 { "" } else { "s" })
 }
 
-/// What follows the command in its row: `after 2 min. The agent was told.`, `9.8 s`.
+/// How long a finished command took: `9.8 s`. Nothing if it was stopped.
 pub fn time_note(result: &CommandResult) -> Option<String> {
     match result {
         CommandResult::Exit { seconds, .. } => Some(command_time(*seconds)),
-        CommandResult::TimedOut { seconds } => {
-            Some(format!("after {}. The agent was told.", time_limit(*seconds)))
-        }
-        CommandResult::Stopped | CommandResult::Failed => None,
+        _ => None,
     }
 }
 
@@ -85,26 +83,11 @@ pub fn failed_count(commands: &[&Command]) -> Option<String> {
     (failed > 0).then(|| format!("{failed} failed"))
 }
 
-/// A command can be a whole script, but its row has one line.
-pub fn first_line(command: &str) -> String {
-    let mut lines = command.trim().lines();
-    let first = lines.next().unwrap_or_default();
-    if lines.next().is_some() { format!("{first} …") } else { first.into() }
-}
-
-/// The end of a long output, and how many lines it has in total.
-pub fn last_lines(output: &str, most: usize) -> (&str, usize) {
-    let total = output.lines().count();
-    let mut starts = output.match_indices('\n').map(|(end, _)| end + 1);
-    let start = total.checked_sub(most + 1).and_then(|skipped| starts.nth(skipped));
-    (&output[start.unwrap_or(0)..], total)
-}
-
 /// The Done pill, after its first word: `in 2m 14s · 6 commands · $0.34`.
 pub fn done_summary(seconds: f64, command_count: usize, cost_usd: Option<f64>) -> String {
     let mut parts = vec![format!("in {}", task_time(seconds))];
     if command_count > 0 {
-        parts.push(commands(command_count));
+        parts.push(plural(command_count, "command"));
     }
     parts.extend(cost_usd.map(money));
     parts.join(" · ")
@@ -121,6 +104,7 @@ pub fn failure_title(failure: Failure, provider: Option<&str>) -> String {
     match failure {
         Failure::NoKey => format!("{provider} has no API key"),
         Failure::KeyRejected => format!("{provider} rejected the API key"),
+        Failure::NoSuchModel => "This model does not exist".into(),
         Failure::Unreachable => format!("{provider} does not answer"),
         Failure::Other => "Something went wrong".into(),
     }

@@ -2,25 +2,32 @@
 //!
 //! Every feature reads this and calls its methods. Features never call each other.
 
+mod session_actions;
+
 use std::{
     collections::{HashMap, HashSet},
     env,
+    ops::Range,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
 
 use anyhow::Result;
-use codez_backend::domain::{Event, SessionInfo, Settings};
-use gpui_kit::{Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, prelude::*};
+use codez_backend::domain::{Event, SearchHit, SessionInfo, Settings};
+use gpui_kit::{
+    App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
+};
 
 pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status,
 };
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
+pub use session_actions::SessionPopup;
+
 use crate::{
     actions::{Run, UserAction},
     bridge::{Bridge, next_events},
-    models::{self, Provider},
+    models::{self, Effort, Provider},
     ollama,
     preferences::Preferences,
     theme,
@@ -42,6 +49,10 @@ pub enum Route {
 pub enum Overlay {
     Palette,
     ModelPicker,
+    /// The levels of the effort pill.
+    Effort,
+    /// How full the context of the session is.
+    Context,
 }
 
 /// Something a view has to do once.
@@ -50,6 +61,12 @@ pub enum AppEvent {
     /// Put this text in the composer, without sending it.
     FillComposer(String),
     FocusComposer,
+    /// Show the commands at these places among the commands, in the side panel.
+    ShowCommands(Range<usize>),
+    /// Show this file in the side panel. The name is the one in the command.
+    ShowFile(String),
+    /// Open the find bar over the chat.
+    FindInSession,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -60,6 +77,8 @@ pub struct Toast {
     pub is_success: bool,
     /// It stays as long as the mouse is on it.
     pub is_hovered: bool,
+    /// Shows Undo, which brings back this session from the archive.
+    pub archived: Option<String>,
 }
 
 const TOAST_TIME: Duration = Duration::from_secs(4);
@@ -69,6 +88,8 @@ pub struct AppState {
     bridge: Bridge,
     pub route: Route,
     pub overlay: Option<Overlay>,
+    /// The menu of a session, or what it opened.
+    pub popup: Option<SessionPopup>,
     pub preferences: Preferences,
     pub settings: Settings,
     /// The last used first.
@@ -108,6 +129,7 @@ impl AppState {
             home,
             bridge,
             overlay: None,
+            popup: None,
             preferences,
             settings,
             sessions,
@@ -123,7 +145,7 @@ impl AppState {
     }
 
     /// Creates the state and makes the keyboard shortcuts work.
-    pub fn start(home: PathBuf, bridge: Bridge, cx: &mut gpui_kit::App) -> Entity<Self> {
+    pub fn start(home: PathBuf, bridge: Bridge, cx: &mut App) -> Entity<Self> {
         let app = cx.new(|cx| {
             let app = Self::new(home, bridge);
             app.check_providers(cx);
@@ -177,10 +199,17 @@ impl AppState {
             UserAction::EditTranscript => {}
             UserAction::NextSession => self.step_session(1, cx),
             UserAction::PreviousSession => self.step_session(-1, cx),
+            UserAction::RenameSession => self.rename_current(cx),
             UserAction::OpenSettings => self.show(Route::Settings, cx),
+            UserAction::FindInSession if self.route == Route::Session && self.session().is_some() => {
+                self.overlay = None;
+                cx.emit(AppEvent::FindInSession);
+                cx.notify();
+            }
+            UserAction::FindInSession => {}
             UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
             UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
-            UserAction::Stop => self.stop(),
+            UserAction::Stop => self.stop(cx),
         }
     }
 
@@ -191,11 +220,14 @@ impl AppState {
     }
 
     pub fn toggle_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
-        // The model picker hangs on the composer, so the composer must be on screen.
-        if overlay == Overlay::ModelPicker {
+        // These hang on the composer, so the composer must be on screen.
+        if matches!(overlay, Overlay::ModelPicker | Overlay::Effort) {
             self.route = Route::Session;
         }
-        self.overlay = if self.overlay == Some(overlay) { None } else { Some(overlay) };
+        if self.overlay == Some(overlay) {
+            return self.close_overlay(cx);
+        }
+        self.overlay = Some(overlay);
         cx.notify();
     }
 
@@ -211,6 +243,11 @@ impl AppState {
     /// The session on screen. `None` on Home, and while it is read from disk.
     pub fn session(&self) -> Option<&SessionState> {
         self.open.get(self.current.as_ref()?)
+    }
+
+    /// For tests, which play the part of the AI.
+    pub fn session_mut(&mut self) -> Option<&mut SessionState> {
+        self.open.get_mut(self.current.as_ref()?)
     }
 
     pub fn status(&self, id: &str) -> Status {
@@ -293,6 +330,12 @@ impl AppState {
         .detach();
     }
 
+    /// Finds the sessions that have this text in their messages. None if the search does not work.
+    pub fn search_sessions(&self, text: &str, cx: &App) -> Task<Vec<SearchHit>> {
+        let text = text.to_owned();
+        self.bridge.run(cx, move |backend| backend.search_sessions(&text).unwrap_or_default())
+    }
+
     /// Opens the session `step` places further in the list.
     fn step_session(&mut self, step: isize, cx: &mut Context<Self>) {
         if let Some(id) = next_session(&self.sessions, self.current.as_deref(), step) {
@@ -359,11 +402,12 @@ impl AppState {
     }
 
     fn take_events(&mut self, id: &str, events: Vec<Event>, cx: &mut Context<Self>) {
+        let provider = models::provider_of(self.model_of(id));
         let Some(session) = self.open.get_mut(id) else { return };
         for event in events {
             if let Event::Failed { message } = &event
                 && Failure::of(message) == Failure::KeyRejected
-                && let Some(provider) = models::provider_of(&self.settings.model)
+                && let Some(provider) = provider
             {
                 self.rejected.insert(provider.id);
             }
@@ -387,10 +431,61 @@ impl AppState {
     }
 
     /// Stops the task of the current session. Its last event then says so.
-    pub fn stop(&self) {
-        if let Some(id) = &self.current {
-            self.bridge.backend().stop(id);
+    pub fn stop(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = &self.current else { return };
+        self.bridge.backend().stop(id);
+        if let Some(task) = self.open.get_mut(id).and_then(|session| session.task.as_mut()) {
+            task.is_stopping = true;
         }
+        cx.notify();
+    }
+
+    /// Shows commands in the side panel, with all of their output.
+    pub fn show_commands(&mut self, commands: Range<usize>, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::ShowCommands(commands.clone()));
+        for command in commands {
+            self.load_full_output(command, cx);
+        }
+    }
+
+    pub fn show_file(&mut self, name: String, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::ShowFile(name));
+    }
+
+    fn open_side_panel(&mut self, cx: &mut Context<Self>) {
+        if !self.preferences.output_pane_open {
+            self.save_preferences(|preferences| preferences.output_pane_open = true, cx);
+        }
+    }
+
+    /// Reads what is missing in the middle of a command's output, if something is.
+    pub fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else { return };
+        let shown = self.session().and_then(|session| session.commands().nth(command));
+        let Some(output) = shown.filter(|shown| shown.cut().is_some()).map(|shown| shown.output.clone())
+        else {
+            return;
+        };
+        let loaded = self.bridge.run(cx, {
+            let (id, output) = (id.clone(), output.clone());
+            move |backend| backend.full_output(&id, &output)
+        });
+        cx.spawn(async move |app, cx| {
+            let loaded = loaded.await;
+            let _ = app.update(cx, |app, cx| {
+                let command = app.open.get_mut(&id).and_then(|session| session.command_mut(command));
+                match (loaded, command.filter(|command| command.output == output)) {
+                    (Ok(Some(full)), Some(command)) => command.full_output = Some(full.into()),
+                    (Ok(Some(_)), None) => {}
+                    (Ok(None), _) => app.toast("The full output is not saved any more", cx),
+                    (Err(error), _) => app.toast(format!("The output could not be read: {error:#}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     // ---- Settings and keys ----
@@ -405,12 +500,58 @@ impl AppState {
         Ok(())
     }
 
-    /// Used from the next message on.
+    /// The model of the session on screen, or the one the next session will use.
+    pub fn model(&self) -> &str {
+        self.current.as_deref().map_or(&self.settings.model, |id| self.model_of(id))
+    }
+
+    fn model_of(&self, id: &str) -> &str {
+        let listed = || self.sessions.iter().find(|session| session.id == id);
+        let info = self.open.get(id).map(|session| &session.info).or_else(listed);
+        info.and_then(|info| info.model.as_deref()).unwrap_or(&self.settings.model)
+    }
+
+    /// Changes the model of the session on screen, from the next message on. On Home it is the model for
+    /// new sessions.
     pub fn use_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.change_model(name, cx);
+        self.close_overlay(cx);
+    }
+
+    fn change_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        let name = name.trim();
+        let changed = match self.current.clone() {
+            Some(id) => self.bridge.backend().set_session_model(&id, name).map(|()| {
+                self.edit_info(&id, |info| info.model = Some(name.into()));
+            }),
+            None => self.save_settings(|settings| settings.model = name.into(), cx),
+        };
+        if let Err(error) = changed {
+            self.toast(format!("{error:#}"), cx);
+        }
+        cx.notify();
+    }
+
+    /// Changes how much the model thinks, for the same sessions as [`Self::use_model`]. `None` is the
+    /// provider's own default. The menu stays open, because its slider can still be moved.
+    pub fn use_effort(&mut self, effort: Option<Effort>, cx: &mut Context<Self>) {
+        let name = models::with_effort(self.model(), effort);
+        self.change_model(&name, cx);
+    }
+
+    /// The model for new sessions, from the settings page.
+    pub fn use_default_model(&mut self, name: &str, cx: &mut Context<Self>) {
         if let Err(error) = self.save_settings(|settings| settings.model = name.trim().into(), cx) {
             self.toast(format!("{error:#}"), cx);
         }
-        self.close_overlay(cx);
+    }
+
+    /// Shows a change the backend has saved, in the list and in the open session.
+    fn edit_info(&mut self, id: &str, edit: impl Fn(&mut SessionInfo)) {
+        self.sessions.iter_mut().filter(|session| session.id == id).for_each(&edit);
+        if let Some(session) = self.open.get_mut(id) {
+            edit(&mut session.info);
+        }
     }
 
     pub fn save_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
@@ -470,17 +611,23 @@ impl AppState {
     // ---- Toasts ----
 
     pub fn toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.add_toast(text.into(), false, cx);
+        self.add_toast(text.into(), false, None, cx);
     }
 
     pub fn toast_success(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
-        self.add_toast(text.into(), true, cx);
+        self.add_toast(text.into(), true, None, cx);
     }
 
-    fn add_toast(&mut self, text: SharedString, is_success: bool, cx: &mut Context<Self>) {
+    fn add_toast(
+        &mut self,
+        text: SharedString,
+        is_success: bool,
+        archived: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.next_toast += 1;
         let id = self.next_toast;
-        self.toasts.push(Toast { id, text, is_success, is_hovered: false });
+        self.toasts.push(Toast { id, text, is_success, is_hovered: false, archived });
         cx.notify();
         cx.spawn(async move |app, cx| {
             loop {
@@ -499,6 +646,14 @@ impl AppState {
         self.toasts.retain(|toast| toast.id != id || toast.is_hovered);
         cx.notify();
         self.toasts.iter().all(|toast| toast.id != id)
+    }
+
+    /// Brings back the session that this toast says is archived.
+    pub fn undo_archive(&mut self, toast: usize, cx: &mut Context<Self>) {
+        let Some(place) = self.toasts.iter().position(|shown| shown.id == toast) else { return };
+        if let Some(session) = self.toasts.remove(place).archived {
+            self.bring_back_session(&session, cx);
+        }
     }
 
     pub fn hover_toast(&mut self, id: usize, is_hovered: bool) {

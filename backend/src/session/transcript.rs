@@ -5,7 +5,6 @@
 //! [`Transcript::restore`] goes back to the version before the edit.
 
 use std::{
-    collections::HashSet,
     fs,
     path::{Path, PathBuf},
 };
@@ -59,6 +58,20 @@ impl Transcript {
         transcript.saved_text = saved_text;
         transcript.take_in_edit()?;
         Ok(transcript)
+    }
+
+    /// The saved messages, without an edit that is not taken in yet. Changes nothing on disk.
+    pub fn read(session_folder: &Path) -> Result<Vec<Message>> {
+        let content: Content = read_json(&Self::new(session_folder).last_good_file)?;
+        Ok(content.messages)
+    }
+
+    /// The same messages for another session. The AI's reasoning is left out: it is only valid with the
+    /// same prompt, and the prompt names the transcript file.
+    pub fn copy_to(&self, session_folder: &Path) -> Self {
+        let mut copy = Self { messages: self.messages.clone(), ..Self::new(session_folder) };
+        copy.drop_reasoning();
+        copy
     }
 
     pub fn file(&self) -> &Path {
@@ -162,30 +175,6 @@ impl Transcript {
         ));
         self.messages.extend(newer);
         Ok(())
-    }
-
-    /// Adds an output for every tool call that has none. Providers refuse a call without an output.
-    pub fn close_open_calls(&mut self, output: &str) {
-        let answered: HashSet<&String> = self
-            .messages
-            .iter()
-            .filter_map(|message| match message {
-                Message::Output { call_id, .. } => Some(call_id),
-                _ => None,
-            })
-            .collect();
-        let Some(Message::Assistant(last_reply)) =
-            self.messages.iter().rfind(|message| matches!(message, Message::Assistant(_)))
-        else {
-            return;
-        };
-        let open: Vec<Message> = last_reply
-            .tool_calls
-            .iter()
-            .filter(|call| !answered.contains(&call.id))
-            .map(|call| Message::Output { call_id: call.id.clone(), text: output.into() })
-            .collect();
-        self.messages.extend(open);
     }
 }
 

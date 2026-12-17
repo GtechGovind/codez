@@ -1,13 +1,25 @@
 //! Stories F4, F6 and F7: the session on screen, or Home.
 
+mod chat;
 mod check;
 mod command_rows;
 mod composer;
 pub mod context;
+pub mod controls;
+mod diagram;
 mod endings;
-mod home;
+mod find;
+pub mod follow_ups;
+pub mod hints;
+pub mod home;
+mod message;
+mod pictures;
+pub mod plain_words;
+pub mod recall;
+mod shell;
 pub mod state;
-mod view;
+mod thinking;
+pub mod view;
 pub mod words;
 
 use gpui_kit::{AnyView, Context, Entity, Window, div, prelude::*};
@@ -20,7 +32,7 @@ use view::SessionPage;
 pub struct SessionView {
     app: Entity<AppState>,
     home: Entity<Home>,
-    page: Entity<SessionPage>,
+    pub page: Entity<SessionPage>,
 }
 
 impl SessionView {
@@ -32,10 +44,10 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        // One composer for both, so that a text is not lost on the way.
+        // One composer for both, so that the first message of a session is not lost on the way.
         let composer = cx.new(|cx| Composer::new(app.clone(), model_picker, window, cx));
         Self {
-            home: cx.new(|cx| Home::new(app.clone(), composer.clone(), cx)),
+            home: cx.new(|cx| Home::new(app.clone(), composer.clone(), window, cx)),
             page: cx.new(|cx| SessionPage::new(app.clone(), composer, window, cx)),
             app,
         }

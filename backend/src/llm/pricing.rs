@@ -1,5 +1,6 @@
 //! What a turn costs. Prices change, so this table must be kept up to date by hand.
 
+use super::model::{without_effort, without_provider};
 use crate::domain::Tokens;
 
 /// US dollars per million tokens: input, read from cache, written to cache, output.
@@ -41,7 +42,7 @@ const PRICES: &[Price] = &[
 
 /// `None` if the model is not in the table.
 pub fn cost_usd(model: &str, tokens: Tokens) -> Option<f64> {
-    let name = base_name(model);
+    let name = without_provider(without_effort(model));
     let price = PRICES.iter().find(|price| price.model == name)?;
     let [input, cached, cache_write, output] = match price.long {
         Some((limit, long)) if tokens.input > limit => long,
@@ -54,16 +55,6 @@ pub fn cost_usd(model: &str, tokens: Tokens) -> Option<f64> {
         + tokens.cache_write as f64 * cache_write
         + tokens.output as f64 * output;
     Some(total / 1_000_000.0)
-}
-
-/// The model name without provider and thinking level: `anthropic::claude-opus-5-5-high` ->
-/// `claude-opus-5-5`.
-fn base_name(model: &str) -> &str {
-    let name = model.rsplit("::").next().unwrap_or(model);
-    ["-minimal", "-low", "-medium", "-xhigh", "-high", "-max"]
-        .iter()
-        .find_map(|level| name.strip_suffix(level))
-        .unwrap_or(name)
 }
 
 #[cfg(test)]

@@ -1,12 +1,12 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
-    div, prelude::*, px, transparent_black, white,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, SharedString, Stateful, Window, div, prelude::*, px, transparent_black, white,
 };
 
 use super::{IconName, icon};
-use crate::theme::{TextStyles, colors, radius};
+use crate::theme::{TextStyles, colors, mix, motion, radius, tokens::ring};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonStyle {
@@ -32,6 +32,7 @@ pub struct Button {
     is_small: bool,
     is_disabled: bool,
     suffix: Option<AnyElement>,
+    focus: Option<FocusHandle>,
     on_click: Option<OnClick>,
 }
 
@@ -45,6 +46,7 @@ impl Button {
             is_small: false,
             is_disabled: false,
             suffix: None,
+            focus: None,
             on_click: None,
         }
     }
@@ -65,9 +67,15 @@ impl Button {
         self
     }
 
-    /// Something behind the label, such as a LATER badge.
+    /// Something behind the label.
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    /// For a dialog: Tab goes to this button, and Enter presses it.
+    pub fn focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
         self
     }
 
@@ -78,12 +86,15 @@ impl Button {
 }
 
 impl RenderOnce for Button {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let is_hovered = window.use_keyed_state((self.id.clone(), "hover"), cx, |_, _| false);
+        let hover = if *is_hovered.read(cx) && !self.is_disabled { 1.0 } else { 0.0 };
+        let hover = motion::glide((self.id.clone(), "fill"), hover, motion::QUICK, window, cx);
         let colors = colors(cx);
         let none = transparent_black();
         let (background, text, border) = match self.style {
             ButtonStyle::Primary => (colors.ink, colors.on_ink, none),
-            ButtonStyle::Secondary => (colors.sheet, colors.ink, colors.line),
+            ButtonStyle::Secondary => (colors.card, colors.ink, colors.line),
             ButtonStyle::Danger => (colors.stop, white(), none),
             ButtonStyle::Link => (none, colors.accent, none),
             ButtonStyle::Quiet => (none, colors.ink, none),
@@ -96,10 +107,14 @@ impl RenderOnce for Button {
             ButtonStyle::Secondary | ButtonStyle::Quiet => (colors.fill, colors.line),
             ButtonStyle::Link => (none, none),
         };
+        let is_link = self.style == ButtonStyle::Link;
+        // Black that fades in would make a button without a fill darker on the way.
+        let resting = if background == none { hovered.opacity(0.0) } else { background };
+        let background = mix(resting, hovered, hover);
         let (height, padding) = match (self.style, self.is_small) {
             (ButtonStyle::Link, _) => (px(28.0), px(2.0)),
-            (_, true) => (px(28.0), px(12.0)),
-            (_, false) => (px(36.0), px(16.0)),
+            (_, true) => (px(30.0), px(13.0)),
+            (_, false) => (px(34.0), px(16.0)),
         };
         div()
             .id(self.id)
@@ -121,21 +136,47 @@ impl RenderOnce for Button {
             .children(self.icon.map(|name| icon(name, 14.0, text)))
             .child(self.label)
             .children(self.suffix)
+            .when(is_link, |button| button.opacity(1.0 - 0.2 * hover))
+            .when_some(self.focus, |button, focus| {
+                let around = ring(colors.accent.opacity(0.3), 3.0);
+                button
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .focus(|button| button.border_color(colors.accent))
+                    .focus_visible(move |button| button.shadow(vec![around]))
+            })
             .map(|button| match self.on_click {
                 _ if self.is_disabled => button.opacity(0.45),
                 Some(on_click) => button
                     .cursor_pointer()
-                    .hover(move |button| button.bg(hovered))
-                    .active(move |button| button.bg(pressed))
+                    .on_hover(move |is_over, _, cx| {
+                        is_hovered.update(cx, |is_hovered, cx| {
+                            *is_hovered = *is_over;
+                            cx.notify();
+                        });
+                    })
+                    .active(move |button| if is_link { button.opacity(0.6) } else { button.bg(pressed) })
+                    .on_mouse_down(MouseButton::Left, take_press)
                     .on_click(move |event, window, cx| on_click(event, window, cx)),
                 None => button,
             })
     }
 }
 
+/// For what can be clicked near the top of the window: a press on it does not move the window, and a
+/// double click does not zoom it. See [`crate::title_bar::drag_area`].
+pub fn take_press(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    window.prevent_default();
+}
+
 /// A button with only an icon. Add `on_click` and a tooltip to it.
 pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> Stateful<Div> {
-    let hovered = colors(cx).fill;
+    icon_button(id, icon(name, 16.0, colors(cx).ink), cx)
+}
+
+/// The same with an icon of another size or colour.
+pub fn icon_button(id: impl Into<ElementId>, icon: impl IntoElement, cx: &App) -> Stateful<Div> {
+    let (hovered, pressed) = (colors(cx).fill, colors(cx).line);
     div()
         .id(id)
         .flex()
@@ -146,5 +187,7 @@ pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> State
         .rounded(radius::ROW)
         .cursor_pointer()
         .hover(move |button| button.bg(hovered))
-        .child(icon(name, 16.0, colors(cx).ink))
+        .active(move |button| button.bg(pressed))
+        .on_mouse_down(MouseButton::Left, take_press)
+        .child(icon)
 }

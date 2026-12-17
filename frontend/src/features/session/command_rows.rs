@@ -1,25 +1,29 @@
-//! The rows of commands, and the row that says the AI is thinking.
+//! The lines about commands. The commands themselves and what they printed are in the side panel: a click
+//! on a line shows them there.
 
-use std::time::{Duration, Instant};
-
-use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, Stateful,
-    StyledText, div, prelude::*, px,
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
 };
 
+use gpui_kit::{AnyElement, App, Context, Div, Stateful, Window, div, prelude::*, px};
+
 use super::{
-    check::drawn_check,
-    state::{Command, CommandResult, Entry, Retry},
-    view::{Fold, SessionPage},
+    check::check_at,
+    hints::{self, Line, deed},
+    state::{Command, CommandResult, Entry, NOTICE_TIME, Row, SessionState},
+    view::SessionPage,
     words,
 };
 use crate::{
-    theme::{TextStyles, colors, motion, radius},
+    features::output::state::lines_text,
+    theme::{
+        TextStyles, colors, mix, motion,
+        tokens::{CODE_FONT, scaled},
+    },
     ui::{IconName, icon, spinner},
 };
 
-/// Longer output is cut here. The output pane shows all of it.
-const MOST_LINES: usize = 20;
 /// How long a finished command shows its check.
 const CHECK_TIME: Duration = Duration::from_secs(1);
 
@@ -27,36 +31,39 @@ pub fn command_row(
     page: &SessionPage,
     entry: usize,
     command: &Command,
+    window: &mut Window,
     cx: &mut Context<SessionPage>,
 ) -> Div {
-    let Some(result) = &command.result else { return running_row(command, cx) };
-    let fold = Fold::Output(entry);
-    let is_open = page.is_open(fold);
-    let lead = if just_finished_well(command) { new_check(entry, cx) } else { chevron(is_open, cx) };
-    let colors = colors(cx).clone();
-    let timed_out = matches!(result, CommandResult::TimedOut { .. });
-    let time = words::time_note(result).map(|time| {
-        let time = div().flex_none().child(time);
-        if timed_out { time } else { time.text_caption() }
-    });
-    let failed = words::exit_note(result)
-        .map(|note| div().flex_none().text_caption().text_color(colors.stop_text).child(note));
-    let line = quiet_line(("command", entry), cx)
-        .when(timed_out, |line| line.h(px(36.0)).px(px(12.0)).bg(colors.group).text_color(colors.ink))
-        .child(lead)
-        .child(div().flex_none().child(words::verb(result)))
-        .child(code(&command.text, colors.ink))
-        .children(time)
-        .children(failed)
-        .on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)));
-    let output = is_open.then(|| output_block(&command.output, cx));
-    div().flex().flex_col().w_full().child(line).children(output)
+    let line = hints::line(command);
+    // The Files tab has the file, if this command wrote one.
+    let file = deed(command).filter(|words| hints::Deed::of(words).is_file());
+    let file = file.and_then(|words| words.what.last().cloned());
+    let open = cx.listener(move |page, _, _, cx| page.show_commands(entry..entry + 1, file.clone(), cx));
+    let glow = glow(command, window, cx);
+    let (lead, failed, end) = match &command.result {
+        None => {
+            (icon(line.icon, 14.0, colors(cx).secondary).into_any_element(), None, Some(clock(command, glow)))
+        }
+        Some(result) => {
+            let end = line.lines.map(lines_text).or_else(|| words::time_note(result));
+            (lead(command, &line, window, cx), words::exit_note(result), end.map(small))
+        }
+    };
+    let is_timed_out = matches!(command.result, Some(CommandResult::TimedOut { .. }));
+    let look =
+        Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry), is_timed_out };
+    let parts = Parts { lead, title: line.title, hint: line.hint, failed, end };
+    row(command_line(("command", entry), parts, look, window, cx).on_click(open))
 }
 
 /// Several finished commands in a row.
-pub fn group_row(page: &SessionPage, first: usize, entries: &[Entry], cx: &mut Context<SessionPage>) -> Div {
-    let fold = Fold::Group(first);
-    let is_open = page.is_open(fold);
+pub fn group_row(
+    page: &SessionPage,
+    range: Range<usize>,
+    entries: &[Entry],
+    window: &mut Window,
+    cx: &mut Context<SessionPage>,
+) -> Div {
     let commands: Vec<&Command> = entries
         .iter()
         .filter_map(|entry| match entry {
@@ -64,132 +71,162 @@ pub fn group_row(page: &SessionPage, first: usize, entries: &[Entry], cx: &mut C
             _ => None,
         })
         .collect();
-    let failed = words::failed_count(&commands)
-        .map(|failed| div().text_caption().text_color(colors(cx).stop_text).child(failed));
-    let line = quiet_line(("commands", first), cx)
-        .child(chevron(is_open, cx))
-        .child(format!("Ran {}", words::commands(commands.len())))
-        .children(failed)
-        .on_click(cx.listener(move |page, _, _, cx| page.toggle(fold, cx)));
-    let group = div().flex().flex_col().w_full().child(line);
-    if !is_open {
-        return group;
+    let Line { icon: name, title, hint, .. } = hints::group_line(&commands);
+    let lead = icon(name, 14.0, colors(cx).secondary).into_any_element();
+    let parts = Parts { lead, title, hint, failed: words::failed_count(&commands), end: None };
+    let look = Look { is_shown: page.is_shown(range.start), ..Look::default() };
+    let id = ("commands", range.start);
+    let open = cx.listener(move |page, _, _, cx| page.show_commands(range.clone(), None, cx));
+    row(command_line(id, parts, look, window, cx).on_click(open))
+}
+
+fn row(line: impl IntoElement) -> Div {
+    div().flex().flex_col().w_full().child(line)
+}
+
+/// What stands in a line, from the left to the right.
+struct Parts {
+    lead: AnyElement,
+    title: String,
+    hint: String,
+    failed: Option<String>,
+    end: Option<Div>,
+}
+
+#[derive(Default)]
+struct Look {
+    /// How much it looks like a running command, from 0 to 1.
+    glow: f32,
+    is_running: bool,
+    /// The side panel shows this command.
+    is_shown: bool,
+    is_timed_out: bool,
+}
+
+/// A command that just started looks like a finished one. The signs that it runs fade in when it takes
+/// longer, because most commands are so fast that they would only flash. When it ends they fade out.
+fn glow(command: &Command, window: &Window, cx: &App) -> f32 {
+    let Some(started) = command.started else {
+        return if command.result.is_none() { 1.0 } else { 0.0 };
+    };
+    let ended = command.ended.unwrap_or_else(Instant::now);
+    let noticed = ended.saturating_duration_since(started).saturating_sub(NOTICE_TIME);
+    let glow = motion::ease((noticed.as_secs_f32() / motion::STANDARD.as_secs_f32()).min(1.0));
+    match command.ended {
+        Some(ended) if glow > 0.0 => {
+            glow * (1.0 - motion::ease(motion::passed(ended, motion::STANDARD, window, cx)))
+        }
+        _ => glow,
     }
-    let rows =
-        commands.iter().enumerate().map(|(index, command)| command_row(page, first + index, command, cx));
-    group.child(div().flex().flex_col().gap(px(4.0)).pt(px(4.0)).pl(px(20.0)).children(rows))
 }
 
-fn running_row(command: &Command, cx: &App) -> Div {
-    let colors = colors(cx);
-    let seconds = command.started.map_or(0.0, |started| started.elapsed().as_secs_f64());
-    let row = div()
+/// A command that ended can go into the line above, and then "Thinking" stands in its place. There its
+/// colour fades out too.
+pub fn last_glow(session: &SessionState, above: Option<&Row>, window: &Window, cx: &App) -> Option<Div> {
+    let Some(Row::Commands(range)) = above else { return None };
+    let Entry::Command(last) = session.entries.get(range.end - 1)? else { return None };
+    let glow = glow(last, window, cx);
+    let place = div().absolute().left(px(-12.0)).right(px(-12.0)).top(px(-4.5)).bottom(px(-4.5));
+    (glow > 0.0).then(|| place.rounded(px(9.0)).bg(colors(cx).working_fill.opacity(glow)))
+}
+
+fn command_line(
+    id: (&'static str, usize),
+    parts: Parts,
+    look: Look,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let colors = colors(cx).clone();
+    let Look { glow, is_running, is_shown, is_timed_out } = look;
+    let (background, text) = match (is_shown, is_timed_out) {
+        (true, _) => (colors.fill, colors.ink),
+        (false, true) => (colors.group, colors.ink),
+        (false, false) => (colors.sheet.opacity(0.0), colors.secondary),
+    };
+    let background = motion::glide_color((id, "background"), background, motion::QUICK, window, cx);
+    let text = motion::glide_color((id, "text"), text, motion::QUICK, window, cx);
+    let (hovered, pressed) = match (glow > 0.0, is_shown || is_timed_out) {
+        (true, _) => {
+            (mix(colors.working_fill, colors.working, 0.08), mix(colors.working_fill, colors.working, 0.16))
+        }
+        (false, true) => (mix(colors.fill, colors.line, 0.5), colors.line),
+        (false, false) => (background, colors.group),
+    };
+    // It turns from the start, and so every frame is drawn while the colours change.
+    let spins = is_running || glow > 0.0;
+    let spinner = spins.then(|| {
+        div().absolute().inset_0().opacity(glow).child(spinner("running", 14.0, colors.working_text))
+    });
+    let lead = div()
+        .relative()
         .flex()
+        .flex_none()
         .items_center()
-        .gap(px(10.0))
-        .min_w_0()
-        .h(px(34.0))
-        .px(px(11.0))
-        .rounded(radius::ROW)
-        .bg(colors.working_fill)
-        .text_color(colors.working_text)
-        .child(spinner("running", 14.0, colors.working_text))
-        .child(div().flex_none().child("Running"))
-        .child(code(&command.text, colors.working_text))
-        .child(div().flex_none().text_code().child(words::clock(seconds)));
-    div().flex().w_full().child(row)
-}
-
-/// One line that can be clicked.
-fn quiet_line(id: (&'static str, usize), cx: &App) -> Stateful<Div> {
-    let hovered = colors(cx).ink;
+        .justify_center()
+        .size(px(14.0))
+        .child(div().opacity(1.0 - glow).child(parts.lead))
+        .children(spinner);
     div()
         .id(id)
         .flex()
         .items_center()
-        .gap(px(8.0))
-        .max_w_full()
-        .h(px(26.0))
-        .rounded(radius::ROW)
-        .text_color(colors(cx).secondary)
+        .gap(px(9.0))
+        .h(px(34.0))
+        .mx(px(-12.0))
+        // It takes the room of the text alone, so nothing moves when the background comes.
+        .my(px(-4.5))
+        .px(px(12.0))
+        .rounded(px(9.0))
+        .bg(mix(background, colors.working_fill, glow))
+        .text_body()
+        .text_color(mix(text, colors.working_text, glow))
         .cursor_pointer()
-        .hover(move |line| line.text_color(hovered))
+        .hover(move |line| line.text_color(colors.ink).bg(hovered))
+        .active(move |line| line.bg(pressed))
+        .child(lead)
+        .child(div().flex_none().child(parts.title))
+        .child(hint(parts.hint))
+        .children(parts.failed.map(|failed| small(failed).text_color(colors.stop_text)))
+        .children(parts.end)
 }
 
-fn chevron(is_open: bool, cx: &App) -> AnyElement {
-    let name = if is_open { IconName::ChevronDown } else { IconName::ChevronRight };
-    icon(name, 12.0, colors(cx).secondary).into_any_element()
+/// At the right end of a line.
+fn small(text: String) -> Div {
+    div().flex_none().text_size(scaled(13.0)).child(text)
 }
 
-fn new_check(entry: usize, cx: &App) -> AnyElement {
-    let animation = Animation::new(motion::STANDARD).with_easing(motion::spring);
-    drawn_check(("check", entry), 12.0, colors(cx).done, animation).into_any_element()
+/// How long it runs.
+fn clock(command: &Command, glow: f32) -> Div {
+    let time = command.started.map_or(NOTICE_TIME, |started| started.elapsed());
+    small(words::clock(time.as_secs_f64())).font_family(CODE_FONT).opacity(glow)
 }
 
-fn code(command: &str, color: Hsla) -> Div {
-    div().min_w_0().truncate().text_code().text_color(color).child(words::first_line(command))
+/// Takes the room that is left, so that the time is always at the right edge.
+fn hint(text: String) -> Div {
+    let hint = div().flex_1().min_w_0().truncate().text_size(scaled(13.0));
+    hint.when(!text.is_empty(), |hint| hint.child(format!("· {text}")))
 }
 
-fn just_finished_well(command: &Command) -> bool {
-    match (command.started, &command.result) {
-        (Some(started), Some(CommandResult::Exit { code: 0, seconds })) => {
-            started.elapsed().saturating_sub(CHECK_TIME).as_secs_f64() < *seconds
-        }
-        _ => false,
-    }
-}
-
-fn output_block(output: &str, cx: &App) -> Div {
+/// The icon of a finished command. First it is a check that draws itself, if the command went well and
+/// ran long enough to be seen: after a quick one the check would only flash.
+fn lead(command: &Command, line: &Line, window: &Window, cx: &App) -> AnyElement {
     let colors = colors(cx);
-    let (shown, total) = words::last_lines(output, MOST_LINES);
-    let note = match total {
-        0 => Some("No output".to_owned()),
-        _ if total > MOST_LINES => {
-            Some(format!("The last {MOST_LINES} of {total} lines. The output pane shows all."))
-        }
-        _ => None,
+    let went_well = matches!(command.result, Some(CommandResult::Exit { code: 0, .. }));
+    let icon = match line.hint == "tests" && went_well {
+        true => icon(IconName::Check, 12.0, colors.done),
+        false => icon(line.icon, 14.0, colors.secondary),
     };
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(6.0))
-        .w_full()
-        .mt(px(4.0))
-        .p(px(12.0))
-        .rounded(radius::ROW)
-        .bg(colors.group)
-        .children(note.map(|note| div().text_caption().text_color(colors.secondary).child(note)))
-        .when(total > 0, |block| {
-            block.child(div().w_full().text_code().text_color(colors.ink).child(shown.to_owned()))
-        })
-}
-
-/// Shows that we wait for the AI, or when a failed request is sent again.
-pub fn thinking_row(since: Instant, retry: Option<&Retry>, now: Instant, cx: &App) -> Div {
-    let secondary = colors(cx).secondary;
-    let row = div().flex().items_center().gap(px(6.0)).h(px(26.0)).text_color(secondary);
-    if let Some(retry) = retry {
-        let seconds = retry.at.saturating_duration_since(now).as_secs_f64().ceil();
-        let reason = div().min_w_0().truncate().child(words::failure_reason(&retry.reason));
-        return row.child(reason).child(div().flex_none().child(format!("Trying again in {seconds} s")));
+    let was_seen =
+        command.started.zip(command.ended).filter(|(started, ended)| *ended - *started > NOTICE_TIME);
+    let Some((_, ended)) = was_seen.filter(|_| went_well) else { return icon.into_any_element() };
+    let shown = motion::ease(motion::passed(ended + CHECK_TIME, motion::STANDARD, window, cx));
+    if shown == 1.0 {
+        return icon.into_any_element();
     }
-    let shimmer = Animation::new(motion::SHIMMER).repeat_synced();
-    let word = div().font_weight(FontWeight::MEDIUM);
-    let word = word.with_animation("thinking", shimmer, move |word, t| word.child(shimmering(t, secondary)));
-    let seconds = now.saturating_duration_since(since).as_secs();
-    row.child(word).when(seconds > 0, |row| row.child(format!("· {seconds} s")))
-}
-
-/// A lighter band goes across the letters. At the start of the loop it is still outside.
-fn shimmering(t: f32, color: Hsla) -> StyledText {
-    const WORD: &str = "Thinking";
-    const BAND: f32 = 0.3;
-    let middle = t * (1.0 + 2.0 * BAND) - BAND;
-    let letters = (0..WORD.len()).map(|letter| {
-        let distance = ((letter as f32 + 0.5) / WORD.len() as f32 - middle).abs();
-        let strength = (1.0 - distance / BAND).max(0.0);
-        let color = Some(color.opacity(1.0 - 0.65 * strength));
-        (letter..letter + 1, HighlightStyle { color, ..HighlightStyle::default() })
-    });
-    StyledText::new(WORD).with_highlights(letters)
+    let drawn = motion::spring(motion::passed(ended, motion::STANDARD, window, cx));
+    let check = div().absolute().inset_0().flex().items_center().justify_center();
+    let check = check.opacity(1.0 - shown).child(check_at(12.0, colors.done, drawn));
+    let place = div().relative().flex().items_center().justify_center().size(px(14.0));
+    place.child(div().opacity(shown).child(icon)).child(check).into_any_element()
 }

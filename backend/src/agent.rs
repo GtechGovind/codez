@@ -3,26 +3,34 @@
 use std::time::Instant;
 
 use anyhow::Result;
+use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::{Event, Message, ToolCall},
-    llm::{AiClient, ErrorKind, cost_usd},
+    llm::{AiClient, ErrorKind, cost_usd, without_effort},
     session::Session,
-    tools::{Tools, bash::bash_path},
+    tools::{
+        Tools,
+        bash::{Control, bash_path},
+    },
 };
 
 const PROMPT: &str = include_str!("../prompt.md");
+/// The output of a tool call that did not run.
+const NOT_RUN: &str = "[stopped by the user before this command ran]";
 
-/// Works on one user message until the AI replies without a tool call. Returns that final answer.
+/// Works on one user message until the AI replies without a tool call. Returns that final answer, or
+/// `None` if the task was stopped.
 ///
-/// To stop a task, drop the returned future. A running command is then killed.
+/// The caller saves the session after it, whatever the result is.
 pub async fn run_task(
     ai: &AiClient,
     tools: &Tools,
     session: &mut Session,
     text: &str,
+    stop: &CancellationToken,
     on_event: &(dyn Fn(Event) + Send + Sync),
-) -> Result<String> {
+) -> Result<Option<String>> {
     let prompt = prompt(session);
     session.add_user_message(text);
 
@@ -33,7 +41,11 @@ pub async fn run_task(
         session.save()?;
 
         // 2. Ask the AI.
-        let reply = match ai.send(&prompt, session.transcript.messages(), on_event).await {
+        let reply = tokio::select! {
+            reply = ai.send(&prompt, session.transcript.messages(), on_event) => reply,
+            () = stop.cancelled() => return Ok(None),
+        };
+        let reply = match reply {
             Ok(reply) => reply,
             Err(error) if error.kind == ErrorKind::Refused && session.transcript.is_on_trial() => {
                 session.transcript.restore(&error.to_string())?;
@@ -42,37 +54,50 @@ pub async fn run_task(
             Err(error) => return Err(error.into()),
         };
         session.transcript.accept();
-        session.info.usage.add_turn(reply.tokens, cost_usd(ai.model(), reply.tokens));
+        let cost = cost_usd(ai.model(), reply.tokens);
+        session.info.usage.add_turn(without_effort(ai.model()), reply.tokens, cost);
         session.transcript.push(Message::Assistant(reply.message.clone()));
 
         // 3. Run the tools it asked for.
-        run_tools(tools, session, &reply.message.tool_calls, on_event).await;
+        run_tools(tools, session, &reply.message.tool_calls, stop, on_event).await;
         session.info.usage.seconds += turn_started.elapsed().as_secs_f64();
         on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
 
         // 4. No tools and a complete reply: this is the final answer.
         if reply.message.tool_calls.is_empty() {
             if !reply.cut_off {
-                session.save()?;
-                return Ok(reply.message.text);
+                return Ok(Some(reply.message.text));
             }
             session.transcript.add_note("[codez] Your reply was cut off by the length limit. Continue.");
         }
         session.transcript.add_note(&session.info.usage.status_line());
+        if stop.is_cancelled() {
+            return Ok(None);
+        }
     }
 }
 
-/// Runs the tool calls in order and adds their outputs to the transcript.
+/// Runs the tool calls in order and adds their outputs to the transcript. A stop ends the running one,
+/// and the ones after it get a note, because providers refuse a call without an output.
 async fn run_tools(
     tools: &Tools,
     session: &mut Session,
     calls: &[ToolCall],
+    stop: &CancellationToken,
     on_event: &(dyn Fn(Event) + Send + Sync),
 ) {
     for (index, call) in calls.iter().enumerate() {
-        on_event(Event::ToolStarted { call: call.clone() });
-        let output = tools.run(call, &session.output_file(index + 1)).await;
-        on_event(Event::ToolFinished { call_id: call.id.clone(), output: output.clone() });
+        let output = if stop.is_cancelled() {
+            NOT_RUN.into()
+        } else {
+            on_event(Event::ToolStarted { call: call.clone() });
+            session.info.usage.commands += 1;
+            let on_output = |text| on_event(Event::ToolOutput { call_id: call.id.clone(), text });
+            let control = Control { on_output: &on_output, stop };
+            let output = tools.run(call, &session.output_file(index + 1), &control).await;
+            on_event(Event::ToolFinished { call_id: call.id.clone(), output: output.clone() });
+            output
+        };
         session.transcript.push(Message::Output { call_id: call.id.clone(), text: output });
     }
 }
