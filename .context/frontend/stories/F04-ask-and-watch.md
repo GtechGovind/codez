@@ -29,7 +29,8 @@
 - **AC9** In a narrow session, whole parts of the bar are left out (effort text, then meter text), never half a word.
 - **AC10** On Home the folders are tabs: the last 3, and a menu with a search for the rest. The current one is
   always a tab.
-- **AC11** While the task runs and nothing else moves, a row says so: "Thinking", or "Writing a command, 2.1k characters".
+- **AC11** While the task runs and nothing else moves, a row says so: "Writing a command, 2.1k characters",
+  or a small moving star with "Thinking". Every 4 seconds its letters scramble into another such word.
 - **AC12** When I read further up, a round button goes to the latest message. It says "New text" or "Answer ready" if something came.
 - **AC13** Each session keeps my place. A session I open for the first time starts at the bottom.
 - **AC14** Code has colours, its language and a copy button. Diffs have red and green lines.
@@ -63,8 +64,9 @@
 | 19 | 3 | Common commands, running, done and failed | The right line, never the command | `the_chat_names_the_deed_and_not_the_command`, `a_running_command`, `a_group_counts_files_once` |
 | 20 | 17 | A finished block, an open one, one with a mistake | A diagram, code, code | `only_a_finished_mermaid_block_is_a_diagram`, `a_block_that_is_still_written_is_not_closed`, `a_mistake_leaves_the_code` |
 | 21 | 17 | Flow, sequence, class, entity, state, git, Gantt, pie and mind map diagrams | Readable in light and dark | `text_on_an_own_fill_can_be_read`, checked in pictures |
+| 22 | 11 | Watch the words of Thinking | They scramble from one into the next | `a_word_scrambles_into_the_next_one` |
 
-**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `diagram.rs`, `hints.rs`, `home.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/theme/mermaid.rs`, `frontend/src/bridge.rs`
+**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `diagram.rs`, `hints.rs`, `thinking.rs`, `home.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/theme/mermaid.rs`, `frontend/src/bridge.rs`
 
 **Status:** Done, manual checks left
 
