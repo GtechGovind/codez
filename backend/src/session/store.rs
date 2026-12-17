@@ -11,11 +11,9 @@ use anyhow::{Context, Result, ensure};
 
 use super::Transcript;
 use crate::{
-    domain::{Message, SessionInfo, Usage},
+    domain::{Message, SessionInfo, Usage, title_of},
     files::{read_json, write_json},
 };
-
-const TITLE_LENGTH: usize = 60;
 
 /// The folder that holds all sessions.
 pub struct SessionStore {
@@ -48,6 +46,10 @@ impl SessionStore {
             id,
             folder: project.into(),
             title: String::new(),
+            model: None,
+            last_task: None,
+            is_pinned: false,
+            is_archived: false,
             created_at: now,
             updated_at: now,
             usage: Usage::default(),
@@ -95,8 +97,7 @@ impl SessionStore {
 impl Session {
     pub fn add_user_message(&mut self, text: &str) {
         if self.info.title.is_empty() {
-            let first_line = text.trim().lines().next().unwrap_or_default();
-            self.info.title = first_line.chars().take(TITLE_LENGTH).collect();
+            self.info.title = title_of(text);
         }
         self.transcript.push(Message::User { text: text.into() });
     }

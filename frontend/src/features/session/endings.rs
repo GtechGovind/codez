@@ -126,7 +126,7 @@ fn ways_out(cx: &mut Context<SessionPage>) -> Div {
 /// The name, if the current model's provider still has this problem. The user may have switched to
 /// another one since.
 fn provider_name(app: &AppState, failure: Failure) -> Option<&'static str> {
-    let provider = models::provider_of(&app.settings.model)?;
+    let provider = models::provider_of(app.model())?;
     let has_problem = match failure {
         Failure::KeyRejected => app.rejected.contains(provider.id),
         _ => !app.is_connected(provider),

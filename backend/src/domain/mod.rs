@@ -10,6 +10,6 @@ mod usage;
 
 pub use event::Event;
 pub use message::{AssistantMessage, Message, ToolCall};
-pub use session::{SessionDetails, SessionInfo};
+pub use session::{SearchHit, SessionDetails, SessionInfo, TaskEnd, title_of};
 pub use settings::Settings;
-pub use usage::{Tokens, Usage};
+pub use usage::{ModelUsage, Tokens, Usage};

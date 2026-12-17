@@ -64,7 +64,7 @@ impl ModelPicker {
         let app = self.app.read(cx);
         let ollama_models = app.ollama_models.as_deref().unwrap_or_default();
         let search = self.search.read(cx).value();
-        choices(&search, &app.settings.model, ollama_models, |provider| Access::of(provider, app))
+        choices(&search, app.model(), ollama_models, |provider| Access::of(provider, app))
     }
 
     fn highlighted(&self, choices: &[Choice], cx: &App) -> usize {
@@ -149,7 +149,7 @@ impl ModelPicker {
     }
 
     fn effort(&self, cx: &App) -> Stateful<Div> {
-        let model = models::label(&self.app.read(cx).settings.model);
+        let model = models::label(self.app.read(cx).model());
         let levels = ["Low", "Medium", "High", "Max"].map(Into::into).to_vec();
         let title = div()
             .flex()

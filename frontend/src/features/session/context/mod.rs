@@ -53,7 +53,7 @@ impl Render for ContextMeter {
         let app = self.app.clone();
         let state = app.read(cx);
         let Some(session) = state.session() else { return div().into_any_element() };
-        let fill = ContextFill::new(&session.info.usage, &state.settings.model);
+        let fill = ContextFill::new(&session.info.usage, state.model());
         self.move_ring(fill.share().unwrap_or_default());
         let content = meter(session, fill, self.ring, cx);
         Popover::new("context")
@@ -143,7 +143,7 @@ fn details(app: &Entity<AppState>, cx: &App) -> AnyElement {
     let state = app.read(cx);
     let Some(session) = state.session() else { return div().into_any_element() };
     let usage = &session.info.usage;
-    let fill = ContextFill::new(usage, &state.settings.model);
+    let fill = ContextFill::new(usage, state.model());
     let split = split_by_kind(&session.entries, fill.tokens);
     let colors = colors(cx);
     let cost = div()
@@ -173,7 +173,7 @@ fn details(app: &Entity<AppState>, cx: &App) -> AnyElement {
         .text_color(colors.ink)
         .text_caption()
         .shadow(high_shadow())
-        .child(used_tokens(fill, &state.settings.model, cx))
+        .child(used_tokens(fill, state.model(), cx))
         .children(fill.window.map(|window| bar(&split, window, 8.0, cx)))
         .child(legend(&split, cx))
         .child(div().h(px(1.0)).bg(colors.line))
@@ -251,7 +251,7 @@ impl ContextWarning {
     fn nearly_full(&mut self, cx: &App) -> Option<(String, f32)> {
         let app = self.app.read(cx);
         let info = &app.session()?.info;
-        let share = ContextFill::new(&info.usage, &app.settings.model).share()?;
+        let share = ContextFill::new(&info.usage, app.model()).share()?;
         self.warnings.is_shown(&info.id, share).then(|| (info.id.clone(), share))
     }
 }
