@@ -13,6 +13,10 @@ fn session(updated_at: u64, cost_usd: Option<f64>) -> SessionInfo {
         id: updated_at.to_string(),
         folder: "F:/Work/api".into(),
         title: "Add retry".into(),
+        model: None,
+        last_task: None,
+        is_pinned: false,
+        is_archived: false,
         created_at: updated_at,
         updated_at,
         usage: Usage {

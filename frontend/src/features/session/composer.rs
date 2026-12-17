@@ -203,7 +203,7 @@ impl Composer {
             .cursor_pointer()
             .hover(move |pill| pill.bg(hovered))
             .font_weight(FontWeight::MEDIUM)
-            .child(div().max_w(px(220.0)).truncate().child(models::label(&app.settings.model).to_owned()))
+            .child(div().max_w(px(220.0)).truncate().child(models::label(app.model()).to_owned()))
             .child(icon(IconName::ChevronDown, 12.0, ink))
             .tooltip(|window, cx| Tooltip::new(format!("Switch model ({MAIN_KEY} M)")).build(window, cx))
             .on_click(cx.listener(|composer, _, _, cx| {

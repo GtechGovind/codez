@@ -46,7 +46,7 @@ impl Problem {
         // `None` until the providers were checked.
         let connected = app.connected.as_ref()?;
         let runs_ollama = app.ollama_models.is_some();
-        if models::provider_of(&app.settings.model) == Some(models::OLLAMA) {
+        if models::provider_of(app.model()) == Some(models::OLLAMA) {
             // With an endpoint in the settings, the model is somewhere else.
             let is_down = !runs_ollama && app.settings.endpoint.is_none();
             return is_down.then_some(Self::OllamaDown);

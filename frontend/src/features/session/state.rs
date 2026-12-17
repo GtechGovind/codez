@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+use codez_backend::domain::{Event, Message, SessionDetails, SessionInfo, ToolCall, Usage, title_of};
 
 pub struct SessionState {
     pub info: SessionInfo,
@@ -30,7 +30,7 @@ pub enum Entry {
 pub struct Command {
     pub call_id: String,
     pub text: String,
-    /// What it printed. Empty until it is finished: the backend sends the output at the end.
+    /// What it printed. Grows while it runs; the final text replaces it.
     pub output: String,
     /// `None` while it runs.
     pub result: Option<CommandResult>,
@@ -74,6 +74,8 @@ pub struct RunningTask {
     pub retry: Option<Retry>,
     /// Since when we wait for the AI, if nothing else is going on.
     pub waiting_since: Instant,
+    /// How many characters of the next command the AI has written. 0 if it is not writing one.
+    pub command_characters: usize,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -115,7 +117,7 @@ impl SessionState {
     pub fn start(&mut self, text: &str, now: Instant) {
         let text = text.trim();
         if self.info.title.is_empty() {
-            self.info.title = text.lines().next().unwrap_or_default().chars().take(60).collect();
+            self.info.title = title_of(text);
         }
         self.task = Some(RunningTask {
             started: now,
@@ -124,6 +126,7 @@ impl SessionState {
             turn_start: self.entries.len() + 1,
             retry: None,
             waiting_since: now,
+            command_characters: 0,
         });
         self.entries.push(Entry::User(text.into()));
     }
@@ -132,6 +135,9 @@ impl SessionState {
         let Some(task) = &mut self.task else { return };
         if !matches!(event, Event::Retrying { .. }) {
             task.retry = None;
+        }
+        if !matches!(event, Event::WritingCommand { .. }) {
+            task.command_characters = 0;
         }
         match event {
             // Each turn has its own reply, so that a retry can discard it.
@@ -143,6 +149,12 @@ impl SessionState {
                 task.retry = Some(Retry { reason, at: now + Duration::from_secs(wait_s) });
                 task.waiting_since = now;
                 self.entries.truncate(task.turn_start);
+            }
+            Event::WritingCommand { characters } => task.command_characters = characters,
+            Event::ToolOutput { call_id, text } => {
+                if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
+                    command.output.push_str(&text);
+                }
             }
             Event::ToolStarted { call } => self.entries.push(Entry::Command(Command::started(&call, now))),
             Event::ToolFinished { call_id, output } => {
@@ -307,7 +319,7 @@ fn parse_result(line: &str) -> Option<CommandResult> {
     if let Some(rest) = line.strip_prefix("killed after ") {
         return Some(CommandResult::TimedOut { seconds: parse_seconds(rest.strip_suffix(" timeout")?)? });
     }
-    let was_stopped = line.starts_with("killed by a signal") || line.starts_with("stopped before");
+    let was_stopped = line.starts_with("killed by a signal") || line.starts_with("stopped ");
     was_stopped.then_some(CommandResult::Stopped)
 }
 

@@ -359,11 +359,12 @@ impl AppState {
     }
 
     fn take_events(&mut self, id: &str, events: Vec<Event>, cx: &mut Context<Self>) {
+        let provider = models::provider_of(self.model_of(id));
         let Some(session) = self.open.get_mut(id) else { return };
         for event in events {
             if let Event::Failed { message } = &event
                 && Failure::of(message) == Failure::KeyRejected
-                && let Some(provider) = models::provider_of(&self.settings.model)
+                && let Some(provider) = provider
             {
                 self.rejected.insert(provider.id);
             }
@@ -405,12 +406,46 @@ impl AppState {
         Ok(())
     }
 
-    /// Used from the next message on.
+    /// The model of the session on screen, or the one the next session will use.
+    pub fn model(&self) -> &str {
+        self.current.as_deref().map_or(&self.settings.model, |id| self.model_of(id))
+    }
+
+    fn model_of(&self, id: &str) -> &str {
+        let listed = || self.sessions.iter().find(|session| session.id == id);
+        let info = self.open.get(id).map(|session| &session.info).or_else(listed);
+        info.and_then(|info| info.model.as_deref()).unwrap_or(&self.settings.model)
+    }
+
+    /// Changes the model of the session on screen, from the next message on. On Home it is the model for
+    /// new sessions.
     pub fn use_model(&mut self, name: &str, cx: &mut Context<Self>) {
-        if let Err(error) = self.save_settings(|settings| settings.model = name.trim().into(), cx) {
+        let name = name.trim();
+        let changed = match self.current.clone() {
+            Some(id) => self.bridge.backend().set_session_model(&id, name).map(|()| {
+                self.edit_info(&id, |info| info.model = Some(name.into()));
+            }),
+            None => self.save_settings(|settings| settings.model = name.into(), cx),
+        };
+        if let Err(error) = changed {
             self.toast(format!("{error:#}"), cx);
         }
         self.close_overlay(cx);
+    }
+
+    /// The model for new sessions, from the settings page.
+    pub fn use_default_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.save_settings(|settings| settings.model = name.trim().into(), cx) {
+            self.toast(format!("{error:#}"), cx);
+        }
+    }
+
+    /// Shows a change the backend has saved, in the list and in the open session.
+    fn edit_info(&mut self, id: &str, edit: impl Fn(&mut SessionInfo)) {
+        self.sessions.iter_mut().filter(|session| session.id == id).for_each(&edit);
+        if let Some(session) = self.open.get_mut(id) {
+            edit(&mut session.info);
+        }
     }
 
     pub fn save_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {

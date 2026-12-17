@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Tokens of one turn. `input` is the whole context, including the two cache counts.
@@ -24,6 +26,22 @@ pub struct Usage {
     pub cost_usd: Option<f64>,
     /// Time spent working.
     pub seconds: f64,
+    /// How many commands ran.
+    #[serde(default)]
+    pub commands: u64,
+    /// The part of each model, by its name.
+    #[serde(default)]
+    pub by_model: BTreeMap<String, ModelUsage>,
+}
+
+/// What one model used in a session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// `None` if its price is not known.
+    pub cost_usd: Option<f64>,
 }
 
 impl Default for Usage {
@@ -36,6 +54,8 @@ impl Default for Usage {
             output_tokens: 0,
             cost_usd: Some(0.0),
             seconds: 0.0,
+            commands: 0,
+            by_model: BTreeMap::new(),
         }
     }
 }

@@ -98,7 +98,7 @@ impl SettingsView {
         let model = cx.new(|cx| SelectState::new(choices, selected, window, cx));
         cx.subscribe(&model, |view, _, event, cx| {
             if let SelectEvent::Confirm(Some(name)) = event {
-                view.app.update(cx, |app, cx| app.use_model(name, cx));
+                view.app.update(cx, |app, cx| app.use_default_model(name, cx));
             }
         })
         .detach();

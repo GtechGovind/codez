@@ -13,7 +13,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::run_task,
-    domain::{Event, SessionDetails, SessionInfo, Settings},
+    domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings},
     files::{read_json, write_json},
     keys::Keys,
     llm::{AiClient, provider_of},
@@ -58,6 +58,50 @@ impl Backend {
     pub fn open_session(&self, id: &str) -> Result<SessionDetails> {
         let session = self.sessions.open(id)?;
         Ok(SessionDetails { messages: session.transcript.messages().to_vec(), info: session.info })
+    }
+
+    /// This and the next three also work while a task runs.
+    pub fn rename_session(&self, _id: &str, _title: &str) -> Result<()> {
+        bail!("not built yet")
+    }
+
+    /// Used from the next task of this session on.
+    pub fn set_session_model(&self, _id: &str, _model: &str) -> Result<()> {
+        bail!("not built yet")
+    }
+
+    pub fn pin_session(&self, _id: &str, _is_pinned: bool) -> Result<()> {
+        bail!("not built yet")
+    }
+
+    pub fn archive_session(&self, _id: &str, _is_archived: bool) -> Result<()> {
+        bail!("not built yet")
+    }
+
+    /// A new session with the same messages, folder and model. Its usage starts at zero.
+    pub fn duplicate_session(&self, _id: &str) -> Result<SessionInfo> {
+        bail!("not built yet")
+    }
+
+    /// Deletes the files of a session for good. Refused while a task runs.
+    pub fn delete_session(&self, _id: &str) -> Result<()> {
+        bail!("not built yet")
+    }
+
+    /// The sessions whose title or messages have this text, the last used first.
+    pub fn search_sessions(&self, _text: &str) -> Result<Vec<SearchHit>> {
+        bail!("not built yet")
+    }
+
+    /// The conversation as Markdown, to paste somewhere else.
+    pub fn session_as_markdown(&self, _id: &str) -> Result<String> {
+        bail!("not built yet")
+    }
+
+    /// All that a command printed, if `output` (the text of `ToolFinished` or of the transcript) was cut
+    /// in the middle. `None` if it was not cut, or if the file is gone.
+    pub fn full_output(&self, _session_id: &str, _output: &str) -> Result<Option<String>> {
+        Ok(None)
     }
 
     // ---- Tasks ----
