@@ -1,0 +1,150 @@
+use std::rc::Rc;
+
+use gpui_kit::{
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, IntoElement, SharedString, Stateful, Window,
+    div, prelude::*, px, transparent_black, white,
+};
+
+use super::{IconName, icon};
+use crate::theme::{TextStyles, colors, radius};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ButtonStyle {
+    /// The one main action of a screen.
+    Primary,
+    Secondary,
+    Link,
+    /// Deletes or stops something.
+    Danger,
+    /// No border, filled when hovered.
+    Quiet,
+}
+
+type OnClick = Rc<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// A pill-shaped button.
+#[derive(IntoElement)]
+pub struct Button {
+    id: ElementId,
+    label: SharedString,
+    style: ButtonStyle,
+    icon: Option<IconName>,
+    is_small: bool,
+    is_disabled: bool,
+    suffix: Option<AnyElement>,
+    on_click: Option<OnClick>,
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>, style: ButtonStyle) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            style,
+            icon: None,
+            is_small: false,
+            is_disabled: false,
+            suffix: None,
+            on_click: None,
+        }
+    }
+
+    pub fn icon(mut self, icon: IconName) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    /// For dense rows.
+    pub fn small(mut self) -> Self {
+        self.is_small = true;
+        self
+    }
+
+    pub fn disabled(mut self, is_disabled: bool) -> Self {
+        self.is_disabled = is_disabled;
+        self
+    }
+
+    /// Something behind the label, such as a LATER badge.
+    pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
+        self.suffix = Some(suffix.into_any_element());
+        self
+    }
+
+    pub fn on_click(mut self, on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static) -> Self {
+        self.on_click = Some(Rc::new(on_click));
+        self
+    }
+}
+
+impl RenderOnce for Button {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let colors = colors(cx);
+        let none = transparent_black();
+        let (background, text, border) = match self.style {
+            ButtonStyle::Primary => (colors.ink, colors.on_ink, none),
+            ButtonStyle::Secondary => (colors.sheet, colors.ink, colors.line),
+            ButtonStyle::Danger => (colors.stop, white(), none),
+            ButtonStyle::Link => (none, colors.accent, none),
+            ButtonStyle::Quiet => (none, colors.ink, none),
+        };
+        // GPUI cannot scale a button, so a press changes its colour instead.
+        let (hovered, pressed) = match self.style {
+            ButtonStyle::Primary | ButtonStyle::Danger => {
+                (background.opacity(0.88), background.opacity(0.76))
+            }
+            ButtonStyle::Secondary | ButtonStyle::Quiet => (colors.fill, colors.line),
+            ButtonStyle::Link => (none, none),
+        };
+        let (height, padding) = match (self.style, self.is_small) {
+            (ButtonStyle::Link, _) => (px(28.0), px(2.0)),
+            (_, true) => (px(28.0), px(12.0)),
+            (_, false) => (px(36.0), px(16.0)),
+        };
+        div()
+            .id(self.id)
+            .flex()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .gap(px(6.0))
+            .h(height)
+            .px(padding)
+            .rounded(radius::PILL)
+            .border_1()
+            .border_color(border)
+            .bg(background)
+            .text_color(text)
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .map(|button| if self.is_small { button.text_caption() } else { button.text_ui() })
+            .children(self.icon.map(|name| icon(name, 14.0, text)))
+            .child(self.label)
+            .children(self.suffix)
+            .map(|button| match self.on_click {
+                _ if self.is_disabled => button.opacity(0.45),
+                Some(on_click) => button
+                    .cursor_pointer()
+                    .hover(move |button| button.bg(hovered))
+                    .active(move |button| button.bg(pressed))
+                    .on_click(move |event, window, cx| on_click(event, window, cx)),
+                None => button,
+            })
+    }
+}
+
+/// A button with only an icon. Add `on_click` and a tooltip to it.
+pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> Stateful<Div> {
+    let hovered = colors(cx).fill;
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(32.0))
+        .rounded(radius::ROW)
+        .cursor_pointer()
+        .hover(move |button| button.bg(hovered))
+        .child(icon(name, 16.0, colors(cx).ink))
+}

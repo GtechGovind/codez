@@ -1,0 +1,12 @@
+/target
+
+# Editor
+/.idea
+/.vscode
+
+# Local keys and data
+.env
+.env.*
+*.pem
+*.key
+/.codez

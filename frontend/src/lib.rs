@@ -1,0 +1,18 @@
+//! The Codez window.
+//!
+//! It only shows things: all agent work is in `codez-backend`. To read the code, start at
+//! [`app::AppState`] (what the window knows), then [`workspace`] (the layout), then one folder in
+//! [`features`]. The plan is in `.context/frontend/architecture.md`.
+
+pub mod actions;
+pub mod app;
+pub mod assets;
+pub mod bridge;
+pub mod features;
+pub mod models;
+pub mod ollama;
+pub mod platform;
+pub mod preferences;
+pub mod theme;
+pub mod ui;
+pub mod workspace;

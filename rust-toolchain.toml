@@ -1,0 +1,4 @@
+# GPUI needs Rust 1.100 or newer.
+[toolchain]
+channel = "1.100.1"
+components = ["clippy", "rustfmt"]

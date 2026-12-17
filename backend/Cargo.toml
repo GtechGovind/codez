@@ -1,0 +1,22 @@
+[package]
+name = "codez-backend"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.88"
+description = "The Codez agent, with no user interface: sessions, the agent loop, and its tools."
+
+[dependencies]
+anyhow = "1"
+futures = "0.3.34"
+genai = "=0.7.7" # fixed: not yet 1.0, so updates can break us
+keyring = "4.2.0"
+process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "process-group", "job-object"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
+tokio-util = "0.7.20"
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["signal", "net", "io-util"] }

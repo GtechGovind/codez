@@ -1,0 +1,289 @@
+//! The layout of the window: sidebar, sheet, output pane, and what opens above them.
+
+use gpui_kit::{
+    AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, TaskExt, Window, WindowBounds,
+    WindowOptions, component::TitleBar, deferred, div, point, prelude::*, px, size,
+};
+
+use crate::{
+    app::{AppState, Overlay, Route},
+    features::{
+        model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
+        session::SessionView, settings::SettingsView, sidebar::Sidebar, states::StateView,
+        transcript::TranscriptView, usage::UsageView,
+    },
+    preferences::{Preferences, WindowPlace},
+    theme::{self, TextStyles, colors, motion, radius, tokens},
+    ui::{self, IconName},
+};
+
+/// A narrower window folds the sidebar away.
+pub const COMPACT_WIDTH: f32 = 900.0;
+const SIDEBAR_WIDTH: f32 = 254.0;
+const GAP: f32 = 8.0;
+/// The least width of a session and of the output pane beside it.
+const SESSION_WIDTH: f32 = 420.0;
+const OUTPUT_WIDTH: f32 = 250.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarPlace {
+    Beside,
+    /// Folded away, with a button to bring it back.
+    Folded,
+    /// Over the sheet, in a narrow window.
+    Above,
+}
+
+/// `is_peeking`: the menu button was pressed in a narrow window.
+pub fn sidebar_place(window_width: f32, is_open: bool, is_peeking: bool) -> SidebarPlace {
+    match window_width < COMPACT_WIDTH {
+        true if is_peeking => SidebarPlace::Above,
+        false if is_open => SidebarPlace::Beside,
+        _ => SidebarPlace::Folded,
+    }
+}
+
+pub struct Workspace {
+    app: Entity<AppState>,
+    is_peeking: bool,
+    onboarding: Entity<Onboarding>,
+    sidebar: Entity<Sidebar>,
+    session: Entity<SessionView>,
+    output: Entity<OutputPane>,
+    transcript: Entity<TranscriptView>,
+    settings: Entity<SettingsView>,
+    usage: Entity<UsageView>,
+    palette: Entity<Palette>,
+    states: Entity<StateView>,
+}
+
+pub fn open_window(app: Entity<AppState>, cx: &mut App) {
+    let options = WindowOptions {
+        window_bounds: Some(window_bounds(app.read(cx).preferences.window, cx)),
+        window_min_size: Some(size(px(480.0), px(400.0))),
+        ..TitleBar::window_options()
+    };
+    gpui_kit::open_window(options, cx, move |window, cx| {
+        window.set_window_title("Codez");
+        remember_place(&app, window, cx);
+        follow_windows_theme(&app, window, cx);
+        cx.new(|cx| Workspace::new(app, window, cx))
+    })
+    .detach_and_log_err(cx);
+    cx.on_window_closed(|cx, _| {
+        if cx.windows().is_empty() {
+            cx.quit();
+        }
+    })
+    .detach();
+}
+
+fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
+    let Some(place) = place else {
+        return WindowBounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    };
+    let bounds = Bounds::new(point(px(place.x), px(place.y)), size(px(place.width), px(place.height)));
+    match place.maximized {
+        true => WindowBounds::Maximized(bounds),
+        false => WindowBounds::Windowed(bounds),
+    }
+}
+
+/// Saves the size and position when the window closes.
+fn remember_place(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
+    let app = app.clone();
+    window.on_window_should_close(cx, move |window, cx| {
+        let shown = window.window_bounds();
+        let bounds = shown.get_bounds();
+        let place = WindowPlace {
+            x: bounds.origin.x.into(),
+            y: bounds.origin.y.into(),
+            width: bounds.size.width.into(),
+            height: bounds.size.height.into(),
+            maximized: matches!(shown, WindowBounds::Maximized(_)),
+        };
+        app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.window = Some(place), cx));
+        true
+    });
+}
+
+fn follow_windows_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App) {
+    let app = app.clone();
+    window
+        .observe_window_appearance(move |_, cx| {
+            // Also if Codez has its own theme: GPUI Kit's follows Windows by itself.
+            let preferences = app.read(cx).preferences.clone();
+            cx.defer(move |cx| theme::apply(&preferences, cx));
+        })
+        .detach();
+}
+
+impl Workspace {
+    pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
+        Self {
+            is_peeking: false,
+            onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
+            sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
+            session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
+            output: cx.new(|cx| OutputPane::new(app.clone(), window, cx)),
+            transcript: cx.new(|cx| TranscriptView::new(app.clone(), window, cx)),
+            settings: cx.new(|cx| SettingsView::new(app.clone(), window, cx)),
+            usage: cx.new(|cx| UsageView::new(app.clone(), window, cx)),
+            palette: cx.new(|cx| Palette::new(app.clone(), window, cx)),
+            states: cx.new(|cx| StateView::new(app.clone(), window, cx)),
+            app,
+        }
+    }
+
+    fn sidebar_place(&self, window: &Window, cx: &App) -> SidebarPlace {
+        let is_open = self.app.read(cx).preferences.sidebar_open;
+        sidebar_place(window.viewport_size().width.into(), is_open, self.is_peeking)
+    }
+
+    /// `None` if the output pane is closed, or if the session would get too narrow beside it.
+    fn output_width(&self, sidebar: SidebarPlace, window: &Window, app: &AppState) -> Option<f32> {
+        let is_open =
+            app.route == Route::Session && app.preferences.output_pane_open && app.session().is_some();
+        let sidebar = if sidebar == SidebarPlace::Beside { SIDEBAR_WIDTH + GAP } else { 0.0 };
+        let room = f32::from(window.viewport_size().width) - sidebar - SESSION_WIDTH - 3.0 * GAP;
+        (is_open && room >= OUTPUT_WIDTH).then(|| app.preferences.output_pane_width.min(room))
+    }
+
+    /// The sidebar, the sheet and the output pane.
+    fn main_screen(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let place = self.sidebar_place(window, cx);
+        let app = self.app.read(cx);
+        let page: AnyElement = match app.route {
+            Route::Transcript => self.transcript.clone().into_any_element(),
+            Route::Usage => self.usage.clone().into_any_element(),
+            _ if StateView::is_needed(app) => self.states.clone().into_any_element(),
+            _ => self.session.clone().into_any_element(),
+        };
+        let output_width = self.output_width(place, window, app);
+
+        div()
+            .relative()
+            .flex()
+            .size_full()
+            .gap(px(GAP))
+            .px(px(GAP))
+            .pb(px(GAP))
+            .when(place == SidebarPlace::Beside, |screen| {
+                screen.child(div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().child(self.sidebar.clone()))
+            })
+            .child(sheet(cx).flex_1().child(page))
+            .when_some(output_width, |screen, width| {
+                let pane = sheet(cx).flex_none().child(self.output.clone());
+                // The session makes room while the pane slides in.
+                screen.child(
+                    pane.with_animation("output-pane", motion::gentle(), move |pane, t| {
+                        pane.w(px(width * t))
+                    }),
+                )
+            })
+            .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(cx)))
+            .into_any_element()
+    }
+
+    fn sidebar_above(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = div()
+            .absolute()
+            .top_0()
+            .left_0()
+            .bottom(px(GAP))
+            .w(px(SIDEBAR_WIDTH + 2.0 * GAP))
+            .px(px(GAP))
+            .bg(colors(cx).shell)
+            .rounded(radius::GROUP)
+            .shadow(tokens::high_shadow())
+            .occlude()
+            .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
+                workspace.is_peeking = false;
+                cx.notify();
+            }))
+            .child(self.sidebar.clone());
+        deferred(sidebar)
+    }
+
+    /// The strip with the window's own buttons. It has the colour of the shell, so it is not seen as
+    /// a bar.
+    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has_sidebar = !matches!(self.app.read(cx).route, Route::Onboarding | Route::Settings);
+        let is_folded = self.sidebar_place(window, cx) == SidebarPlace::Folded;
+        let open_sidebar = cx.listener(|workspace, _, window: &mut Window, cx| {
+            if f32::from(window.viewport_size().width) < COMPACT_WIDTH {
+                workspace.is_peeking = true;
+            } else {
+                let open = |preferences: &mut Preferences| preferences.sidebar_open = true;
+                workspace.app.update(cx, |app, cx| app.save_preferences(open, cx));
+            }
+            cx.notify();
+        });
+        let menu = ui::round_button("menu", IconName::Menu, cx).size(px(28.0)).on_click(open_sidebar);
+        let shell = colors(cx).shell;
+        TitleBar::new().bg(shell).border_color(shell).when(has_sidebar && is_folded, |bar| bar.child(menu))
+    }
+
+    fn toasts(&self, cx: &App) -> impl IntoElement {
+        let toasts = self.app.read(cx).toasts.iter();
+        div()
+            .absolute()
+            .bottom(px(24.0))
+            .left_0()
+            .right_0()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(8.0))
+            .children(toasts.map(|toast| {
+                let (app, id) = (self.app.clone(), toast.id);
+                div()
+                    .id(id)
+                    .on_hover(move |is_hovered, _, cx| {
+                        app.update(cx, |app, _| app.hover_toast(id, *is_hovered));
+                    })
+                    .child(ui::toast(id, toast.text.clone(), toast.is_success, cx))
+            }))
+    }
+}
+
+/// A white page on the shell.
+pub fn sheet(cx: &App) -> Div {
+    div()
+        .h_full()
+        .min_w_0()
+        .rounded(radius::GROUP)
+        .border_1()
+        .border_color(colors(cx).line)
+        .bg(colors(cx).sheet)
+        .overflow_hidden()
+}
+
+impl Render for Workspace {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let AppState { route, overlay, .. } = *self.app.read(cx);
+        let screen = match route {
+            Route::Onboarding => {
+                let page = sheet(cx).size_full().child(self.onboarding.clone());
+                div().size_full().px(px(GAP)).pb(px(GAP)).child(page).into_any_element()
+            }
+            Route::Settings => self.settings.clone().into_any_element(),
+            _ => self.main_screen(window, cx),
+        };
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(colors(cx).shell)
+            .text_color(colors(cx).ink)
+            .font_family(tokens::FONT)
+            .text_ui()
+            .child(self.title_bar(window, cx))
+            .child(div().flex_1().min_h_0().child(screen))
+            .child(self.toasts(cx))
+            .when(overlay == Some(Overlay::Palette), |window| window.child(self.palette.clone()))
+    }
+}

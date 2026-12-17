@@ -1,0 +1,84 @@
+//! The main loop: ask the AI, run what it asks for, repeat until it gives a final answer.
+
+use std::time::Instant;
+
+use anyhow::Result;
+
+use crate::{
+    domain::{Event, Message, ToolCall},
+    llm::{AiClient, ErrorKind, cost_usd},
+    session::Session,
+    tools::{Tools, bash::bash_path},
+};
+
+const PROMPT: &str = include_str!("../prompt.md");
+
+/// Works on one user message until the AI replies without a tool call. Returns that final answer.
+///
+/// To stop a task, drop the returned future. A running command is then killed.
+pub async fn run_task(
+    ai: &AiClient,
+    tools: &Tools,
+    session: &mut Session,
+    text: &str,
+    on_event: &(dyn Fn(Event) + Send + Sync),
+) -> Result<String> {
+    let prompt = prompt(session);
+    session.add_user_message(text);
+
+    loop {
+        let turn_started = Instant::now();
+
+        // 1. Save. This also takes in an edit of the transcript file.
+        session.save()?;
+
+        // 2. Ask the AI.
+        let reply = match ai.send(&prompt, session.transcript.messages(), on_event).await {
+            Ok(reply) => reply,
+            Err(error) if error.kind == ErrorKind::Refused && session.transcript.is_on_trial() => {
+                session.transcript.restore(&error.to_string())?;
+                continue;
+            }
+            Err(error) => return Err(error.into()),
+        };
+        session.transcript.accept();
+        session.info.usage.add_turn(reply.tokens, cost_usd(ai.model(), reply.tokens));
+        session.transcript.push(Message::Assistant(reply.message.clone()));
+
+        // 3. Run the tools it asked for.
+        run_tools(tools, session, &reply.message.tool_calls, on_event).await;
+        session.info.usage.seconds += turn_started.elapsed().as_secs_f64();
+        on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
+
+        // 4. No tools and a complete reply: this is the final answer.
+        if reply.message.tool_calls.is_empty() {
+            if !reply.cut_off {
+                session.save()?;
+                return Ok(reply.message.text);
+            }
+            session.transcript.add_note("[codez] Your reply was cut off by the length limit. Continue.");
+        }
+        session.transcript.add_note(&session.info.usage.status_line());
+    }
+}
+
+/// Runs the tool calls in order and adds their outputs to the transcript.
+async fn run_tools(
+    tools: &Tools,
+    session: &mut Session,
+    calls: &[ToolCall],
+    on_event: &(dyn Fn(Event) + Send + Sync),
+) {
+    for (index, call) in calls.iter().enumerate() {
+        on_event(Event::ToolStarted { call: call.clone() });
+        let output = tools.run(call, &session.output_file(index + 1)).await;
+        on_event(Event::ToolFinished { call_id: call.id.clone(), output: output.clone() });
+        session.transcript.push(Message::Output { call_id: call.id.clone(), text: output });
+    }
+}
+
+fn prompt(session: &Session) -> String {
+    PROMPT
+        .replace("{folder}", &bash_path(&session.info.folder))
+        .replace("{transcript}", &bash_path(session.transcript.file()))
+}

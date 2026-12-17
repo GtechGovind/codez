@@ -1,0 +1,196 @@
+//! Story F12: see my usage.
+
+pub mod state;
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use gpui_kit::{
+    App, Context, Div, Entity, FontWeight, SharedString, Window, component::tooltip::Tooltip, div,
+    prelude::*, px,
+};
+
+use crate::{
+    app::AppState,
+    platform::windows::utc_offset_s,
+    theme::{TextStyles, colors, radius, tokens::scaled},
+    ui,
+};
+use state::{Day, Range, Summary, dollars, tokens};
+
+const WIDTH: f32 = 920.0;
+const BAR_HEIGHT: f32 = 112.0;
+const BAR_WIDTH: f32 = 118.0;
+
+pub struct UsageView {
+    app: Entity<AppState>,
+    range: Range,
+}
+
+impl UsageView {
+    pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        Self { app, range: Range::Week }
+    }
+
+    fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let note = "Estimated from token counts and the price table. Local models are free.";
+        let title = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.0))
+            .child(div().text_title().child("Usage"))
+            .child(div().text_color(colors(cx).secondary).child(note));
+        let view = cx.entity();
+        let select = move |index: usize, _: &mut Window, cx: &mut App| {
+            view.update(cx, |view, cx| {
+                view.range = Range::EACH[index];
+                cx.notify();
+            });
+        };
+        let labels = Range::EACH.map(|range| range.label().into()).to_vec();
+        let ranges = ui::segmented("usage-range", labels, self.range as usize, select, cx);
+        div().flex().items_end().gap(px(16.0)).child(title).child(ranges)
+    }
+}
+
+fn tiles(summary: &Summary, cx: &App) -> impl IntoElement {
+    let output = div()
+        .text_heading()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(colors(cx).secondary)
+        .child(format!("/ {}", tokens(summary.output_tokens)));
+    let tiles = [
+        tile("Cost", dollars(summary.cost_usd), cx),
+        tile("Tokens in / out", tokens(summary.input_tokens), cx).child(output),
+        tile("From cache", summary.cached_share(), cx),
+        div().child(ui::coming_soon("commands-run", tile("Commands run", "–", cx))),
+    ];
+    let tiles = tiles.map(|tile| div().flex_1().min_w(px(170.0)).child(tile));
+    div().flex().flex_wrap().gap(px(12.0)).children(tiles)
+}
+
+/// A label with a large value below it. What is added to it stands beside the value.
+fn tile(label: &'static str, value: impl Into<SharedString>, cx: &App) -> Div {
+    let label = div().w_full().text_caption().text_color(colors(cx).secondary).child(label);
+    let value = div().text_size(scaled(26.0)).font_weight(FontWeight::SEMIBOLD).child(value.into());
+    div()
+        .flex()
+        .flex_wrap()
+        .items_baseline()
+        .gap_x(px(6.0))
+        .px(px(18.0))
+        .py(px(12.0))
+        .rounded(radius::GROUP)
+        .bg(colors(cx).group)
+        .child(label)
+        .child(value)
+}
+
+fn chart(summary: &Summary, range: Range, cx: &App) -> impl IntoElement {
+    let title = match range {
+        Range::All => "Cost per day, last 30 days",
+        _ => "Cost per day",
+    };
+    let is_dense = summary.days.len() > 7;
+    // Thin bars have room for one label per week. The tooltips have the others.
+    let has_label = |day: &Day| !is_dense || day.days_ago % 7 == 0;
+    let highest = summary.highest_day_usd();
+    let bars = summary.days.iter().map(|day| bar(day, highest, has_label(day), cx));
+    let dates = summary.days.iter().map(|day| date(day, has_label(day), cx));
+    let row = || div().flex().gap(px(if is_dense { 4.0 } else { 16.0 }));
+    div()
+        .flex()
+        .flex_col()
+        .child(section_title(title))
+        .child(row().mt(px(16.0)).border_b_1().border_color(colors(cx).line).children(bars))
+        .child(row().mt(px(12.0)).children(dates))
+}
+
+fn bar(day: &Day, highest_usd: f64, has_label: bool, cx: &App) -> impl IntoElement {
+    let colors = colors(cx);
+    let color = if day.days_ago == 0 { colors.ink } else { colors.off };
+    let height = match day.cost_usd {
+        0.0 => 0.0,
+        cost => (BAR_HEIGHT * (cost / highest_usd) as f32).max(2.0),
+    };
+    let detail = SharedString::from(format!("{} · {}", day.label, dollars(day.cost_usd)));
+    cell(day, cx)
+        .id(("usage-day", day.days_ago as usize))
+        .justify_end()
+        .h(px(BAR_HEIGHT + 28.0))
+        .gap(px(5.0))
+        .when(has_label, |cell| cell.child(dollars(day.cost_usd)))
+        .child(div().flex_none().w_full().h(px(height)).rounded_t(px(6.0)).bg(color))
+        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+}
+
+fn date(day: &Day, has_label: bool, cx: &App) -> Div {
+    cell(day, cx).h(px(20.0)).when(has_label, |cell| cell.child(day.label.clone()))
+}
+
+/// One day's place in a row. A label may be wider than it.
+fn cell(day: &Day, cx: &App) -> Div {
+    let cell = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .min_w_0()
+        .max_w(px(BAR_WIDTH))
+        .whitespace_nowrap()
+        .text_caption();
+    match day.days_ago {
+        0 => cell.text_color(colors(cx).ink).font_weight(FontWeight::SEMIBOLD),
+        _ => cell.text_color(colors(cx).secondary),
+    }
+}
+
+/// The backend does not keep usage per model yet, so there are no rows.
+fn models(cx: &App) -> impl IntoElement {
+    let row =
+        |height| div().flex().items_center().h(px(height)).px(px(16.0)).text_color(colors(cx).secondary);
+    let head = row(39.0)
+        .text_caption()
+        .child(div().flex_1().child("Model"))
+        .child(div().flex_1().child("Provider"))
+        .children(
+            ["Turns", "Tokens", "Cached", "Cost"].map(|name| div().w(px(90.0)).text_right().child(name)),
+        );
+    let line = row(41.0).child("Codez does not keep usage per model yet.");
+    let table = ui::group(vec![head.into_any_element(), line.into_any_element()], cx);
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(section_title("By model"))
+        .child(ui::coming_soon("usage-by-model", table))
+}
+
+fn section_title(title: &'static str) -> Div {
+    div().text_reading().font_weight(FontWeight::SEMIBOLD).child(title)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |time| time.as_millis() as u64)
+}
+
+impl Render for UsageView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let summary = Summary::new(&self.app.read(cx).sessions, self.range, now_ms(), utc_offset_s());
+        let note = div().text_caption().text_color(colors(cx).secondary).child(summary.note());
+        let page = div()
+            .flex()
+            .flex_col()
+            .w_full()
+            .max_w(px(WIDTH))
+            .mx_auto()
+            .gap(px(24.0))
+            .child(self.header(cx))
+            .child(div().flex().flex_col().gap(px(10.0)).child(tiles(&summary, cx)).child(note))
+            .child(chart(&summary, self.range, cx))
+            .child(models(cx));
+        div().id("usage").size_full().overflow_y_scroll().px(px(24.0)).py(px(32.0)).child(page)
+    }
+}

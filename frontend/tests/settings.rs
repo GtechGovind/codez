@@ -1,0 +1,125 @@
+//! Story F11: change settings.
+
+use codez_app::{
+    features::settings::state::{Field, KeyStatus, Page, SHELL, Search, Storage, key_status},
+    models::{ANTHROPIC, OPENAI},
+    preferences::Preferences,
+};
+use codez_backend::{Backend, domain::Settings, keys::Keys};
+use tempfile::TempDir;
+
+/// A backend with its own folder and its own name in the credential store.
+struct Setup {
+    _home: TempDir,
+    backend: Backend,
+    keys: Keys,
+}
+
+impl Setup {
+    fn new(name: &str) -> Self {
+        let home = tempfile::tempdir().unwrap();
+        let keys = Keys::new(&format!("codez-test-{name}-{}", std::process::id()));
+        Self { backend: Backend::new(home.path(), keys.clone()), keys, _home: home }
+    }
+}
+
+impl Drop for Setup {
+    fn drop(&mut self) {
+        self.backend.delete_api_key(ANTHROPIC.key_model).ok();
+    }
+}
+
+#[test]
+fn a_rejected_key_keeps_the_old_one() {
+    let Setup { backend, keys, .. } = &Setup::new("settings-key");
+    backend.set_api_key(ANTHROPIC.key_model, "old-key").unwrap();
+
+    let refused = backend.set_api_key(ANTHROPIC.key_model, "  ").unwrap_err();
+
+    assert_eq!(refused.to_string(), "the API key is empty");
+    assert_eq!(keys.get(ANTHROPIC.id).unwrap().as_deref(), Some("old-key"));
+}
+
+#[test]
+fn a_key_the_provider_refused_is_shown_as_rejected() {
+    let connected = [ANTHROPIC.id].into();
+    let rejected = [ANTHROPIC.id].into();
+    let nothing = [].into();
+
+    assert_eq!(key_status(ANTHROPIC, Some(&connected), &rejected), KeyStatus::Rejected);
+    assert_eq!(key_status(ANTHROPIC, Some(&connected), &nothing), KeyStatus::Connected);
+    assert_eq!(key_status(OPENAI, Some(&connected), &nothing), KeyStatus::Missing);
+    assert_eq!(key_status(OPENAI, None, &nothing), KeyStatus::Checking);
+}
+
+#[test]
+fn wrong_settings_are_refused_in_the_ui() {
+    let Setup { backend, .. } = &Setup::new("settings-wrong");
+    backend.save_settings(&Settings::default()).unwrap();
+    // As the view does it: first the field, then the backend.
+    let type_in = |field: Field, text: &str| {
+        let (mut settings, mut preferences) = (backend.settings().unwrap(), Preferences::default());
+        field.edit(text, &mut settings, &mut preferences)?;
+        backend.save_settings(&settings)
+    };
+
+    for (field, text, reason) in [
+        (Field::CommandTimeout, "0", "at least 1 second"),
+        (Field::CommandTimeout, "soon", "\"soon\" is not a number"),
+        (Field::OutputLimit, "0", "at least 1 byte"),
+        (Field::OutputLimit, "-5", "not a number that fits"),
+        (Field::Endpoint, "localhost:8000", "must start with http"),
+        (Field::Shell, "C:/nowhere/bash.exe", "there is no program at C:/nowhere/bash.exe"),
+        (Field::TextSize, "40", "from 12 to 20"),
+        (Field::TextSize, "NaN", "from 12 to 20"),
+    ] {
+        let refused = type_in(field, text).unwrap_err().to_string();
+        assert!(refused.contains(reason), "{field:?} {text}: {refused}");
+    }
+    assert_eq!(backend.settings().unwrap(), Settings::default(), "the old values stay");
+
+    type_in(Field::CommandTimeout, " 300 ").unwrap();
+    type_in(Field::Endpoint, "http://localhost:8000/v1").unwrap();
+    let settings = backend.settings().unwrap();
+    assert_eq!(settings.command_timeout_s, 300);
+    assert_eq!(Field::Endpoint.text(&settings, &Preferences::default()), "http://localhost:8000/v1");
+
+    type_in(Field::Endpoint, "").unwrap();
+    assert_eq!(backend.settings().unwrap().endpoint, None, "empty means none");
+}
+
+#[test]
+fn a_field_is_the_index_of_its_input() {
+    for (index, field) in Field::ALL.into_iter().enumerate() {
+        assert_eq!(field as usize, index);
+    }
+}
+
+#[test]
+fn settings_search_finds_rows() {
+    let search = Search::new(" shell ");
+    assert_eq!(search.pages(), [Page::Agent]);
+    let found: Vec<_> = Page::Agent.rows().into_iter().filter(|row| search.finds(row)).collect();
+    assert_eq!(found, [SHELL]);
+
+    assert_eq!(Search::new("BASH").pages(), [Page::Agent], "other words find it too");
+    assert_eq!(Search::new("nothing has this").pages(), []);
+
+    let everything = Search::default();
+    assert_eq!(everything.pages(), Page::ALL);
+    assert!(!everything.finds(&SHELL), "without a search nothing is highlighted");
+}
+
+#[test]
+fn storage_counts_all_files() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir(home.path().join("outputs")).unwrap();
+    std::fs::write(home.path().join("session.json"), [0; 1000]).unwrap();
+    std::fs::write(home.path().join("outputs/1.txt"), [0; 2000]).unwrap();
+
+    let storage = Storage::of(home.path());
+
+    assert_eq!(storage, Storage { files: 2, bytes: 3000 });
+    assert_eq!(storage.size(), "3 KB");
+    assert_eq!(Storage { files: 1, bytes: 38 * 1024 * 1024 }.size(), "38 MB");
+}

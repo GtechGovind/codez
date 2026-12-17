@@ -1,0 +1,35 @@
+// No console window beside the app in a release build.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::{env, path::PathBuf};
+
+use anyhow::Result;
+use codez_app::{
+    actions,
+    app::AppState,
+    assets::{self, AppAssets},
+    bridge::Bridge,
+    theme, workspace,
+};
+use codez_backend::{Backend, keys::Keys};
+
+fn main() -> Result<()> {
+    let tokio = tokio::runtime::Runtime::new()?;
+    // CODEZ_HOME is for trying the app with other data. It then uses other keys too.
+    let (home, keys) = match env::var_os("CODEZ_HOME") {
+        Some(home) => (PathBuf::from(home), "codez-try"),
+        None => (Backend::default_home()?, "codez"),
+    };
+    let backend = Backend::new(&home, Keys::new(keys));
+    let bridge = Bridge::new(backend, tokio.handle().clone());
+
+    gpui_kit::application().with_assets(AppAssets).run(move |cx| {
+        gpui_kit::init(cx);
+        assets::load_fonts(cx);
+        actions::bind_keys(cx);
+        let app = AppState::start(home, bridge, cx);
+        theme::apply(&app.read(cx).preferences.clone(), cx);
+        workspace::open_window(app, cx);
+    });
+    Ok(())
+}
