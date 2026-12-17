@@ -503,8 +503,9 @@ fn shield() -> Div {
     div().absolute().inset_0().occlude()
 }
 
-/// A page that comes in the place of another one fades in. `id` tells the pages apart.
-fn fade_in(id: &'static str, page: impl IntoElement) -> AnyElement {
+/// A page that comes in the place of another one fades in. `id` tells the pages apart. The sheet below it
+/// must not fade, else the whole window blinks.
+pub fn fade_in(id: &'static str, page: impl IntoElement) -> AnyElement {
     let page = div().size_full().child(page);
     page.with_animation(id, motion::quick(), |page, t| page.opacity(t)).into_any_element()
 }
@@ -535,11 +536,12 @@ impl Render for Workspace {
         let screen = match route {
             Route::Onboarding => {
                 let gap = if title_bar::is_compact(window) { top.scroll_gap() } else { px(0.0) };
-                let page = sheet(cx).size_full().pt(gap).child(self.onboarding.clone());
-                let screen = div().size_full().px(px(GAP)).pt(top.sheet_gap()).pb(px(GAP)).child(page);
-                fade_in("onboarding", screen)
+                let page =
+                    sheet(cx).size_full().pt(gap).child(fade_in("onboarding", self.onboarding.clone()));
+                let screen = div().size_full().px(px(GAP)).pt(top.sheet_gap()).pb(px(GAP));
+                screen.child(page).into_any_element()
             }
-            Route::Settings => fade_in("settings", self.settings.clone()),
+            Route::Settings => self.settings.clone().into_any_element(),
             _ => self.main_screen(slide, window, cx),
         };
         // On a Mac the menu button lies on the page, beside the window buttons.

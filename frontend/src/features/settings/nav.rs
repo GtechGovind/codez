@@ -16,7 +16,7 @@ use crate::{
     theme::{TextStyles, colors, tokens::tile},
     title_bar::WindowTop,
     ui::{self, IconName, color_tile, icon, round_button, title},
-    workspace::{GAP, SIDEBAR_WIDTH},
+    workspace::{GAP, SIDEBAR_WIDTH, fade_in},
 };
 
 impl SettingsView {
@@ -49,7 +49,12 @@ impl SettingsView {
             .child(self.search_field(cx))
             .child(list);
         // The gap is outside of what scrolls.
-        div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap()).child(nav)
+        div()
+            .flex_none()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .pt(top.sidebar_gap())
+            .child(fade_in("settings-nav", nav))
     }
 
     /// For a narrow window: no list of pages, so that the sheet has room.

@@ -11,7 +11,6 @@ use gpui_kit::{
     component::{
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement,
-        tooltip::Tooltip,
     },
     div, list,
     prelude::*,
@@ -170,7 +169,7 @@ impl TranscriptView {
             false => "The AI sees exactly this on its next turn. Changes you save in the file show here.",
         };
         let close = ui::round_button("close-transcript", IconName::Close, cx)
-            .tooltip(|window, cx| Tooltip::new("Back to the session (Esc)").build(window, cx))
+            .tooltip(ui::tooltip("Back to the session (Esc)"))
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
             }));

@@ -5,10 +5,7 @@ pub mod state;
 use gpui_kit::{
     App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, ScrollHandle,
     SharedString, Stateful, Window,
-    component::{
-        input::{Input, InputEvent, InputState},
-        tooltip::Tooltip,
-    },
+    component::input::{Input, InputEvent, InputState},
     div,
     prelude::*,
     px,
@@ -19,7 +16,7 @@ use crate::{
     features::session::controls::{close_later, effort_slider, menu_card},
     models::{self, Effort},
     theme::{TextStyles, colors, motion, radius},
-    ui::{IconName, icon},
+    ui::{self, IconName, icon},
 };
 use state::{Access, Choice, choices, highlighted};
 
@@ -217,7 +214,7 @@ fn row(
         .child(name)
         .children(note.map(|(note, color)| div().flex_none().text_caption().text_color(color).child(note)))
         .when(choice.is_current, |row| row.child(icon(IconName::Check, 15.0, label)))
-        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .tooltip(ui::tooltip(tooltip.clone()))
         .on_click(cx.listener(move |picker, _, _, cx| picker.choose(&choice, picker.effort(cx), cx)))
 }
 

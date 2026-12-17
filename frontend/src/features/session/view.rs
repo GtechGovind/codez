@@ -9,7 +9,7 @@ use std::{
 
 use gpui_kit::{
     AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, SharedString, Window,
-    component::{scroll::ScrollableElement, text::TextViewState, tooltip::Tooltip},
+    component::{scroll::ScrollableElement, text::TextViewState},
     div, linear_color_stop, linear_gradient, list,
     prelude::*,
     px,
@@ -196,9 +196,7 @@ impl SessionPage {
             let groups = folders_by_age(&app.sessions);
             let order = groups.iter().position(|group| *group == folder).unwrap_or(groups.len());
             let path = SharedString::from(folder.display().to_string());
-            letter_tile(&name, order, 20.0)
-                .id("folder")
-                .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+            letter_tile(&name, order, 20.0).id("folder").tooltip(ui::tooltip(path.clone()))
         });
         let menu = app.current.clone().map(|id| {
             let app = self.app.clone();
@@ -206,7 +204,7 @@ impl SessionPage {
                 app.update(cx, |app, cx| app.open_popup(SessionPopup::Menu { id: id.clone(), place }, cx));
             })
             .ml(px(-5.0))
-            .tooltip(|window, cx| Tooltip::new("Rename, pin, archive and more").build(window, cx))
+            .tooltip(ui::tooltip("Rename, pin, archive and more"))
         });
         let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
         let title =
@@ -234,9 +232,7 @@ impl SessionPage {
             false => (IconName::PanelRight, colors(cx).secondary),
         };
         icon_button("output-pane", icon(name, 17.0, color), cx)
-            .tooltip(|window, cx| {
-                Tooltip::new(format!("Terminal and files ({MAIN_KEY}{KEY_GAP}J)")).build(window, cx)
-            })
+            .tooltip(ui::tooltip(format!("Terminal and files ({MAIN_KEY}{KEY_GAP}J)")))
             .on_click(cx.listener(|page, _, _, cx| {
                 page.app.update(cx, |app, cx| app.run(UserAction::ToggleOutputPane, cx));
             }))
@@ -297,7 +293,7 @@ impl SessionPage {
             .when(news.is_some(), |button| button.px(px(12.0)))
             .child(icon(IconName::ArrowDown, 16.0, colors.ink))
             .children(news)
-            .tooltip(|window, cx| Tooltip::new("Jump to latest").build(window, cx))
+            .tooltip(ui::tooltip("Jump to latest"))
             .on_click(cx.listener(|page, _, _, cx| {
                 if let Some(chat) = page.chat() {
                     chat.go_to_end();

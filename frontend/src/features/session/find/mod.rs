@@ -7,10 +7,7 @@ pub use page::Find;
 
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Focusable, IntoElement, Render, Window,
-    component::{
-        input::{Input, InputEvent, InputState},
-        tooltip::Tooltip,
-    },
+    component::input::{Input, InputEvent, InputState},
     div,
     prelude::*,
     px,
@@ -19,7 +16,7 @@ use gpui_kit::{
 use crate::{
     actions::{Run, UserAction},
     theme::{TextStyles, colors, radius, tokens::low_shadow},
-    ui::{IconName, icon, round_button},
+    ui::{self, IconName, icon, round_button},
 };
 
 pub enum FindEvent {
@@ -87,7 +84,7 @@ impl FindBar {
     ) -> impl IntoElement + use<> {
         round_button(tooltip, name, cx)
             .size(px(28.0))
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            .tooltip(ui::tooltip(tooltip))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
     }
 }

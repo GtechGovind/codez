@@ -15,7 +15,7 @@ use std::{
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
     AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, ScrollHandle,
-    SharedString, Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px, white,
+    SharedString, Stateful, Window, div, prelude::*, px, white,
 };
 
 use crate::{
@@ -119,9 +119,7 @@ impl Sidebar {
 
     fn header(&self, cx: &App) -> Div {
         let button = |id, icon, about: &'static str, action| {
-            ui::round_button(id, icon, cx)
-                .tooltip(move |window, cx| Tooltip::new(about).build(window, cx))
-                .on_click(self.run(action))
+            ui::round_button(id, icon, cx).tooltip(ui::tooltip(about)).on_click(self.run(action))
         };
         let new_session = button("new-session", IconName::SquarePen, "New session", UserAction::NewSession);
         let fold = button("fold", IconName::PanelLeft, "Hide sidebar", UserAction::ToggleSidebar);
@@ -290,7 +288,7 @@ impl Sidebar {
     /// Settings, and what today cost.
     fn bottom(&self, clock: Clock, cx: &Context<Self>) -> Div {
         let settings = ui::round_button("settings", IconName::Tune, cx)
-            .tooltip(|window, cx| Tooltip::new("Settings").build(window, cx))
+            .tooltip(ui::tooltip("Settings"))
             .on_click(self.run(UserAction::OpenSettings));
         div()
             .flex()
@@ -465,7 +463,7 @@ fn add_button(cx: &App) -> Stateful<Div> {
         .mr(px(-4.0))
         .invisible()
         .group_hover("row", |button| button.visible())
-        .tooltip(|window, cx| Tooltip::new("New session here").build(window, cx))
+        .tooltip(ui::tooltip("New session here"))
 }
 
 impl Render for Sidebar {

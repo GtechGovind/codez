@@ -5,10 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui_kit::{
     Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle,
     SharedString, Stateful, Window, anchored,
-    component::{
-        input::{Input, InputEvent, InputState},
-        tooltip::Tooltip,
-    },
+    component::input::{Input, InputEvent, InputState},
     deferred, div, hsla,
     prelude::*,
     px, relative, white,
@@ -25,7 +22,7 @@ use crate::{
         TextStyles, colors, motion, radius,
         tokens::{high_shadow, ring, scaled, shadow, text_size, tile},
     },
-    ui::{IconName, color_tile, icon, letter_tile, round_button, title},
+    ui::{self, IconName, color_tile, icon, letter_tile, round_button, title},
 };
 
 const WIDTH: f32 = 760.0;
@@ -188,7 +185,7 @@ impl Home {
                     .hover(move |tab| tab.bg(hovered))
                     .active(move |tab| tab.bg(pressed)),
             })
-            .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+            .tooltip(ui::tooltip(path.clone()))
             .on_click(cx.listener(move |home, _, _, cx| home.use_folder(chosen.clone(), cx)))
             .child(letter_tile(&name, self.order(&folder.path, cx), 24.0))
             .child(div().min_w_0().truncate().child(name))
@@ -350,11 +347,10 @@ pub fn folders(groups: &[FolderGroup], current: Option<&Path>) -> Vec<Folder> {
 
 /// `+`, while there are no more folders than tabs.
 fn choose_button(cx: &App) -> Stateful<Div> {
-    round_button("choose-folder", IconName::Plus, cx).size(px(TAB_HEIGHT)).tooltip(|window, cx| {
-        let keys = shortcut_of(UserAction::OpenFolder).map(|shortcut| shortcut.keys.join(KEY_GAP));
-        let keys = keys.map(|keys| format!(" ({keys})")).unwrap_or_default();
-        Tooltip::new(format!("Choose another folder{keys}")).build(window, cx)
-    })
+    let keys = shortcut_of(UserAction::OpenFolder).map(|shortcut| shortcut.keys.join(KEY_GAP));
+    let keys = keys.map(|keys| format!(" ({keys})")).unwrap_or_default();
+    let about = format!("Choose another folder{keys}");
+    round_button("choose-folder", IconName::Plus, cx).size(px(TAB_HEIGHT)).tooltip(ui::tooltip(about))
 }
 
 fn wide_button(id: &'static str, cx: &App) -> Stateful<Div> {
