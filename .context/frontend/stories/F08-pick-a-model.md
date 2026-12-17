@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to switch model from the composer in two clicks, **so that** I can use the right model for each task.
 
-**Design:** canvas boards "Model picker"
+**Design:** [model picker](../design/model-picker.png)
 
 **GPUI:** GPUI Kit `Popover` with an `Input` filter and a list; Ctrl M opens it.
 

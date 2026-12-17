@@ -2,7 +2,7 @@
 
 **As a** user, **I want** Ctrl K to reach every session and action, **so that** I never have to hunt for a button.
 
-**Design:** canvas boards "Ctrl K", "Keyboard shortcuts"
+**Design:** [search and actions](../design/search-and-actions.png), [settings](../design/settings.png)
 
 **GPUI:** GPUI actions and `KeyBinding`s; the palette is a modal layer with an input and a list.
 

@@ -1,5 +1,4 @@
-# Tests Codez on Windows and builds the Windows app. The Mac and Linux apps are built on a Mac with the files in
-# scripts/. Windows needs a compiler for its graphics that only runs on Windows.
+# Tests Codez on Windows, builds the installer, and tries it.
 name: Windows
 
 on:
@@ -8,11 +7,15 @@ on:
     branches: [main]
     tags: ["v*"]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
-  contents: read
+  contents: write # to put the installer on the release of a tag
 
 jobs:
-  windows:
+  build:
     runs-on: windows-2025
     timeout-minutes: 90
     steps:
@@ -45,3 +48,9 @@ jobs:
           name: windows
           path: dist/*-Setup.exe
           if-no-files-found: error
+      - name: Put it on the release
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: scripts/attach.sh "$GITHUB_REF_NAME" dist/*-Setup.exe
+        env:
+          GH_TOKEN: ${{ github.token }}

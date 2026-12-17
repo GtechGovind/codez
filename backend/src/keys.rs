@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
-use anyhow::{Context, Result};
-use keyring::{Entry, Error};
+use anyhow::{Context, Result, bail};
+use keyring_core::{Entry, Error};
 
 #[derive(Clone)]
 pub struct Keys {
@@ -21,17 +21,18 @@ impl Keys {
         Self { service: service.into(), read: Arc::default() }
     }
 
-    /// `None` if no key is saved for this provider.
+    /// `None` if no key is saved for this provider, or if this computer has no credential store. Then a key
+    /// can still come from a variable.
     pub fn get(&self, provider: &str) -> Result<Option<String>> {
         if let Some(key) = self.read().get(provider) {
             return Ok(Some(key.clone()));
         }
-        match self.entry(provider)?.get_password() {
+        match self.entry(provider).and_then(|entry| entry.get_password()) {
             Ok(key) => {
                 self.read().insert(provider.into(), key.clone());
                 Ok(Some(key))
             }
-            Err(Error::NoEntry) => Ok(None),
+            Err(Error::NoEntry | Error::NoDefaultStore) => Ok(None),
             Err(error) => Err(error).context("could not read the API key"),
         }
     }
@@ -39,10 +40,9 @@ impl Keys {
     /// Whether a key is saved. A Mac never asks for the password here, because the key is not read.
     #[cfg(target_os = "macos")]
     pub fn has(&self, provider: &str) -> Result<bool> {
-        // The first call opens the store. If that fails, the search says so.
-        let _ = Entry::store_status();
+        open_store();
         let place = HashMap::from([("service", self.service.as_str()), ("user", provider)]);
-        let found = keyring_core::Entry::search(&place).context("could not look for the API key")?;
+        let found = Entry::search(&place).context("could not look for the API key")?;
         Ok(!found.is_empty())
     }
 
@@ -53,12 +53,17 @@ impl Keys {
 
     pub fn set(&self, provider: &str, key: &str) -> Result<()> {
         self.read().remove(provider);
-        self.entry(provider)?.set_password(key).context("could not save the API key")
+        match self.entry(provider).and_then(|entry| entry.set_password(key)) {
+            Err(Error::NoDefaultStore) => bail!(
+                "this computer has no credential store. Start GNOME Keyring or KWallet, or set the key as a variable"
+            ),
+            result => result.context("could not save the API key"),
+        }
     }
 
     pub fn delete(&self, provider: &str) -> Result<()> {
         self.read().remove(provider);
-        match self.entry(provider)?.delete_credential() {
+        match self.entry(provider).and_then(|entry| entry.delete_credential()) {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(error) => Err(error).context("could not delete the API key"),
         }
@@ -68,7 +73,13 @@ impl Keys {
         self.read.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn entry(&self, provider: &str) -> Result<Entry> {
-        Entry::new(&self.service, provider).context("could not open the credential store")
+    fn entry(&self, provider: &str) -> keyring_core::Result<Entry> {
+        open_store();
+        Entry::new(&self.service, provider)
     }
+}
+
+/// The first call opens the store of the system. If that fails, every use of it says `NoDefaultStore`.
+fn open_store() {
+    let _ = keyring::Entry::store_status();
 }

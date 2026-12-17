@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to fix, trim or remove what the AI sees, even in very long sessions, **so that** the AI works from the right context.
 
-**Design:** canvas boards "Edit transcript"
+**Design:** [transcript](../design/transcript.png)
 
 **GPUI:** Variable-height virtual `list()`: only rows on screen are drawn, so 3,000 messages stay smooth.
 

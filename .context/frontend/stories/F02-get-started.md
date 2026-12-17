@@ -2,7 +2,7 @@
 
 **As a** new user, **I want** to connect a model and pick a folder in three simple steps, **so that** I see a real result in my first minute.
 
-**Design:** canvas boards "1 · Welcome", "2 · Connect a model", "3 · Pick a folder, first task"
+**Design:** [start 1 welcome](../design/start-1-welcome.png), [start 2 model](../design/start-2-model.png), [start 3 folder](../design/start-3-folder.png)
 
 **GPUI:** Three views in one window. GPUI Kit `Input` for the key, the folder dialog of the system via `cx.prompt_for_paths`.
 

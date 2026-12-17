@@ -1,14 +1,17 @@
 //! Story F11: change settings.
 
+mod support;
+
 use codez_app::{
     features::settings::state::{Field, KeyStatus, Page, SHELL, Search, Storage, key_status},
     models::{ANTHROPIC, OPENAI},
     preferences::Preferences,
 };
 use codez_backend::{Backend, domain::Settings, keys::Keys};
+use support::test_keys;
 use tempfile::TempDir;
 
-/// A backend with its own folder and its own name in the credential store.
+/// A backend with its own folder and its own keys.
 struct Setup {
     _home: TempDir,
     backend: Backend,
@@ -18,14 +21,8 @@ struct Setup {
 impl Setup {
     fn new(name: &str) -> Self {
         let home = tempfile::tempdir().unwrap();
-        let keys = Keys::new(&format!("codez-test-{name}-{}", std::process::id()));
+        let keys = test_keys(name);
         Self { backend: Backend::new(home.path(), keys.clone()), keys, _home: home }
-    }
-}
-
-impl Drop for Setup {
-    fn drop(&mut self) {
-        self.backend.delete_api_key(ANTHROPIC.key_model).ok();
     }
 }
 

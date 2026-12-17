@@ -1,5 +1,7 @@
 //! Story F2: get started in three steps.
 
+mod support;
+
 use std::{fs, path::Path};
 
 use codez_app::{
@@ -9,18 +11,15 @@ use codez_app::{
     models::{ANTHROPIC, GEMINI, OLLAMA, OPENAI},
     preferences::Preferences,
 };
-use codez_backend::{Backend, keys::Keys};
+use codez_backend::Backend;
+use support::test_keys;
 use tempfile::tempdir;
 use tokio::runtime::Runtime;
-
-fn test_keys() -> Keys {
-    Keys::new(&format!("codez-test-onboarding-{}", std::process::id()))
-}
 
 /// The screen the app starts with.
 fn first_route(home: &Path) -> Route {
     let tokio = Runtime::new().unwrap();
-    let bridge = Bridge::new(Backend::new(home, test_keys()), tokio.handle().clone());
+    let bridge = Bridge::new(Backend::new(home, test_keys("onboarding")), tokio.handle().clone());
     AppState::new(home.into(), bridge).route
 }
 
@@ -41,7 +40,7 @@ fn later_runs_skip_welcome() {
 #[test]
 fn a_wrong_key_is_not_saved() {
     let home = tempdir().unwrap();
-    let backend = Backend::new(home.path(), test_keys());
+    let backend = Backend::new(home.path(), test_keys("onboarding"));
 
     for empty in ["", "  \n"] {
         let error = key_to_save(ANTHROPIC, empty, false).unwrap_err();

@@ -5,7 +5,7 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
-## [0.0.1] - 2026-12-17
+## [0.0.1] - 2026-12-18
 
 The first release.
 
@@ -21,7 +21,7 @@ The first release.
 - A context ring, and a transcript page that shows exactly what the model gets. You and the AI can edit it.
 - A usage page with cost, tokens, cache share and commands, by day and by model.
 - A command palette on <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>, and light and dark themes.
-- Installers for macOS, Windows, and Linux (`.deb` and `.tar.gz`).
+- Installers for macOS, Windows, and Linux (`.deb` and `.tar.gz`), and one line that installs on macOS and Linux.
 
 [Unreleased]: https://github.com/GtechGovind/codez/compare/v0.0.1...HEAD
 [0.0.1]: https://github.com/GtechGovind/codez/releases/tag/v0.0.1

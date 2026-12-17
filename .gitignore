@@ -11,3 +11,6 @@
 *.pem
 *.key
 /.codez
+
+# Folders of coding tools
+/.claude

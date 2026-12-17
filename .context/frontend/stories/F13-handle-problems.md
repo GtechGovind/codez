@@ -2,7 +2,7 @@
 
 **As a** user, **I want** every empty, loading and error state to tell me the next step, **so that** I am never stuck.
 
-**Design:** canvas boards "Empty, loading and problem states", "Menus, dialogs, notifications"
+**Design:** [no model](../design/no-model.png), [error](../design/error.png)
 
 **GPUI:** Plain views; GPUI Kit `Dialog` and notifications for confirmations and toasts.
 

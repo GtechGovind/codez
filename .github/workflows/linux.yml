@@ -1,0 +1,35 @@
+# Tests Codez on Linux and builds the .deb and the .tar.gz, in the same container as on any other computer.
+name: Linux
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # to put the installer on the release of a tag
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test and build
+        run: TEST=1 scripts/linux-app.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux
+          path: target/linux/Codez-*
+          if-no-files-found: error
+      - name: Put it on the release
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: scripts/attach.sh "$GITHUB_REF_NAME" target/linux/Codez-*
+        env:
+          GH_TOKEN: ${{ github.token }}

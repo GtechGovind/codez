@@ -2,7 +2,7 @@
 
 **As a** user, **I want** Codez to open in a calm, fast window that follows my light or dark setting, **so that** it feels like a native app from the first second.
 
-**Design:** canvas boards "Design system", "Home", "Dark mode"
+**Design:** [home](../design/home.png), [running dark](../design/running-dark.png)
 
 **GPUI:** App shell with `gpui` and GPUI Kit (the GPUI version GPUI Kit pins). One `Theme` global holds the design tokens. Schibsted Grotesk and JetBrains Mono are embedded.
 

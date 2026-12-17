@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to rename, pin, duplicate, archive and delete sessions, **so that** a long list stays tidy.
 
-**Design:** canvas boards "Menus, dialogs, notifications"
+**Design:** [session menu](../design/session-menu.png), [delete session](../design/delete-session.png)
 
 **GPUI:** One menu for right-click and the ⋯ button, drawn over the window; inline rename `Input`.
 

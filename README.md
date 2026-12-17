@@ -4,35 +4,47 @@
 
 # Codez
 
-**A fast desktop coding agent, written in Rust. Your keys, your models, your machine.**
+### The coding agent that respects your context, your wallet and your machine.
+
+Native Rust. GPU-rendered. One tool. Any model. **908 tokens of overhead.**
 
 [![Release](https://img.shields.io/github/v/release/GtechGovind/codez)](https://github.com/GtechGovind/codez/releases/latest)
+[![macOS](https://github.com/GtechGovind/codez/actions/workflows/macos.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/macos.yml)
 [![Windows](https://github.com/GtechGovind/codez/actions/workflows/windows.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/windows.yml)
+[![Linux](https://github.com/GtechGovind/codez/actions/workflows/linux.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/linux.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[Download](#install) · [Numbers](#the-numbers) · [How it works](#how-it-works) · [Build it](#build-it-yourself)
+```bash
+curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash
+```
+
+**macOS and Linux in one line, or [download the installer](https://github.com/GtechGovind/codez/releases/latest) for macOS, Windows or Linux**
+
+[Website](https://gtechgovind.github.io/codez/) · [Wiki](https://github.com/GtechGovind/codez/wiki) · [Discussions](https://github.com/GtechGovind/codez/discussions) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/session-dark.png">
-  <img src="docs/images/session-light.png" alt="A session in Codez: the chat on the left, the terminal with its commands on the right">
-</picture>
+![Codez gets the task to run the tests, runs them in its terminal, and explains the result](docs/images/demo.gif)
 
-Give Codez a folder and a task. It reads, writes, builds and tests with `bash` until the task is done, and you
-watch every command as it runs. There is no account and no server of ours in between: Codez talks straight to the
-AI provider you choose, or to a model on your own computer.
+**Describe the task. Watch it ship.** Codez explores your code, writes the change, runs your build and your tests, reads
+the errors and fixes them, in one autonomous loop. Every command streams live into a terminal beside the chat, so you
+always see exactly what happens.
 
 ## Why Codez
 
-- **You are in control.** Your own API keys, kept in the credential store of your system. Every session is plain
-  JSON in your home folder, and you or the AI can edit what the model sees.
-- **Little context.** One tool and a short prompt: 908 tokens before your message. The rest of the window is yours.
-- **Low cost.** The conversation is cached at the provider, long output is cut before it reaches the model, and the
-  cost of each session is always on screen.
-- **Fast.** A native window in Rust, drawn on the GPU. No browser inside.
-- **Any model.** Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, local models with Ollama, or your own
-  endpoint. Switch in the middle of a session, and choose how much the model thinks.
+| | |
+|---|---|
+| **🪶 A featherweight context** | The whole system prompt and tool schema are 908 tokens. More than 99.9% of a 1M window is left for your code. |
+| **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live cost for every session, day and model. |
+| **⚡ Native speed** | Pure Rust, rendered on the GPU. No Electron, no browser engine. The agent loop adds 2.7 ms to a turn. |
+| **🔓 Zero lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. |
+| **🔐 Local first** | No account, no middleman. Requests go straight to your provider, keys stay in your system's credential store, and sessions are plain JSON on your disk. |
+| **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
+| **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 40 KB that matter, and the full log is one click away. |
+
+**And it can be free.** Point Codez at a local model with Ollama, and your code never leaves your computer.
+
+![Codez in its dark theme: the chat on the left, the terminal on the right](docs/images/session-dark.png)
 
 ## The numbers
 
@@ -44,7 +56,7 @@ Measured on 17 December 2026 with version 0.0.1 on a Mac with an M5 processor an
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
 | A command that prints 100 MB | **40 KB** reach the model. All of it stays in a file |
 | Memory with the app open | **288 MB** |
-| Download | **@MAC@** on a Mac, **@WIN@** on Windows, **@LINUX@** on Linux |
+| Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
 | Automatic tests | **231**, none needs a key or costs money |
 
 ### What a task costs
@@ -71,9 +83,9 @@ macOS reports for the running app.
 
 </details>
 
-## What it can do
+## Made for flow
 
-- **Live terminal.** Each command is a card with its time and output. Fold it, copy it, or read the files it wrote.
+- **Live terminal.** Follow builds and tests as they run. Each command is a card with its time and output. Fold it, copy it, or read the files it wrote.
 - **Rich answers.** Markdown, code in colours, diffs, Mermaid diagrams, and pictures from the project or the web.
 - **Sessions by folder.** Rename, pin, duplicate, archive, search, and copy as Markdown. Several can work at once.
 - **Context you can see.** A ring shows how full it is. The transcript page shows exactly what the model gets.
@@ -88,23 +100,29 @@ macOS reports for the running app.
 
 ## Install
 
-Get the installer from the [latest release](https://github.com/GtechGovind/codez/releases/latest).
+On a Mac or on Linux, one line does it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash
+```
+
+Or get the installer from the [latest release](https://github.com/GtechGovind/codez/releases/latest).
 
 | System | File | Needs |
 |---|---|---|
 | macOS | `Codez-…-macos-arm64.dmg` | macOS 12 or newer, Apple silicon |
 | Windows | `Codez-…-windows-x86_64-Setup.exe` | [Git for Windows](https://git-scm.com/download/win) |
-| Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 22.04, Debian 12 or newer, Vulkan |
-| Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, Vulkan |
+| Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 24.04, Debian 13 or newer, Vulkan |
+| Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, a current Vulkan driver |
 
-The first start takes one extra click:
+The first start of a downloaded installer takes one extra click:
 
 - **macOS:** open Codez once, then choose **Open Anyway** in System Settings, under Privacy & Security.
 - **Windows:** choose **More info**, then **Run anyway**.
 
 `SHA256SUMS.txt` in the release has the checksum of each file.
 
-Then start Codez, add the key of a provider or choose Ollama, and pick a folder.
+Then add the key of a provider or choose Ollama, pick a folder, and give Codez its first task. That is the whole setup.
 
 ## How it works
 
@@ -117,7 +135,7 @@ flowchart LR
     AI -->|answer| You
 ```
 
-One loop and one tool:
+Radically simple by design. One loop and one tool, in a backend of about 2,600 lines that you can read in an evening:
 
 1. The transcript goes to the model, and the reply streams in.
 2. If the reply asks for commands, Codez runs them in your folder and adds the output to the transcript.
@@ -156,6 +174,8 @@ cargo test --workspace               # needs no key and costs nothing
 | Linux, on any computer with Docker | `scripts/linux-app.sh` |
 | Windows | [`windows.yml`](.github/workflows/windows.yml) shows the steps |
 
+GitHub builds and tests all three for every pull request, and puts the installers on the release of a tag.
+
 There is also a small chat for the terminal. It takes the key from a variable such as `OPENAI_API_KEY`:
 
 ```bash
@@ -182,11 +202,20 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 | [`frontend/`](frontend) | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
 | [`.context/`](.context/README.md) | The domain model, the architecture, and a story with its tests for every feature |
 | [`scripts/`](scripts) | The installers |
+| [`.github/workflows/`](.github/workflows) | Tests and builds for macOS, Linux and Windows |
 
-Start with the [architecture](.context/frontend/architecture.md). Before a pull request, run
-`cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+Pull requests are welcome, small ones too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, and the
+[architecture](.context/frontend/architecture.md) how the parts fit together.
 
 ## License
 
 [MIT](LICENSE). The fonts in `frontend/assets/fonts/` are under the SIL Open Font License, with their license files
 next to them.
+
+---
+
+<div align="center">
+
+**Give it a task you have been putting off.** [Download Codez](https://github.com/GtechGovind/codez/releases/latest), and if it helps you, leave a ⭐.
+
+</div>

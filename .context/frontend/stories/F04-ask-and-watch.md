@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to type a task and watch the agent think, write and run commands live, **so that** I always know what it is doing.
 
-**Design:** canvas boards "Home", "Thinking and streaming", "Command running"
+**Design:** [home](../design/home.png), [writing](../design/writing.png), [running](../design/running.png)
 
 **GPUI:** GPUI Kit multi-line `Input`; GPUI Kit Markdown for replies; backend events reach the view through `cx.spawn`, never blocking the UI thread.
 

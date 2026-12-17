@@ -2,7 +2,7 @@
 
 **As a** user, **I want** simple, grouped settings with a clear sidebar, **so that** I can set up keys, the agent and the look without reading docs.
 
-**Design:** canvas boards "Settings", "Settings, more"
+**Design:** [settings](../design/settings.png)
 
 **GPUI:** GPUI Kit `Switch`, toggle group, `Select`, `Input`, `Table`; settings sidebar with flat icon tiles.
 
