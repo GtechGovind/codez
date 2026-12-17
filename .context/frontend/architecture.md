@@ -68,7 +68,8 @@ Codez/
    │  │  ├─ table.rs          rows with columns, for usage and prices
    │  │  ├─ thread.rs         the line of a folder, and the ring around the open session
    │  │  ├─ title.rs          large titles, whose letters stand closer
-   │  │  └─ toast.rs
+   │  │  ├─ toast.rs
+   │  │  └─ tooltip.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
    │  ├─ title_bar.rs         the top of the window on a Mac: room for its buttons, dragging F1
    │  ├─ features/
@@ -84,6 +85,7 @@ Codez/
    │  │  │  ├─ diagram.rs     Mermaid diagrams in the replies
    │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
+   │  │  │  ├─ thinking.rs    the star and the words while the AI thinks
    │  │  │  ├─ words.rs       texts and times
    │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
    │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
@@ -91,7 +93,7 @@ Codez/
    │  │  │  ├─ hints.rs       the short line about a command
    │  │  │  ├─ plain_words.rs, shell.rs   what a command did, read from the command
    │  │  │  └─ context/       ring, details popover, warning
-   │  │  ├─ output/           the side panel: state.rs (the terminal), text.rs, files.rs   F5
+   │  │  ├─ output/           the side panel: state.rs, cards.rs (the terminal), text.rs, files.rs   F5
    │  │  ├─ model_picker/                                                                  F8
    │  │  ├─ transcript/       for reading: list, search, filters. The file is edited in an editor   F9
    │  │  ├─ palette/          Ctrl K                                                       F10
