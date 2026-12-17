@@ -215,19 +215,20 @@ impl Composer {
         if texts.is_empty() {
             return None;
         }
-        let (fill, hovered, pressed) = (colors(cx).fill, colors(cx).line, colors(cx).off);
+        let (text_color, ink) = (colors(cx).secondary, colors(cx).ink);
+        let (hovered, pressed) = (colors(cx).fill, colors(cx).line);
         let chips = texts.into_iter().map(|text| {
             div()
                 .id(text)
                 .flex()
                 .items_center()
-                .h(px(32.0))
-                .px(px(14.0))
+                .h(px(26.0))
+                .px(px(10.0))
                 .rounded(radius::PILL)
-                .bg(fill)
-                .text_ui()
+                .text_size(scaled(13.0))
+                .text_color(text_color)
                 .cursor_pointer()
-                .hover(move |chip| chip.bg(hovered))
+                .hover(move |chip| chip.bg(hovered).text_color(ink))
                 .active(move |chip| chip.bg(pressed))
                 .child(text)
                 .on_click(cx.listener(move |composer, _, _, cx| {
@@ -235,7 +236,7 @@ impl Composer {
                     composer.app.update(cx, |_, cx| cx.emit(fill));
                 }))
         });
-        let chips = div().flex().flex_wrap().gap(px(8.0)).pb(px(11.0)).children(chips);
+        let chips = div().flex().flex_wrap().gap(px(4.0)).ml(px(5.0)).pb(px(8.0)).children(chips);
         Some(motion::rise(chips, shown))
     }
 

@@ -126,7 +126,7 @@ fn esc_stops_the_task() {
 }
 
 #[test]
-fn done_pill_shows_the_summary() {
+fn done_line_shows_the_summary() {
     let now = Instant::now();
     let mut session = opened(Vec::new());
     session.info.usage.cost_usd = Some(0.10);

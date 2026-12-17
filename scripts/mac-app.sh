@@ -13,6 +13,7 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' frontend/Cargo.toml | head -1)
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$target/release/codez" "$app/Contents/MacOS/codez"
+strip -x "$app/Contents/MacOS/codez"
 cp frontend/assets/icons/Codez.icns "$app/Contents/Resources/Codez.icns"
 sed "s/@VERSION@/$version/" scripts/Info.plist > "$app/Contents/Info.plist"
 plutil -lint -s "$app/Contents/Info.plist"

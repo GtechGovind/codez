@@ -1,4 +1,4 @@
-//! The check that draws itself, after a command and in the Done pill.
+//! The check that draws itself, after a command and in the Done line.
 
 use gpui_kit::{
     Animation, AnimationExt, App, Bounds, Div, ElementId, Hsla, PathBuilder, Pixels, Window, canvas, div,

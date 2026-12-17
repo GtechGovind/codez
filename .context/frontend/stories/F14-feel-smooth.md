@@ -9,7 +9,7 @@
 ## Acceptance criteria
 
 - **AC1** Four durations: quick 120 ms, standard 200 ms, gentle 320 ms, payoff spring 360 ms. Nothing blocks typing.
-- **AC2** Send becomes Stop, Thinking shimmer, streaming fade, spinner then check, context ring, Done pill, menus, working dot, toasts, new rows and the output pane move as on the Motion board.
+- **AC2** Send becomes Stop, Thinking shimmer, streaming fade, spinner then check, context ring, Done line, menus, working dot, toasts, new rows and the output pane move as on the Motion board.
 - **AC3** If animations are off in the system, every animation shows its end at once.
 - **AC4** Animations keep 60 fps on a normal laptop.
 - **AC5** What opens also closes with motion: menus, dialogs, the palette, the side panel, the sidebar, folders of the

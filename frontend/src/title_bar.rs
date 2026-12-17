@@ -96,7 +96,10 @@ pub fn is_compact(window: &Window) -> bool {
 }
 
 /// Moves the window buttons to their place above the sidebar at 1, or beside the header of the page at 0.
+/// Only a Mac has them.
+#[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
 pub fn place_buttons(sidebar: f32, window: &Window) {
+    #[cfg(target_os = "macos")]
     if WindowTop::of(window) == WindowTop::Buttons {
         window.set_traffic_light_position(buttons_place(sidebar));
     }

@@ -65,7 +65,7 @@ scale or rotate on a `div`**. SVGs can be rotated and scaled with `with_transfor
 | Streaming words fade in, caret blinks | Opacity per new chunk; caret on a repeating animation | Exact |
 | Spinner, then a check draws itself | Rotate the SVG; draw the check with `PathBuilder` up to t | Exact |
 | Context ring fills and turns amber past 80% | Animate the arc's end angle and colour | Exact |
-| Done pill pops in with a spring | No `div` scale | **Close**: rise 6 px and fade in with the spring curve; the check draws as above |
+| Done line pops in with a spring | No `div` scale | **Close**: rise 6 px and fade in with the spring curve; the check draws as above |
 | Menus grow from 96% to 100% | No `div` scale | **Close**: fade and rise 4 px |
 | Working dot breathes | Animate the shadow spread and alpha | Exact |
 | Toast slides up, new row slides in, output pane slides in | Animate offsets, height and opacity | Exact. The chat takes its last width at once, because a list measures all rows again when its width changes |
