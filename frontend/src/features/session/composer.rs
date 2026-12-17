@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use gpui_kit::{
-    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Pixels, Window,
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Pixels, SharedString, Window,
     component::input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     div,
     prelude::*,
@@ -101,6 +101,9 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if *event == AppEvent::FindInSession {
+            return;
+        }
         // The event can come before the news that another session is shown.
         self.follow_session(window, cx);
         if let AppEvent::FillComposer(text) = event {
@@ -170,6 +173,10 @@ impl Composer {
         self.set_text(&text, window, cx);
         self.recalled = next;
         cx.stop_propagation();
+    }
+
+    pub fn text(&self, cx: &App) -> SharedString {
+        self.input.read(cx).value()
     }
 
     pub(super) fn is_working(&self, cx: &App) -> bool {

@@ -67,7 +67,7 @@ impl Button {
         self
     }
 
-    /// Something behind the label, such as a LATER badge.
+    /// Something behind the label.
     pub fn suffix(mut self, suffix: impl IntoElement) -> Self {
         self.suffix = Some(suffix.into_any_element());
         self

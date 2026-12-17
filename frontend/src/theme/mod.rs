@@ -1,5 +1,6 @@
 //! The look of the app: one global [`Theme`], light or dark.
 
+mod code;
 pub mod motion;
 pub mod tokens;
 
@@ -27,6 +28,7 @@ pub fn apply(preferences: &Preferences, cx: &mut App) {
     let mode = if is_dark { component::ThemeMode::Dark } else { component::ThemeMode::Light };
     component::Theme::change(mode, None, cx);
     component::Theme::update(cx, |theme| style_controls(theme, &colors, preferences.text_size));
+    code::install(&colors, is_dark, cx);
     cx.set_global(Theme { colors, is_dark });
     cx.refresh_windows();
 }
@@ -81,4 +83,7 @@ fn style_controls(theme: &mut component::Theme, colors: &Colors, text_size: f32)
     theme.title_bar_border = colors.shell;
     theme.list_active = colors.fill;
     theme.list_hover = colors.fill;
+    theme.table_head = colors.fill;
+    theme.table_head_foreground = colors.ink;
+    theme.table_hover = colors.fill.opacity(0.5);
 }

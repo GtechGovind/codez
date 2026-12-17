@@ -21,12 +21,23 @@ pub enum UserAction {
     RenameSession,
     OpenSettings,
     ToggleSidebar,
+    FindInSession,
 }
 
 /// The one GPUI action: [`crate::app::AppState::run`] does what it asks for.
 #[derive(Debug, Clone, PartialEq, Action)]
 #[action(namespace = codez, no_json)]
 pub struct Run(pub UserAction);
+
+/// Moves through the chat. Not a [`Run`], because a text field may need the key itself.
+#[derive(Debug, Clone, PartialEq, Action)]
+#[action(namespace = codez, no_json)]
+pub enum ScrollChat {
+    PageUp,
+    PageDown,
+    Top,
+    Bottom,
+}
 
 // On a Mac it is in the menu, see `platform::mac_menu`.
 actions!(codez, [Quit]);
@@ -53,6 +64,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(UserAction::RenameSession, "Rename session", "f2", &["F2"]),
     shortcut(UserAction::OpenSettings, "Settings", "secondary-,", &[MAIN_KEY, ","]),
     shortcut(UserAction::ToggleSidebar, "Show or hide sidebar", "secondary-b", &[MAIN_KEY, "B"]),
+    shortcut(UserAction::FindInSession, "Find in this session", "secondary-f", &[MAIN_KEY, "F"]),
 ];
 
 const fn shortcut(
@@ -68,6 +80,13 @@ pub fn shortcut_of(action: UserAction) -> Option<&'static Shortcut> {
     SHORTCUTS.iter().find(|shortcut| shortcut.action == action)
 }
 
+const SCROLL_KEYS: [(&str, ScrollChat); 4] = [
+    ("pageup", ScrollChat::PageUp),
+    ("pagedown", ScrollChat::PageDown),
+    ("home", ScrollChat::Top),
+    ("end", ScrollChat::Bottom),
+];
+
 /// `None` as the context: the shortcuts work everywhere in the app. Text fields have their own
 /// bindings for some of these keys, so the same list is bound for them too.
 pub fn bind_keys(cx: &mut App) {
@@ -79,6 +98,11 @@ pub fn bind_keys(cx: &mut App) {
             // `load`, because only it knows what `secondary` is here.
             let binding = KeyBinding::load(shortcut.binding, action, context.clone(), false, None, cx);
             bindings.push(binding.expect("SHORTCUTS has only valid keys"));
+        }
+        // Where no chat takes the key, the text field still gets it.
+        for (key, action) in SCROLL_KEYS {
+            let binding = KeyBinding::load(key, Box::new(action), context.clone(), false, None, cx);
+            bindings.push(binding.expect("SCROLL_KEYS has only valid keys"));
         }
     }
     cx.bind_keys(bindings);

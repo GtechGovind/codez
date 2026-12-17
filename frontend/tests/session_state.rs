@@ -10,7 +10,9 @@ use codez_app::{
         words,
     },
 };
-use codez_backend::domain::{AssistantMessage, Event, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+use codez_backend::domain::{
+    AssistantMessage, Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage,
+};
 use serde_json::json;
 
 fn opened(messages: Vec<Message>) -> SessionState {
@@ -384,4 +386,61 @@ fn a_cut_output_says_so() {
 
     let similar = command_after(run("a", "cat x", "...[a] and [b]...\n[exit 0, 0.1s]"));
     assert_eq!(similar.cut(), None);
+}
+
+#[test]
+fn progress_shows_while_a_command_is_written() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, [text("I'll write it."), Event::WritingCommand { characters: 2_134 }], now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+    assert_eq!(words::writing_command(2_134), "Writing a command, 2.1k characters");
+    assert_eq!(words::writing_command(90), "Writing a command, 90 characters");
+}
+
+#[test]
+fn a_quiet_reply_shows_that_we_wait() {
+    let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(10)) else { return };
+    let mut session = started(earlier);
+    apply(&mut session, [text("First.")], earlier);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+    apply(&mut session, [text(" Second.")], Instant::now());
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1)]);
+    apply(&mut session, [usage(1, 0.01)], Instant::now());
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking], "the turn is over");
+}
+
+fn reopened(messages: Vec<Message>, last_task: TaskEnd) -> SessionState {
+    let mut info = opened(Vec::new()).info;
+    info.last_task = Some(last_task);
+    SessionState::new(SessionDetails { info, messages })
+}
+
+#[test]
+fn a_reopened_session_shows_how_it_ended() {
+    let user = Message::User { text: "Do it".into() };
+    let reply = Message::Assistant(AssistantMessage {
+        text: "It works now. ".repeat(20),
+        ..AssistantMessage::default()
+    });
+    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, cost_usd: None };
+
+    let session = reopened(vec![user.clone(), reply.clone()], done.clone());
+    assert_eq!(session.status(), Status::Done);
+    assert!(!session.follow_ups().is_empty());
+
+    let session = reopened(vec![user.clone(), reply.clone(), user.clone()], done);
+    assert_eq!(session.status(), Status::Idle, "the last message was never answered");
+    assert!(session.follow_ups().is_empty());
+
+    let session = reopened(vec![user], TaskEnd::Failed { message: "HTTP 401".into() });
+    assert!(matches!(session.entries.last(), Some(Entry::Ending(Ending::Failed { .. }))));
+    assert!(session.follow_ups().is_empty());
+}
+
+#[test]
+fn a_missing_model_is_told_apart() {
+    let message = r#"The model "x" does not exist at Anthropic. Pick another model."#;
+    assert_eq!(Failure::of(message), Failure::NoSuchModel);
+    assert_eq!(words::failure_title(Failure::NoSuchModel, None), "This model does not exist");
 }

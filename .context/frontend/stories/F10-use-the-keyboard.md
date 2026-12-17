@@ -16,6 +16,7 @@
 - **AC3** Typing a folder path offers to start a session there.
 - **AC4** All shortcuts in the shortcuts list work from anywhere in the app.
 - **AC5** From two letters on it also finds sessions: first by title, then by their messages with the words around the match. Enter opens the session.
+- **AC6** Page Up, Page Down, Home and End scroll the chat, also from the message box, unless its text has several lines.
 
 ## Test cases
 
@@ -26,6 +27,7 @@
 | 3 | 3 | Type F:\Work\api | Offer to start there | manual |
 | 4 | 4 | Press each shortcut | Each action runs | manual |
 | 5 | 5 | Type "retr" | Sessions with it in the title, then in a message, each once | `palette_finds_sessions` |
+| 6 | 6 | Press the keys in an empty box, then with two lines | The chat scrolls, then it does not | `the_keys_scroll_from_the_composer` |
 
 **Code:** `frontend/src/features/palette/`, `frontend/src/actions.rs`
 
