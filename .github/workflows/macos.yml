@@ -1,0 +1,39 @@
+# Tests Codez on a Mac and builds the .dmg.
+name: macOS
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write # to put the installer on the release of a tag
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the style
+        run: cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Build
+        run: DMG=1 scripts/mac-app.sh --locked
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos
+          path: target/release/*.dmg
+          if-no-files-found: error
+      - name: Put it on the release
+        if: github.ref_type == 'tag'
+        shell: bash
+        run: scripts/attach.sh "$GITHUB_REF_NAME" target/release/*.dmg
+        env:
+          GH_TOKEN: ${{ github.token }}
