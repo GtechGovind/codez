@@ -3,8 +3,8 @@
 pub mod state;
 
 use gpui_kit::{
-    AnimationExt, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
-    ScrollHandle, SharedString, Stateful, Window,
+    App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton, ScrollHandle,
+    SharedString, Stateful, Window,
     component::{
         input::{Input, InputEvent, InputState},
         tooltip::Tooltip,
@@ -16,7 +16,7 @@ use gpui_kit::{
 
 use crate::{
     app::{AppState, Overlay, Route},
-    features::session::controls::{effort_slider, menu_card},
+    features::session::controls::{close_later, effort_slider, menu_card},
     models::{self, Effort},
     theme::{TextStyles, colors, motion, radius},
     ui::{IconName, icon},
@@ -40,6 +40,8 @@ pub struct ModelPicker {
     picked: Option<String>,
     scroll: ScrollHandle,
     is_open: bool,
+    /// The model in use, as of the last time the picker was open: a picker that closes does not change.
+    model: String,
 }
 
 impl ModelPicker {
@@ -59,13 +61,18 @@ impl ModelPicker {
             picked: None,
             scroll: ScrollHandle::new(),
             is_open: false,
+            model: String::new(),
         }
     }
 
     /// Each time it opens, it shows the short list.
     fn follow_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.is_open;
-        self.is_open = self.app.read(cx).overlay == Some(Overlay::ModelPicker);
+        let app = self.app.read(cx);
+        self.is_open = app.overlay == Some(Overlay::ModelPicker);
+        if self.is_open {
+            self.model = app.model().to_owned();
+        }
         if self.is_open && !was_open {
             self.search.update(cx, |search, cx| {
                 search.set_value("", window, cx);
@@ -74,6 +81,10 @@ impl ModelPicker {
             self.focus.focus(window, cx);
             self.pick(None, cx);
         }
+        // It is still on screen while it closes, but the keyboard is no longer for it.
+        if was_open && !self.is_open && self.focus.contains_focused(window, cx) {
+            window.blur(cx);
+        }
         cx.notify();
     }
 
@@ -81,9 +92,9 @@ impl ModelPicker {
         let app = self.app.read(cx);
         let ollama_models = app.ollama_models.as_deref().unwrap_or_default();
         let search = self.search.read(cx).value();
-        let mut choices = choices(&search, app.model(), ollama_models, |provider| Access::of(provider, app));
+        let mut choices = choices(&search, &self.model, ollama_models, |provider| Access::of(provider, app));
         if !self.shows_all {
-            let provider = models::provider_of(app.model());
+            let provider = models::provider_of(&self.model);
             choices.retain(|choice| choice.is_current || models::provider_of(&choice.name) == provider);
         }
         choices
@@ -131,20 +142,7 @@ impl ModelPicker {
     /// The level that was typed at the end of a name, else the one in use.
     fn effort(&self, cx: &App) -> Option<Effort> {
         let typed = models::split_effort(self.search.read(cx).value().trim()).1;
-        typed.or(models::split_effort(self.app.read(cx).model()).1)
-    }
-
-    fn close(&self, cx: &mut Context<Self>) {
-        // After the click itself: a click on the model pill closes the picker too, and must not find it
-        // closed already and open it again.
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            app.update(cx, |app, cx| {
-                if app.overlay == Some(Overlay::ModelPicker) {
-                    app.close_overlay(cx);
-                }
-            });
-        });
+        typed.or(models::split_effort(&self.model).1)
     }
 
     fn search_row(&self, cx: &App) -> Div {
@@ -158,12 +156,22 @@ impl ModelPicker {
             .child(Input::new(&self.search).appearance(false).text_body())
     }
 
-    fn list(&self, choices: &[Choice], highlighted: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// The card grows with its list when there are more rows.
+    fn list(
+        &self,
+        choices: &[Choice],
+        highlighted: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let rows: Vec<_> = choices
             .iter()
             .enumerate()
             .map(|(index, choice)| row(index, choice.clone(), index == highlighted, self.shows_all, cx))
             .collect();
+        let height =
+            if rows.is_empty() { LIST_HEIGHT } else { LIST_HEIGHT.min(rows.len() as f32 * ROW_HEIGHT) };
+        let height = motion::glide("height", height, motion::STANDARD, window, cx);
         let nothing = "No model fits. To use one that is not in the list, type its provider too, such as \
                        groq::model-name.";
         let nothing = div().px(px(10.0)).py(px(8.0)).text_color(colors(cx).secondary).child(nothing);
@@ -172,8 +180,8 @@ impl ModelPicker {
             .flex()
             .flex_col()
             .flex_shrink(1.0)
-            .min_h(px(LEAST_LIST_HEIGHT.min(rows.len() as f32 * ROW_HEIGHT)))
-            .max_h(px(LIST_HEIGHT))
+            .min_h(px(LEAST_LIST_HEIGHT.min(height).min(rows.len() as f32 * ROW_HEIGHT)))
+            .max_h(px(height))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .when(rows.is_empty(), |list| list.child(nothing))
@@ -184,7 +192,7 @@ impl ModelPicker {
     fn effort_row(&self, cx: &Context<Self>) -> Option<Div> {
         let app = self.app.clone();
         let use_effort = move |effort, cx: &mut App| app.update(cx, |app, cx| app.use_effort(effort, cx));
-        effort_slider(self.app.read(cx).model(), use_effort, cx)
+        effort_slider(&self.model, use_effort, cx)
     }
 }
 
@@ -214,7 +222,7 @@ fn row(
 }
 
 fn menu_row(id: impl Into<ElementId>, is_highlighted: bool, cx: &App) -> Stateful<Div> {
-    let fill = colors(cx).fill;
+    let (fill, pressed) = (colors(cx).fill, colors(cx).line);
     div()
         .id(id)
         .flex()
@@ -229,10 +237,14 @@ fn menu_row(id: impl Into<ElementId>, is_highlighted: bool, cx: &App) -> Statefu
             true => row.bg(fill),
             false => row.hover(move |row| row.bg(fill.opacity(0.5))),
         })
+        .active(move |row| row.bg(pressed))
 }
 
 impl Render for ModelPicker {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // The long list fades in where the short one was, below a search that makes room for itself.
+        let all = motion::glide("all", f32::from(u8::from(self.shows_all)), motion::STANDARD, window, cx);
+        let fade = if self.shows_all { all } else { 1.0 };
         let choices = self.choices(cx);
         let highlighted = self.highlighted(&choices, cx);
         let quiet = colors(cx).secondary;
@@ -252,6 +264,12 @@ impl Render for ModelPicker {
                 picker.app.update(cx, |app, cx| app.show(Route::Settings, cx));
             })),
         };
+        let search = self.shows_all.then(|| {
+            let search = div().flex().flex_col().flex_none().overflow_hidden();
+            search.h(px(all * (ROW_HEIGHT + 13.0))).opacity(all).child(self.search_row(cx)).child(line())
+        });
+        let app = self.app.clone();
+        // The pill fades it in and out, see `Composer::menu`.
         menu_card(cx)
             .track_focus(&self.focus)
             // Captured, because the search field uses these keys too.
@@ -264,14 +282,15 @@ impl Render for ModelPicker {
                 }
                 cx.stop_propagation();
             }))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|picker, _, _, cx| picker.close(cx)))
-            .when(self.shows_all, |card| card.child(self.search_row(cx)).child(line()))
-            .child(self.list(&choices, highlighted, cx))
+            .when(self.is_open, |card| {
+                card.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    close_later(&app, Overlay::ModelPicker, cx);
+                })
+            })
+            .children(search)
+            .child(self.list(&choices, highlighted, window, cx).opacity(fade))
             .children(self.effort_row(cx).map(|row| div().flex_none().child(line()).child(row)))
             .child(line())
-            .child(last)
-            .with_animation("model-picker", motion::standard(), |card, t| {
-                card.opacity(t).top(px(4.0 * (1.0 - t)))
-            })
+            .child(last.opacity(fade))
     }
 }

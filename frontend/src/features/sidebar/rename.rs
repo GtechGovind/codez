@@ -1,7 +1,7 @@
 //! The name of a session, edited in its place in the list.
 
 use gpui_kit::{
-    Context, Div, Entity, ScrollAnchor, Stateful, Subscription, Window,
+    AnimationExt, Context, Div, Entity, ScrollAnchor, Stateful, Subscription, Window,
     component::input::{Input, InputEvent, InputState},
     div,
     prelude::*,
@@ -15,7 +15,7 @@ use super::{
 use crate::{
     actions::{Run, UserAction},
     app::SessionPopup,
-    theme::{TextStyles, colors, radius},
+    theme::{TextStyles, colors, motion, radius},
 };
 
 /// The name field that is open.
@@ -84,6 +84,7 @@ impl Sidebar {
 
     pub(super) fn name_field(&self, rename: &Rename, dot: Div, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
+        let (accent, card) = (colors.accent, colors.card);
         // The border and the padding of the field are in the gap, so that the title stays in its place.
         let field = div()
             .flex_1()
@@ -91,9 +92,10 @@ impl Sidebar {
             .px(px(6.0))
             .rounded(radius::ROW)
             .border_2()
-            .border_color(colors.accent)
-            .bg(colors.card)
-            .child(Input::new(&rename.input).appearance(false).text_caption().px_0());
+            .child(Input::new(&rename.input).appearance(false).text_caption().px_0())
+            .with_animation("field", motion::quick(), move |field, t| {
+                field.border_color(accent.opacity(t)).bg(card.opacity(t))
+            });
         div()
             .id("rename")
             .anchor_scroll(Some(rename.place.clone()))

@@ -1,14 +1,14 @@
 //! The bar below the text: the model, the effort, the context meter, and Send, which turns into Stop.
 
 use gpui_kit::{
-    Anchor, AnimationExt, App, Bounds, Context, Div, FontWeight, IntoElement, MouseButton, Pixels, Stateful,
+    Anchor, App, Bounds, Context, Div, Entity, FontWeight, Hsla, IntoElement, MouseButton, Pixels, Stateful,
     Transformation, Window, anchored, canvas, component::tooltip::Tooltip, deferred, div, percentage,
     prelude::*, px,
 };
 
 use super::composer::Composer;
 use crate::{
-    app::{Overlay, SessionState},
+    app::{AppState, Overlay, SessionState},
     models::{self, Effort},
     platform::{KEY_GAP, MAIN_KEY},
     theme::{
@@ -41,7 +41,7 @@ impl Fit {
 }
 
 impl Composer {
-    pub(super) fn controls(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    pub(super) fn controls(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let meter = (!is_home).then(|| div().flex_none().child(self.meter.clone()));
         div()
             .relative()
@@ -53,7 +53,7 @@ impl Composer {
             .children(self.effort_pill(is_home, window, cx))
             .child(div().flex_1())
             .children(meter)
-            .child(self.send_button(is_home, cx))
+            .child(self.send_button(is_home, window, cx))
     }
 
     /// Tells the composer where the bar is, for what depends on it.
@@ -68,77 +68,65 @@ impl Composer {
         div().absolute().inset_0().child(canvas(prepaint, |_, (), _, _| {}).size_full())
     }
 
-    fn model_pill(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Div {
+    fn model_pill(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
         let label = models::label(app.model()).to_owned();
         let is_open = app.overlay == Some(Overlay::ModelPicker);
         let ink = if is_home { colors(cx).quiet } else { colors(cx).ink };
-        let pill = pill("model", Overlay::ModelPicker, is_home, cx)
-            // In a session the name is in line with the text above it.
+        let open = motion::presence("model-menu", is_open, motion::STANDARD, window, cx);
+        // In a session the name is in line with the text above it, so only the fill sticks out.
+        let pill = pill("model", Overlay::ModelPicker, open, is_home, if is_home { 0.0 } else { 10.0 }, cx)
             .when(!is_home, |pill| pill.pl_0())
             .font_weight(FontWeight::MEDIUM)
             .child(div().min_w_0().max_w(px(220.0)).truncate().child(label))
-            .child(icon(IconName::ChevronDown, 11.0, ink))
+            .child(chevron(11.0, ink, open))
             .tooltip(|window, cx| {
                 Tooltip::new(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)")).build(window, cx)
             });
-        let picker = is_open.then(|| self.menu(is_home, self.model_picker.clone(), window));
+        let picker = open.map(|t| self.menu(is_home, self.model_picker.clone(), is_open, t, window));
         div().relative().min_w_0().child(pill).children(picker)
     }
 
     /// `None` for a model without levels.
-    fn effort_pill(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Option<Div> {
+    fn effort_pill(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let is_open = self.app.read(cx).overlay == Some(Overlay::Effort);
+        let open = motion::presence("effort-menu", is_open, motion::STANDARD, window, cx);
         let app = self.app.read(cx);
         if models::efforts(app.model()).is_empty() {
             return None;
         }
         let level = models::split_effort(app.model()).1;
         let label = models::effort_label(level);
-        let is_open = app.overlay == Some(Overlay::Effort);
         let symbol = match is_home {
             true => icon(IconName::Bars, 14.0, colors(cx).quiet),
             false => icon(IconName::Effort, 13.0, colors(cx).ink),
         };
-        let pill = pill("effort", Overlay::Effort, is_home, cx)
+        let pill = pill("effort", Overlay::Effort, open, is_home, 0.0, cx)
             .when(is_home, |pill| pill.font_weight(FontWeight::MEDIUM))
             .child(symbol)
             .when(self.fit.effort_text, |pill| pill.child(label))
             .tooltip(move |window, cx| {
                 Tooltip::new(format!("Effort: {label}. How much the AI thinks")).build(window, cx)
             });
-        let menu = is_open.then(|| {
-            let levels = self.effort_menu(cx);
-            self.menu(is_home, levels, window)
-        });
+        let menu = open.map(|t| self.menu(is_home, self.effort_menu(is_open, cx), is_open, t, window));
         Some(div().relative().flex_none().child(pill).children(menu))
     }
 
-    fn effort_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let app = self.app.clone();
+    fn effort_menu(&self, is_open: bool, cx: &App) -> Div {
+        let (app, menu_app) = (self.app.clone(), self.app.clone());
         let use_effort = move |effort, cx: &mut App| app.update(cx, |app, cx| app.use_effort(effort, cx));
         menu_card(cx)
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|composer, _, _, cx| composer.close_effort(cx)))
-            .children(effort_slider(self.app.read(cx).model(), use_effort, cx))
-            .with_animation("effort-menu", motion::standard(), |menu, t| {
-                menu.opacity(t).top(px(4.0 * (1.0 - t)))
+            .when(is_open, |menu| {
+                menu.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                    close_later(&menu_app, Overlay::Effort, cx);
+                })
             })
-    }
-
-    fn close_effort(&self, cx: &mut Context<Self>) {
-        // After the click itself, because a click on the pill closes the menu too.
-        let app = self.app.clone();
-        cx.defer(move |cx| {
-            app.update(cx, |app, cx| {
-                if app.overlay == Some(Overlay::Effort) {
-                    app.close_overlay(cx);
-                }
-            });
-        });
+            .children(effort_slider(self.app.read(cx).model(), use_effort, cx))
     }
 
     /// Opens downwards on Home, where the room is, and upwards in a session. It gets no higher than the
-    /// room there, so that it does not cover its pill.
-    fn menu(&self, is_home: bool, content: impl IntoElement, window: &Window) -> Div {
+    /// room there, so that it does not cover its pill. `t` is how far it is open.
+    fn menu(&self, is_home: bool, content: impl IntoElement, is_open: bool, t: f32, window: &Window) -> Div {
         let (anchor, top, room) = match is_home {
             true => (Anchor::TopLeft, 38.0, window.viewport_size().height - self.bar.bottom()),
             false => (Anchor::BottomLeft, -8.0, self.bar.top() - px(TITLE_BAR)),
@@ -148,31 +136,30 @@ impl Composer {
             .flex_col()
             .max_h((room - px(6.0 + MARGIN)).max(px(LEAST_MENU_HEIGHT)))
             .child(content);
+        let content = motion::surface(content, is_open, t);
         let place = anchored().anchor(anchor).snap_to_window_with_margin(px(MARGIN)).child(content);
         div().absolute().top(px(top)).left_0().child(deferred(place))
     }
 
     /// The arrow turns away and a square grows in its place, so Stop is already under the mouse.
-    fn send_button(&self, is_home: bool, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn send_button(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_working = self.is_working(cx);
         let is_stopping = self.app.read(cx).session().is_some_and(SessionState::is_stopping);
         let (ink, on_ink) = (colors(cx).ink, colors(cx).on_ink);
-        let (id, tooltip) = if is_working { ("stop", "Stop (Esc)") } else { ("send", "Send (Enter)") };
-        let symbol = div().relative().size(px(17.0));
-        let symbol = symbol.with_animation(id, motion::standard(), move |symbol, t| {
-            let stop = if is_working { t } else { 1.0 - t };
-            let arrow = icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
-                .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
-            let side = 9.0 * stop;
-            let square = div()
-                .absolute()
-                .top(px(8.5 - side / 2.0))
-                .left(px(8.5 - side / 2.0))
-                .size(px(side))
-                .rounded(px(2.0))
-                .bg(on_ink.opacity(stop));
-            symbol.child(arrow).child(square)
-        });
+        let tooltip = if is_working { "Stop (Esc)" } else { "Send (Enter)" };
+        let stop = if is_working { 1.0 } else { 0.0 };
+        let stop = motion::glide("stop", stop, motion::STANDARD, window, cx);
+        let arrow = icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
+            .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
+        let side = 9.0 * stop;
+        let square = div()
+            .absolute()
+            .top(px(8.5 - side / 2.0))
+            .left(px(8.5 - side / 2.0))
+            .size(px(side))
+            .rounded(px(2.0))
+            .bg(on_ink.opacity(stop));
+        let symbol = div().relative().size(px(17.0)).child(arrow).child(square);
         div()
             .id("send-or-stop")
             .flex()
@@ -193,12 +180,51 @@ impl Composer {
     }
 }
 
-/// Opens and closes the menu of the pill.
-fn pill(id: &'static str, overlay: Overlay, is_home: bool, cx: &mut Context<Composer>) -> Stateful<Div> {
+/// Closes a menu after the click itself: a click on its pill closes the menu too, and must not find it
+/// closed already and open it again.
+pub fn close_later(app: &Entity<AppState>, overlay: Overlay, cx: &mut App) {
+    let app = app.clone();
+    cx.defer(move |cx| {
+        app.update(cx, |app, cx| {
+            if app.overlay == Some(overlay) {
+                app.close_overlay(cx);
+            }
+        });
+    });
+}
+
+/// Points down, and turns up while the menu is open.
+pub fn chevron(size: f32, color: Hsla, open: Option<f32>) -> impl IntoElement {
+    let turn = percentage(0.5 * open.unwrap_or_default());
+    icon(IconName::ChevronDown, size, color).with_transformation(Transformation::rotate(turn))
+}
+
+/// Opens and closes the menu of the pill. It is filled while the menu is `open`. The fill sticks out on
+/// the left by `bleed`.
+fn pill(
+    id: &'static str,
+    overlay: Overlay,
+    open: Option<f32>,
+    is_home: bool,
+    bleed: f32,
+    cx: &mut Context<Composer>,
+) -> Stateful<Div> {
     let hovered = colors(cx).secondary;
+    let (filled, pressed) = (colors(cx).fill, colors(cx).line);
+    let fill = div()
+        .id("fill")
+        .absolute()
+        .inset_0()
+        .left(px(-bleed))
+        .rounded(radius::PILL)
+        .bg(filled.opacity(open.unwrap_or_default()))
+        .group_hover(id, move |fill| fill.bg(filled))
+        .group_active(id, move |fill| fill.bg(pressed));
     let size = if is_home { text_size::UI } else { text_size::BODY };
     div()
         .id(id)
+        .group(id)
+        .relative()
         .flex()
         .items_center()
         .gap(px(if is_home { 7.0 } else { 8.0 }))
@@ -210,6 +236,7 @@ fn pill(id: &'static str, overlay: Overlay, is_home: bool, cx: &mut Context<Comp
         .on_click(cx.listener(move |composer, _, _, cx| {
             composer.app.update(cx, |app, cx| app.toggle_overlay(overlay, cx));
         }))
+        .child(fill)
 }
 
 /// The card of the model menu and of the effort menu.

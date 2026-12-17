@@ -20,7 +20,7 @@ use super::{
     command_rows::{command_row, group_row, last_glow},
     composer::Composer,
     endings::ending_row,
-    find::Find,
+    find::{Find, FindBar},
     message::{reply, user_bubble},
     state::{Ending, Entry, Row},
     thinking::thinking_row,
@@ -63,6 +63,8 @@ pub struct SessionPage {
     /// Every session that was on screen, by its id.
     chats: HashMap<String, Chat>,
     pub(super) find: Option<Find>,
+    /// The bar of the last find. It is still shown while it closes.
+    pub(super) find_bar: Option<Entity<FindBar>>,
 }
 
 impl SessionPage {
@@ -84,7 +86,15 @@ impl SessionPage {
             }
         })
         .detach();
-        Self { app, composer, session: None, was_away: false, chats: HashMap::new(), find: None }
+        Self {
+            app,
+            composer,
+            session: None,
+            was_away: false,
+            chats: HashMap::new(),
+            find: None,
+            find_bar: None,
+        }
     }
 
     /// What the find bar says, such as `2 of 5`. `None` if it is closed.
@@ -235,6 +245,7 @@ impl SessionPage {
     fn messages(&self, chat: &Chat, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let rows = list(chat.list.clone(), cx.processor(Self::row)).size_full();
         let top = if self.find.is_some() { BELOW_FIND_BAR } else { FADE };
+        let top = motion::glide("top", top, motion::STANDARD, window, cx);
         let rows = rows.pt(px(top - ROW_GAP / 2.0)).pb(px(FADE - ROW_GAP / 2.0));
         // The id keeps what belongs to a row, such as parsed Markdown, apart between sessions.
         let id = SharedString::from(self.session.clone().unwrap_or_default());
@@ -298,8 +309,10 @@ impl SessionPage {
         Some(div().absolute().bottom(px(10.0)).left_1_2().ml(px(-17.0)).child(button))
     }
 
-    fn find_bar(&self) -> Option<Div> {
-        let bar = self.find.as_ref()?.bar.clone();
+    fn find_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
+        let is_open = self.find.is_some();
+        let t = motion::presence("find-bar", is_open, motion::STANDARD, window, cx)?;
+        let bar = motion::surface(div().child(self.find_bar.clone()?), is_open, t);
         Some(div().absolute().top(px(56.0)).right(px(16.0)).child(bar))
     }
 
@@ -381,6 +394,6 @@ impl Render for SessionPage {
             .child(self.header(window, cx))
             .children(messages)
             .child(div().flex().flex_none().justify_center().px(px(PADDING)).child(composer))
-            .children(self.find_bar())
+            .children(self.find_bar(window, cx))
     }
 }

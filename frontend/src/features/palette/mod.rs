@@ -5,7 +5,7 @@ pub mod state;
 use std::time::Duration;
 
 use gpui_kit::{
-    AnimationExt, App, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Task, Window, black,
+    App, Context, Div, Entity, Focusable, FontWeight, ScrollHandle, SharedString, Task, Window, black,
     component::input::{Enter, Input, InputEvent, InputState, MoveDown, MoveUp},
     deferred, div,
     prelude::*,
@@ -21,8 +21,6 @@ use crate::{
 use state::{Item, PaletteState, Session};
 
 const WIDTH: f32 = 640.0;
-/// How far the card rises while it opens.
-const RISE: f32 = 4.0;
 /// The messages are searched only after a short pause in typing.
 const TYPING_PAUSE: Duration = Duration::from_millis(200);
 
@@ -88,6 +86,10 @@ impl Palette {
                 input.set_value("", window, cx);
                 input.focus(window, cx);
             });
+        }
+        // It is still on screen while it closes, but the keyboard is no longer for it.
+        if self.is_open && !is_open && self.input.read(cx).focus_handle(cx).is_focused(window) {
+            window.blur(cx);
         }
         self.is_open = is_open;
         cx.notify();
@@ -212,6 +214,7 @@ impl Palette {
 
     fn row(&self, index: usize, item: &Item, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = colors(cx);
+        let pressed = colors.line;
         let is_selected = index == self.state.selected();
         let (name, label, keys) = describe(item);
         let snippet = match item {
@@ -229,6 +232,7 @@ impl Palette {
             .rounded(px(9.0))
             .cursor_pointer()
             .when(is_selected, |row| row.bg(colors.fill))
+            .active(move |row| row.bg(pressed))
             .child(icon(name, 16.0, colors.ink))
             .child(div().flex_1().min_w_0().child(div().truncate().child(label)).children(
                 snippet.map(|snippet| {
@@ -323,27 +327,30 @@ fn footer(cx: &App) -> impl IntoElement {
 }
 
 impl Render for Palette {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let card = self.card(cx).with_animation("palette-card", motion::standard(), |card, t| {
-            card.opacity(t).top(px(RISE * (1.0 - t)))
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_open = self.is_open;
+        let open = motion::presence("palette", is_open, motion::STANDARD, window, cx);
+        let scrim = open.map(|t| {
+            let scrim = div()
+                .id("palette-scrim")
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .px(px(16.0))
+                .pt(px(110.0))
+                .pb(px(16.0))
+                .bg(black().opacity(0.28 * t))
+                .when(is_open, |scrim| {
+                    scrim.occlude().on_click(cx.listener(|palette, _, _, cx| {
+                        palette.app.update(cx, |app, cx| app.close_overlay(cx));
+                    }))
+                })
+                .child(motion::surface(self.card(cx), is_open, t));
+            // Above the sidebar of a narrow window, which is deferred too.
+            deferred(scrim).with_priority(1)
         });
-        let scrim = div()
-            .id("palette-scrim")
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .px(px(16.0))
-            .pt(px(110.0))
-            .pb(px(16.0))
-            .bg(black().opacity(0.28))
-            .occlude()
-            .on_click(cx.listener(|palette, _, _, cx| {
-                palette.app.update(cx, |app, cx| app.close_overlay(cx));
-            }))
-            .child(card);
-        // Above the sidebar of a narrow window, which is deferred too.
-        deferred(scrim).with_priority(1)
+        div().absolute().inset_0().children(scrim)
     }
 }

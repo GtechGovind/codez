@@ -17,10 +17,9 @@ const PROMISE: &str = "Give it a task. It works in your folder, runs the command
 
 impl Onboarding {
     pub(super) fn welcome(&self, cx: &mut Context<Self>) -> Div {
-        let get_started =
-            next_button("get-started", "Get started", cx).h(px(46.0)).cursor_pointer().on_click(
-                cx.listener(|onboarding, _, window, cx| onboarding.show(Step::ConnectModel, window, cx)),
-            );
+        let get_started = next_button("get-started", "Get started", true, cx).h(px(46.0)).on_click(
+            cx.listener(|onboarding, _, window, cx| onboarding.show(Step::ConnectModel, window, cx)),
+        );
         let name = div().mt(px(28.0)).child(ui::title("Meet Codez", 34.0, FontWeight::BOLD, -0.03));
         let promise = div()
             .mt(px(10.0))

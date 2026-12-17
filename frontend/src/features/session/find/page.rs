@@ -27,6 +27,7 @@ impl SessionPage {
         if self.find.is_none() {
             let bar = cx.new(|cx| FindBar::new(window, cx));
             cx.subscribe(&bar, |page, _, event, cx| page.on_find_event(event, cx)).detach();
+            self.find_bar = Some(bar.clone());
             self.find = Some(Find { bar, matches: Matches::default(), is_stale: false });
         }
         if let Some(find) = &self.find {

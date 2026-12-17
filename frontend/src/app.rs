@@ -51,6 +51,8 @@ pub enum Overlay {
     ModelPicker,
     /// The levels of the effort pill.
     Effort,
+    /// How full the context of the session is.
+    Context,
 }
 
 /// Something a view has to do once.
@@ -222,7 +224,10 @@ impl AppState {
         if matches!(overlay, Overlay::ModelPicker | Overlay::Effort) {
             self.route = Route::Session;
         }
-        self.overlay = if self.overlay == Some(overlay) { None } else { Some(overlay) };
+        if self.overlay == Some(overlay) {
+            return self.close_overlay(cx);
+        }
+        self.overlay = Some(overlay);
         cx.notify();
     }
 

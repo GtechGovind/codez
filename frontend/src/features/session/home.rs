@@ -3,8 +3,8 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight,
-    ScrollHandle, SharedString, Stateful, Window, anchored,
+    Anchor, AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle,
+    SharedString, Stateful, Window, anchored,
     component::{
         input::{Input, InputEvent, InputState},
         tooltip::Tooltip,
@@ -14,7 +14,7 @@ use gpui_kit::{
     px, relative, white,
 };
 
-use super::composer::Composer;
+use super::{composer::Composer, controls::chevron};
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, FolderGroup, folder_name, group_by_folder},
@@ -45,6 +45,8 @@ pub struct Home {
     is_menu_open: bool,
     /// Finds a folder in the menu.
     search: Entity<InputState>,
+    /// The folders in the menu. They stay as they are while the menu closes.
+    found: Vec<Folder>,
     scroll: ScrollHandle,
 }
 
@@ -75,7 +77,7 @@ impl Home {
             InputEvent::Focus | InputEvent::Blur => {}
         })
         .detach();
-        Self { app, composer, is_menu_open: false, search, scroll: ScrollHandle::new() }
+        Self { app, composer, is_menu_open: false, search, found: Vec::new(), scroll: ScrollHandle::new() }
     }
 
     fn open_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -88,7 +90,10 @@ impl Home {
     }
 
     fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.is_menu_open = false;
+        if self.is_menu_open {
+            self.is_menu_open = false;
+            self.app.update(cx, |_, cx| cx.emit(AppEvent::FocusComposer));
+        }
         cx.notify();
     }
 
@@ -118,14 +123,20 @@ impl Home {
     }
 
     /// The last used folders as tabs, and one button for all others.
-    fn folder_tabs(&self, cx: &mut Context<Self>) -> Div {
+    fn folder_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let is_open = self.is_menu_open;
+        if is_open {
+            self.found = self.found(cx);
+        }
+        let open = motion::presence("folder-menu", is_open, motion::STANDARD, window, cx);
         let folders = self.folders(cx);
         let others = folders.len().saturating_sub(TABS);
-        let tabs: Vec<_> = folders.iter().take(TABS).map(|folder| self.folder_tab(folder, cx)).collect();
+        let tabs = folders.iter().take(TABS);
+        let tabs: Vec<_> = tabs.map(|folder| self.folder_tab(folder, window, cx)).collect();
         let last = match (folders.len(), others) {
             (0, _) => self.first_folder_button(cx).into_any_element(),
             (_, 0) => choose_button(cx).on_click(cx.listener(Self::choose_folder)).into_any_element(),
-            (_, others) => self.more_button(others, cx).into_any_element(),
+            (_, others) => self.more_button(others, open, cx).into_any_element(),
         };
         let bar = div()
             .flex()
@@ -137,20 +148,22 @@ impl Home {
             .bg(colors(cx).ink.opacity(0.045))
             .children(tabs)
             .child(last);
-        let menu = self.is_menu_open.then(|| {
+        let menu = open.map(|t| {
             let place = anchored().anchor(Anchor::TopCenter).snap_to_window_with_margin(px(8.0));
-            let menu = deferred(place.child(self.folder_menu(cx)));
+            let menu = deferred(place.child(self.folder_menu(t, cx)));
             div().absolute().top(px(58.0)).left(relative(0.5)).child(menu)
         });
         div().relative().max_w_full().child(bar).children(menu)
     }
 
-    fn folder_tab(&self, folder: &Folder, cx: &mut Context<Self>) -> Stateful<Div> {
-        let colors = colors(cx);
-        let hovered = colors.on_shell;
+    fn folder_tab(&self, folder: &Folder, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_selected = self.app.read(cx).folder() == Some(folder.path.as_path());
         let name = folder_name(&folder.path);
         let path = SharedString::from(folder.path.display().to_string());
+        let selected = if is_selected { 1.0 } else { 0.0 };
+        let selected = motion::glide(path.clone(), selected, motion::STANDARD, window, cx);
+        let colors = colors(cx);
+        let (hovered, pressed) = (colors.on_shell, colors.ink.opacity(0.1));
         let chosen = folder.path.clone();
         div()
             .id(path.clone())
@@ -164,12 +177,16 @@ impl Home {
             .rounded(radius::PILL)
             .text_size(scaled(14.5))
             .cursor_pointer()
+            .when(selected > 0.0, |tab| {
+                let edge = ring(hsla(0.0, 0.0, 0.0, 0.07 * selected), 1.0);
+                tab.bg(colors.raised.opacity(selected)).shadow(vec![edge, shadow(0.08 * selected, 3.0, 10.0)])
+            })
             .map(|tab| match is_selected {
-                true => tab
-                    .bg(colors.raised)
-                    .shadow(vec![ring(hsla(0.0, 0.0, 0.0, 0.07), 1.0), shadow(0.08, 3.0, 10.0)])
-                    .font_weight(FontWeight::SEMIBOLD),
-                false => tab.font_weight(FontWeight::MEDIUM).hover(move |tab| tab.bg(hovered)),
+                true => tab.font_weight(FontWeight::SEMIBOLD),
+                false => tab
+                    .font_weight(FontWeight::MEDIUM)
+                    .hover(move |tab| tab.bg(hovered))
+                    .active(move |tab| tab.bg(pressed)),
             })
             .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
             .on_click(cx.listener(move |home, _, _, cx| home.use_folder(chosen.clone(), cx)))
@@ -192,11 +209,11 @@ impl Home {
             .on_click(cx.listener(Self::choose_folder))
     }
 
-    fn more_button(&self, others: usize, cx: &mut Context<Self>) -> Stateful<Div> {
+    fn more_button(&self, others: usize, open: Option<f32>, cx: &mut Context<Self>) -> Stateful<Div> {
         let quiet = colors(cx).quiet;
         wide_button("more-folders", cx)
             .child(format!("{others} more"))
-            .child(icon(IconName::ChevronDown, 12.0, quiet))
+            .child(chevron(12.0, quiet, open))
             // A click on the button is also a click outside the open menu, and that closes it already.
             .when(!self.is_menu_open, |button| {
                 button.on_click(cx.listener(|home, _, window, cx| home.open_menu(window, cx)))
@@ -208,9 +225,10 @@ impl Home {
         self.app.update(cx, |app, cx| app.choose_folder(cx));
     }
 
-    fn folder_menu(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+    /// `t` is how far it is open.
+    fn folder_menu(&self, t: f32, cx: &mut Context<Self>) -> Div {
         let colors = colors(cx).clone();
-        let found = self.found(cx);
+        let found = &self.found;
         let search = div()
             .flex()
             .flex_none()
@@ -246,8 +264,7 @@ impl Home {
             .child(div().flex_1().child("Choose another folder…"))
             .children(keys.map(|keys| quiet_text(keys, cx)))
             .on_click(cx.listener(Self::choose_folder));
-        div()
-            .relative()
+        let menu = div()
             .flex()
             .flex_col()
             .w(px(MENU_WIDTH))
@@ -260,15 +277,16 @@ impl Home {
             .text_body()
             .shadow(high_shadow())
             .occlude()
-            .on_mouse_down_out(cx.listener(|home, _, _, cx| home.close_menu(cx)))
+            .when(self.is_menu_open, |menu| {
+                menu.on_mouse_down_out(cx.listener(|home, _, _, cx| home.close_menu(cx)))
+            })
             .child(search)
             .child(list)
             .children(note)
             .child(div().h(px(1.0)).mt(px(2.0)).mb(px(4.0)).mx(px(6.0)).bg(colors.hairline))
-            .child(other)
-            .with_animation("folder-menu", motion::standard(), |menu, t| {
-                menu.opacity(t).top(px(4.0 * (t - 1.0)))
-            })
+            .child(other);
+        // It hangs below its button, so it comes down instead of up.
+        motion::surface(menu, self.is_menu_open, t).top(px(4.0 * (t - 1.0)))
     }
 
     /// Enter chooses the first one, so it is highlighted.
@@ -355,10 +373,11 @@ fn wide_button(id: &'static str, cx: &App) -> Stateful<Div> {
         .font_weight(FontWeight::MEDIUM)
         .cursor_pointer()
         .hover(move |button| button.bg(ink.opacity(0.1)))
+        .active(move |button| button.bg(ink.opacity(0.14)))
 }
 
 fn menu_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
-    let hovered = colors(cx).fill;
+    let (hovered, pressed) = (colors(cx).fill, colors(cx).line);
     div()
         .id(id)
         .flex()
@@ -370,6 +389,7 @@ fn menu_row(id: impl Into<ElementId>, cx: &App) -> Stateful<Div> {
         .rounded(px(9.0))
         .cursor_pointer()
         .hover(move |row| row.bg(hovered))
+        .active(move |row| row.bg(pressed))
 }
 
 fn card(
@@ -379,7 +399,7 @@ fn card(
     cx: &App,
 ) -> Stateful<Div> {
     let colors = colors(cx);
-    let hovered = colors.group;
+    let (hovered, pressed) = (colors.group, colors.fill);
     let detail = div()
         .line_clamp(2)
         .text_size(scaled(13.0))
@@ -400,12 +420,13 @@ fn card(
         .border_color(colors.hairline)
         .cursor_pointer()
         .hover(move |card| card.bg(hovered))
+        .active(move |card| card.bg(pressed))
         .child(color_tile(color, 34.0).child(icon(sign, 17.0, white())))
         .child(div().flex().flex_col().gap(px(3.0)).child(name).child(detail))
 }
 
 impl Render for Home {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let note = "Codez runs commands in this folder without asking. Esc stops it.";
         let column = div()
             .flex()
@@ -414,7 +435,7 @@ impl Render for Home {
             .w_full()
             .max_w(px(WIDTH))
             .child(title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.035))
-            .child(div().mt(px(24.0)).max_w_full().child(self.folder_tabs(cx)))
+            .child(div().mt(px(24.0)).max_w_full().child(self.folder_tabs(window, cx)))
             .child(div().mt(px(28.0)).w_full().child(self.composer.clone()))
             .child(div().mt(px(28.0)).mb(px(24.0)).w_full().child(self.cards(cx)))
             .child(quiet_text(note, cx));

@@ -12,7 +12,7 @@ use crate::{
     models::{self, ANTHROPIC, GEMINI, OLLAMA, OPENAI, Provider},
     platform::KEY_STORE,
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, mix, radius,
         tokens::{CODE_FONT, scaled},
     },
     ui::{self, IconName},
@@ -21,8 +21,7 @@ use crate::{
 impl Onboarding {
     pub(super) fn connect_model(&self, cx: &mut Context<Self>) -> Div {
         let provider = self.state.provider;
-        let next = next_button("connect", "Continue", cx)
-            .cursor_pointer()
+        let next = next_button("connect", "Continue", true, cx)
             .on_click(cx.listener(|onboarding, _, window, cx| onboarding.connect(window, cx)));
         let rows = [[ANTHROPIC, OPENAI], [GEMINI, OLLAMA]].map(|providers| {
             let cards = providers.map(|provider| self.provider_card(provider, cx));
@@ -53,6 +52,7 @@ impl Onboarding {
             true => (colors.done_fill, colors.done.opacity(0.35), colors.done_text),
             false => (colors.card, colors.line, colors.secondary),
         };
+        let (hovered, pressed) = (mix(background, colors.ink, 0.03), mix(background, colors.ink, 0.07));
         let card = div()
             .id(provider.id)
             .flex()
@@ -64,6 +64,8 @@ impl Onboarding {
             .rounded(radius::GROUP)
             .bg(background)
             .cursor_pointer()
+            .hover(move |card| card.bg(hovered))
+            .active(move |card| card.bg(pressed))
             .on_click(choose)
             .child(
                 div()
@@ -171,10 +173,13 @@ fn key_page(provider: Provider) -> Option<&'static str> {
 }
 
 fn key_note(key_page: &'static str, cx: &mut Context<Onboarding>) -> Div {
+    let accent = colors(cx).accent;
     let link = div()
         .id("key-page")
-        .text_color(colors(cx).accent)
+        .text_color(accent)
         .cursor_pointer()
+        .hover(move |link| link.text_color(accent.opacity(0.8)))
+        .active(move |link| link.text_color(accent.opacity(0.6)))
         .on_click(move |_, _, cx| cx.open_url(key_page))
         .child("Where do I get a key?");
     div()
