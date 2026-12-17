@@ -1,0 +1,66 @@
+# Contributing to Codez
+
+Thank you for helping make Codez better. Bug reports, ideas, documentation and code are all welcome.
+
+## Ways to help
+
+- **Report a bug** or **ask for a feature** with the [issue forms](https://github.com/GtechGovind/codez/issues/new/choose).
+- **Ask a question or share an idea** in [Discussions](https://github.com/GtechGovind/codez/discussions).
+- **Improve the docs**: the [wiki](https://github.com/GtechGovind/codez/wiki) lives in [`wiki/`](wiki) and the
+  website in [`docs/`](docs), so both change through pull requests like the code.
+- **Write code**: issues labelled `good first issue` are a friendly start.
+
+## Set up
+
+You need [Rust](https://rustup.rs). `rust-toolchain.toml` picks the right version for you. On Windows you also need
+[Git for Windows](https://git-scm.com/download/win).
+
+```bash
+git clone https://github.com/GtechGovind/codez
+cd codez
+cargo run -p codez-app        # the app
+cargo test --workspace        # needs no key and costs nothing
+```
+
+To try the app with other data, set `CODEZ_HOME` to an empty folder first.
+
+## How the project is organised
+
+| Folder | Content |
+|---|---|
+| `backend/` | The agent as a library: loop, sessions, providers, the `bash` tool |
+| `frontend/` | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
+| `.context/` | The domain model, the architecture, and a story with its tests for every feature |
+| `scripts/` | The installers |
+
+The frontend depends on the backend, never the other way around. A new tool is one file in `backend/src/tools/`.
+
+## Making a change
+
+1. **Start from a story.** Every feature has a story in `.context/` with acceptance criteria (AC) and test cases (TC).
+   For a new feature, add or update the story first, so the change and its tests are clear before the code.
+2. **Keep it simple.** Small, clear code over clever code. Name things with the words of
+   [`.context/domain.md`](.context/domain.md).
+3. **Test it.** Each TC names its automatic test. Tests use a fake AI, so they never need a key.
+4. **Check it** before you open the pull request:
+
+   ```bash
+   cargo fmt
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace
+   ```
+
+5. **Open a pull request** and fill in the template. Screenshots help for anything you can see.
+
+## Commit messages
+
+Write a short sentence that says what the change does for the user, for example
+`Show the cost of each session in the sidebar`. Add more lines below it when the reason is not obvious.
+
+## Code of conduct
+
+Everyone who takes part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+By contributing, you agree that your work is published under the [MIT license](LICENSE) of the project.

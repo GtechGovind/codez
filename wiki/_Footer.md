@@ -1,0 +1,1 @@
+[Website](https://gtechgovind.github.io/codez/) · [Download](https://github.com/GtechGovind/codez/releases/latest) · [Report a bug](https://github.com/GtechGovind/codez/issues/new/choose) · MIT license

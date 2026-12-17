@@ -1,0 +1,45 @@
+# How it works
+
+Codez is one loop and one tool.
+
+```mermaid
+flowchart LR
+    You -->|task| Loop
+    Loop -->|transcript| AI
+    AI -->|commands| Bash
+    Bash -->|output| Loop
+    AI -->|answer| You
+```
+
+## One task, step by step
+
+1. Your message is added to the transcript.
+2. The session is saved. If the transcript was edited, the edit is taken in first.
+3. The transcript goes to the model, and the reply streams in.
+4. If the reply has no commands, it is the answer, and the task is done.
+5. Otherwise each command runs in your folder, and its output is added to the transcript.
+6. Back to step 2.
+
+If you stop a task, the running command is stopped and keeps what it printed.
+
+## Why one tool
+
+`bash` can already read, write, search, build and test, with every program you have installed. One tool means a
+short prompt: 908 tokens before your message. The rest of the window is for your code.
+
+## Why it is cheap
+
+- The conversation is cached at the provider, so each turn pays the full price only for what is new.
+- Long output is cut to the output limit before it reaches the model. The rest stays in a file.
+- The model can drop what it no longer needs from its own transcript.
+
+## The code
+
+| Part | What it does |
+|---|---|
+| `backend/` | The agent as a library with no user interface: loop, sessions, providers, the `bash` tool |
+| `frontend/` | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
+| `.context/` | The domain model, the architecture, and a story with its tests for every feature |
+
+The window depends on the backend, never the other way around. The backend starts a task and sends events
+(text, commands, output, usage) that the window shows.
