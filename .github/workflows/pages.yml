@@ -1,0 +1,39 @@
+# Publishes the website in docs/ to GitHub Pages, with the fonts and the icon of the app.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+    paths: ["docs/**", "frontend/assets/**", ".github/workflows/pages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Put the site together
+        run: |
+          mkdir -p _site/assets
+          cp -r docs/. _site/
+          cp frontend/assets/icons/app-icon.svg _site/assets/
+          cp frontend/assets/fonts/SchibstedGrotesk-*.ttf frontend/assets/fonts/JetBrainsMono-Regular.ttf _site/assets/
+          touch _site/.nojekyll
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5
