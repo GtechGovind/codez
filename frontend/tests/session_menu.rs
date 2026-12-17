@@ -96,11 +96,12 @@ impl Setup {
 fn the_header_and_the_sidebar_open_the_same_menu(cx: &mut TestAppContext) {
     let (setup, cx) = open(cx);
 
-    // The … button at the top right of the session.
-    cx.simulate_click(point(px(1440.0 - 8.0 - 16.0 - 16.0), px(34.0 + 28.0)), Modifiers::default());
+    // The … button at the top right of the session. Only Windows has a title bar above it.
+    let middle = px(if cfg!(target_os = "macos") { 8.0 } else { 34.0 } + 28.0);
+    cx.simulate_click(point(px(1440.0 - 8.0 - 16.0 - 16.0), middle), Modifiers::default());
     let Some(SessionPopup::Menu { id, place }) = setup.popup(cx) else { panic!("no menu") };
     assert_eq!(id, setup.ids[1]);
-    assert!(place.y > px(62.0), "below the button: {place:?}");
+    assert!(place.y > middle, "below the button: {place:?}");
 
     cx.simulate_click(point(px(700.0), px(800.0)), Modifiers::default());
     assert_eq!(setup.popup(cx), None, "a click elsewhere closes it");

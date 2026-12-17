@@ -219,7 +219,8 @@ impl Workspace {
             move |line| line.bg(color)
         });
         let line = line.when(self.edge_grip.is_some(), |line| line.bg(colors(cx).off));
-        let grab = cx.listener(move |workspace, event: &MouseDownEvent, window: &mut Window, _| {
+        let grab = cx.listener(move |workspace, event: &MouseDownEvent, window: &mut Window, cx| {
+            ui::take_press(event, window, cx);
             let edge = f32::from(window.viewport_size().width) - GAP - width;
             workspace.edge_grip = Some(f32::from(event.position.x) - edge);
         });
