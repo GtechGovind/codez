@@ -1,4 +1,4 @@
-//! Motion, as on the Motion board (design/03-Motion.png): four durations and two curves.
+//! Motion, as on the Motion board of the canvas: four durations and two curves.
 //!
 //! [`presence`] is for what opens and closes, [`glide`] for a value that changes, and [`glide_color`] for
 //! a colour. Call them in every render, also while nothing changes, because they remember the last value.

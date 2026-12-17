@@ -14,7 +14,7 @@ add a feature without touching the others.
 
 ```
            ┌──────────── codez-app (frontend crate) ────────────┐
- Windows ─►│ main ─► app (routes, global state) ─► features/*   │
+  Start ─► │ main ─► app (routes, global state) ─► features/*   │
            │                │                      │   │        │
            │             bridge ◄──── Events ──────┘   ▼        │
            │                │                        ui ─► theme │
@@ -28,19 +28,18 @@ add a feature without touching the others.
 ```
 Codez/
 ├─ Cargo.toml                 workspace: members = ["backend", "frontend"]
-├─ backend/                   codez-backend (done, stories 1 to 6)
-└─ frontend/                  codez-app, the Windows and macOS app
+├─ backend/                   codez-backend (stories 1 to 7)
+└─ frontend/                  codez-app, the app for macOS, Windows and Linux
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
    │  ├─ fonts/               Schibsted Grotesk, JetBrains Mono
-   │  └─ icons/               the icon of the Mac app; the other icons are drawn in ui/icon.rs
+   │  └─ icons/               the icon of the app; the other icons are drawn in ui/icon.rs
    ├─ src/
    │  ├─ main.rs              start tokio, start GPUI, load fonts and theme, open the window
    │  ├─ lib.rs               list of modules, so that the tests can use them
    │  ├─ assets.rs            the fonts and icons inside the program
    │  ├─ preferences.rs       what only the window remembers (theme, panes, size): window.json
    │  ├─ models.rs            the providers and models the window knows by name
-   │  ├─ paths.rs             short paths, for little room
    │  ├─ ollama.rs            asks a local Ollama which models it has
    │  ├─ app.rs               AppState: Backend, settings, session list, current route
    │  ├─ app/session_actions.rs   what the menu of a session does: rename, pin, archive, delete
@@ -106,7 +105,7 @@ Codez/
    │     ├─ mod.rs            names that differ: Ctrl or ⌘, Explorer or Finder
    │     ├─ login_path.rs     macOS: the PATH of the user's login shell
    │     ├─ mac_menu.rs       macOS: the menus at the top of the screen
-   │     └─ windows.rs, unix.rs   the time zone; notifications (later)
+   │     └─ windows.rs, unix.rs   the time zone
    └─ tests/                  one file per feature: events in, state out, no window needed
 ```
 
@@ -142,7 +141,7 @@ fast and need no window.
 
 - **State tests (most tests):** feed a list of `Event`s, check the state. Same style as the backend.
 - **Window tests:** `#[gpui_kit::test]` for keys, clicks and focus, as in `session_menu.rs`.
-- **Manual TCs:** the ones the stories mark manual, on Windows 11.
+- **Manual TCs:** the ones the stories mark manual, in the app itself.
 
 No fake backend trait is needed at first: state tests use events directly. Add one only if a UI
 test needs it.

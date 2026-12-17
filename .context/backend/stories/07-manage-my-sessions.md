@@ -38,4 +38,6 @@ useful.
 
 **Code:** `backend/src/session/`, `backend/src/tools/output.rs`, `backend/src/backend.rs`
 
-**Result (17 Dec 2026, macOS):** all test cases pass.
+**Status:** Done
+
+**Checked (17 Dec 2026):** all automatic test cases pass on macOS.

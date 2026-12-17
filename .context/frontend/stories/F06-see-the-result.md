@@ -2,10 +2,7 @@
 
 **As a** user, **I want** a short, clear ending to every task, **so that** I know at a glance whether it worked and what it cost.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Task done", "Error and stop endings"
-
-![Task done](../design/10-Done.png)
-![Error and stop endings](../design/14-Transcript.png)
+**Design:** canvas boards "Task done", "Error and stop endings"
 
 **GPUI:** A small pill with an SVG check drawn by `PathBuilder`; follow-up chips are buttons that fill the composer.
 
@@ -33,9 +30,4 @@
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, Windows 11):** TC1, TC2 and TC4 pass on the state. TC3 is manual and left for
-Govind.
-
-**Result (17 Dec 2026, macOS):** TC5 and TC6 pass.
-
-**Change (17 Dec 2026, new design):** the pill has no copy button. A reply can be selected and copied.
+**Checked (17 Dec 2026):** all automatic tests pass. TC3 and the click of TC4 are left for Govind.

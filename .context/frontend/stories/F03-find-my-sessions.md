@@ -2,9 +2,7 @@
 
 **As a** user, **I want** my sessions grouped by folder in a sidebar, with their status, **so that** I can jump back into any task.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Home"
-
-![Home](../design/07-Main.png)
+**Design:** canvas boards "Home"
 
 **GPUI:** Flex rows, status dots, folding folder rows. The cost card bars are plain `div`s.
 
@@ -34,7 +32,7 @@
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
 | 1 | 1 | Open with 3 folders and 9 sessions | Grouped, newest first | `sidebar_groups_sessions_by_folder` |
-| 2 | 2 | A task runs, then finishes | Dot goes amber, then green | `status_dot_follows_the_task` |
+| 2 | 2 | A task runs, then finishes | Dot goes orange, then green | `status_dot_follows_the_task` |
 | 3 | 3 | Click a session, then press Ctrl Down | The next session opens | manual |
 | 4 | 4 | Press Ctrl N | A new session in the same folder | `main_key_n_starts_a_session` |
 | 5 | 1 | Pin an older session | It is first in its folder, also for Ctrl Down | `pinned_sessions_are_first_in_their_folder` |
@@ -50,7 +48,6 @@
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, macOS):** All pass, but TC3 is manual and left for Govind. The session header
-shows a short path ("~", and a shortened middle), with the full path in its tooltip. Today's cost
-counts a session without a known price as $0. There is no loading list, because the sessions are read
-before the window opens.
+**Checked (17 Dec 2026):** all automatic tests pass, TC9 and TC12 in pictures. TC3 is left for Govind.
+
+**Good to know:** a session without a known price counts as $0 in the cost of today.

@@ -94,16 +94,16 @@ pub fn error_body(status: u16, body: Value) -> FakeReply {
     FakeReply { status, body: body.to_string() }
 }
 
-/// A reply in Claude's format: some thinking, then text, then bash commands.
-pub fn claude(text: &str, commands: &[&str]) -> FakeReply {
-    claude_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
+/// A reply in Anthropic's format: some thinking, then text, then bash commands.
+pub fn anthropic(text: &str, commands: &[&str]) -> FakeReply {
+    anthropic_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
 }
 
-pub fn claude_cut_off(text: &str) -> FakeReply {
-    claude_reply(text, &[], "max_tokens")
+pub fn anthropic_cut_off(text: &str) -> FakeReply {
+    anthropic_reply(text, &[], "max_tokens")
 }
 
-fn claude_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
+fn anthropic_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
     let mut events = vec![json!({ "type": "message_start", "message": { "usage": {
         "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200,
         "output_tokens": 1 } } })];

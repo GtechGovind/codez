@@ -30,6 +30,6 @@ work.
 
 **Code:** `backend/src/tools/bash.rs`, `backend/src/tools/output.rs`
 
-**Result (17 Dec 2026, Windows 11):** all test cases pass.
+**Status:** Done
 
-**Result (17 Dec 2026, macOS):** all automatic test cases pass.
+**Checked (17 Dec 2026):** all automatic test cases pass on macOS and Windows 11, TC6 on Windows 11.

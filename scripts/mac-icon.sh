@@ -1,5 +1,6 @@
 #!/bin/bash
-# Draws frontend/assets/icons/Codez.icns again from app-icon.svg. Only needed after a change of the icon.
+# Draws the icon of the Mac app, Codez.icns, and of the Linux app, Codez.png, again from app-icon.svg.
+# Only needed after a change of the icon. Codez.ico, for Windows, holds the same pictures and is made by hand.
 set -euo pipefail
 cd "$(dirname "$0")/../frontend/assets/icons"
 
@@ -16,5 +17,6 @@ for size in 16 32 128 256 512; do
             --out "$work/Codez.iconset/$name.png" > /dev/null
     done
 done
+cp "$work/Codez.iconset/icon_512x512.png" Codez.png
 iconutil --convert icns "$work/Codez.iconset" --output Codez.icns
 echo "frontend/assets/icons/Codez.icns"

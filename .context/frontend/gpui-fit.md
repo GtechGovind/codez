@@ -1,9 +1,8 @@
 # Can we build the design in GPUI?
 
 **Yes.** Every screen can be built in GPUI. Most of it matches the design exactly. Four animation
-details need a small change, and three Windows features need a small crate beside GPUI.
+details need a small change.
 
-- Design canvas: https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u (PNGs in [design/](design/))
 - GPUI: https://gpui.rs (Zed's UI framework, Apache-2.0, on crates.io, stable on Windows)
 - Components: GPUI Kit, formerly `gpui-component` from Longbridge: https://gpui-kit.com/docs/
   It covers inputs, popovers, dialogs, tables, virtual lists, markdown, Lucide icons and themes.
@@ -15,20 +14,18 @@ details need a small change, and three Windows features need a small crate besid
 | Window, layout, input, actions, key bindings | `gpui` (use the exact version GPUI Kit pins) |
 | Controls (input, select, switch, popover, dialog, table, tooltip, markdown) | GPUI Kit |
 | Icons | The SVG paths of the canvas |
-| Fonts | Inter and JetBrains Mono, embedded in the binary |
+| Fonts | Schibsted Grotesk and JetBrains Mono, embedded in the binary |
 | Backend | the `backend` crate: `Backend` and its event channel |
-| Windows extras | `windows` crate (taskbar progress, reduced-motion setting); toasts via GPUI Kit's SystemNotification page or a WinRT toast crate |
 
 ## Screen by screen
 
-**Exact** = same as the canvas. **Close** = same intent, small visual change. **Extra** = needs code
-beside GPUI.
+**Exact** = same as the canvas. **Close** = same intent, small visual change.
 
 | Design element | How in GPUI | Fit |
 |---|---|---|
 | Warm shell, white rounded sheet, hairline borders, shadows | `div()` with `bg`, `rounded`, `border`, `shadow` (box shadows are built in) | Exact |
 | Colour tokens, light and dark, follow system | One `Theme` global with our tokens; window appearance tells us light or dark | Exact |
-| Inter and JetBrains Mono | Embed the fonts with the text system | Exact |
+| Schibsted Grotesk and JetBrains Mono | Embed the fonts with the text system | Exact |
 | Coral logo, settings icons | `svg()` on flat tiles | Exact |
 | Sidebar: folders, sessions, status dots, cost card with bars | Flex rows, plain `div` bars | Exact |
 | Title bar on Windows | GPUI Kit `TitleBar` in the colour of the shell | **Close**: a strip above the sheet |
@@ -50,8 +47,6 @@ beside GPUI.
 | Usage: stat tiles, bar chart, table | `div` bars (or GPUI Kit chart), `Table` | Exact |
 | Dialogs, add-key sheet, toasts | GPUI Kit `Dialog` and notifications | Exact |
 | Empty, error, loading skeleton, compact window | Normal views; window width decides the layout | Exact |
-| Windows toast when a task finishes in the background | Outside the window | **Extra** (and needs a backend event that already exists: done or error) |
-| Taskbar badge or progress while working | `ITaskbarList3` via the `windows` crate | **Extra** |
 | Accessibility labels | GPUI sends roles and labels to the OS through AccessKit | Exact |
 
 ## Motion
@@ -77,7 +72,7 @@ scale or rotate on a `div`**. SVGs can be rotated and scaled with `with_transfor
 | Menus, dialogs and panels close | `with_animation` cannot play an end. `motion::presence` (GPUI Kit's `Presence`) keeps the element until it has faded | Exact |
 | A value changes: knob, ring, bar, chevron, colour | `motion::glide` and `motion::glide_color` | Exact |
 | Loading skeleton shimmer | Animate a gradient's stop positions | Exact |
-| Reduced motion | Read the Windows "Show animations" setting; use 120 ms fades | **Extra** (`windows` crate) |
+| Reduced motion | GPUI shows the end of each animation at once | Exact |
 
 ## Coming to the front on a Mac
 
@@ -88,7 +83,7 @@ stayed behind. `workspace::come_to_front` waits for the window, then calls `cx.a
 has made it a regular app with a Dock icon, which it does before it calls our code. From the Finder, macOS
 activates the app by itself.
 
-## Risks to check in the first story
+## Good to know
 
 1. GPUI Kit pins its own GPUI version. Use that version, not the newest `gpui` on crates.io.
 2. GPUI moves fast and has few docs. Copy patterns from GPUI Kit's examples and from Zed's code.

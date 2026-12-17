@@ -1,0 +1,47 @@
+# Tests Codez on Windows and builds the Windows app. The Mac and Linux apps are built on a Mac with the files in
+# scripts/. Windows needs a compiler for its graphics that only runs on Windows.
+name: Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+      - name: Test
+        run: cargo test --locked --workspace
+      - name: Build
+        run: cargo build --locked --release --package codez-app --bin codez
+      - name: Make the installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path frontend/Cargo.toml -Pattern '^version = "(.*)"').Matches[0].Groups[1].Value
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress }
+          & $iscc /Qp "/DVersion=$version" frontend/windows/installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install it, start the app, and remove it again
+        shell: pwsh
+        run: |
+          Start-Process (Get-Item dist/*-Setup.exe) -ArgumentList "/VERYSILENT", "/CURRENTUSER" -Wait
+          $folder = "$env:LOCALAPPDATA\Programs\Codez"
+          $app = Start-Process "$folder\Codez.exe" -PassThru
+          Start-Sleep 10
+          if ($app.HasExited) { throw "Codez ended with $($app.ExitCode)" }
+          "Memory: $([int]((Get-Process -Id $app.Id).WorkingSet64 / 1MB)) MB"
+          Stop-Process $app
+          Start-Process "$folder\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows
+          path: dist/*-Setup.exe
+          if-no-files-found: error

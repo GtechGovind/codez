@@ -2,9 +2,7 @@
 
 **As a** user, **I want** a side panel like a terminal, with every command and its live output, and the files that Codez wrote, **so that** I can follow long builds without leaving the chat.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Command running, output pane"
-
-![Command running, output pane](../design/09-Agent.png)
+**Design:** canvas boards "Command running, output pane"
 
 **GPUI:** A `list` of rows, with text that can be selected but has no cursor. It draws only the rows on screen. The Files tab is made of the same text.
 
@@ -57,12 +55,7 @@
 
 **Code:** `frontend/src/features/output/`, `frontend/src/features/session/` (`command_rows.rs`, `plain_words.rs`, `shell.rs`)
 
-**Status:** Built; TC6 and TC12 wait for a try with the real backend
+**Status:** Done, manual checks left
 
-**Result (17 Dec 2026, macOS):** The automatic tests pass. The pane was checked in pictures, light and dark.
-
-**Change (17 Dec 2026, new design):** the panel was one command at a time, with a list of all commands. Now it is one terminal.
-The chat no longer opens commands or files in place.
-
-**Change (17 Dec 2026, cards):** the terminal was one long text field with a text cursor, which looked as if one could type
-in it. Now every command is a card.
+**Checked (17 Dec 2026):** all automatic tests pass, TC7 and TC18 in pictures, light and dark. TC6, TC10 and TC12 are
+left for Govind.

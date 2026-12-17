@@ -33,7 +33,7 @@ const WRITING_PERIOD: Duration = Duration::from_millis(250);
 pub struct AiClient {
     client: Client,
     model: String,
-    is_claude: bool,
+    is_anthropic: bool,
 }
 
 pub struct Reply {
@@ -64,7 +64,7 @@ impl AiClient {
         Ok(Self {
             client,
             model: settings.model.clone(),
-            is_claude: AdapterKind::from_model(&settings.model)? == AdapterKind::Anthropic,
+            is_anthropic: AdapterKind::from_model(&settings.model)? == AdapterKind::Anthropic,
         })
     }
 
@@ -133,9 +133,9 @@ impl AiClient {
     fn request(&self, prompt: &str, messages: &[Message]) -> ChatRequest {
         let mut messages: Vec<ChatMessage> =
             messages.iter().map(|message| self.chat_message(message)).collect();
-        // Claude only caches what we mark. Marking the last message caches the whole conversation, so
+        // Anthropic only caches what we mark. Marking the last message caches the whole conversation, so
         // the next turn pays the full price only for what is new. Other providers do this themselves.
-        if self.is_claude
+        if self.is_anthropic
             && let Some(last) = messages.pop()
         {
             messages.push(last.with_options(CacheControl::Ephemeral));

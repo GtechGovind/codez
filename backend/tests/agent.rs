@@ -12,11 +12,11 @@ use codez_backend::{
     session::{Session, SessionStore},
     tools::Tools,
 };
-use support::{EventLog, FakeAi, FakeReply, claude, claude_cut_off, error, openai};
+use support::{EventLog, FakeAi, FakeReply, anthropic, anthropic_cut_off, error, openai};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
-const CLAUDE: &str = "claude-opus-5-5";
+const ANTHROPIC: &str = "claude-opus-5-5";
 
 /// A session in a temporary project folder, talking to a fake AI.
 struct Setup {
@@ -48,16 +48,17 @@ impl Setup {
 
 #[tokio::test]
 async fn works_until_the_final_answer() {
-    let replies = vec![claude("Writing.", &["echo hi > a.txt", "cat a.txt"]), claude("Created a.txt.", &[])];
+    let replies =
+        vec![anthropic("Writing.", &["echo hi > a.txt", "cat a.txt"]), anthropic("Created a.txt.", &[])];
     let mut setup = Setup::new(replies).await;
-    let answer = setup.run(CLAUDE, "Create a.txt").await.unwrap();
+    let answer = setup.run(ANTHROPIC, "Create a.txt").await.unwrap();
 
     assert_eq!(answer, "Created a.txt.");
     assert_eq!(fs::read_to_string(setup.project.path().join("a.txt")).unwrap(), "hi\n");
     assert_eq!(setup.session.info.usage.turns, 2);
     assert!(setup.session.info.usage.cost_usd.unwrap() > 0.0);
     assert_eq!(setup.session.info.usage.commands, 2);
-    assert_eq!(setup.session.info.usage.by_model[CLAUDE].output_tokens, 100);
+    assert_eq!(setup.session.info.usage.by_model[ANTHROPIC].output_tokens, 100);
 
     let events = setup.log.all();
     let mut kinds: Vec<&str> = events
@@ -79,9 +80,9 @@ async fn works_until_the_final_answer() {
 
 #[tokio::test]
 async fn a_failing_command_does_not_end_the_task() {
-    let replies = vec![claude("Trying.", &["cat missing.txt"]), claude("It is missing.", &[])];
+    let replies = vec![anthropic("Trying.", &["cat missing.txt"]), anthropic("It is missing.", &[])];
     let mut setup = Setup::new(replies).await;
-    assert_eq!(setup.run(CLAUDE, "Read it").await.unwrap(), "It is missing.");
+    assert_eq!(setup.run(ANTHROPIC, "Read it").await.unwrap(), "It is missing.");
     assert!(setup.ai.requests()[1].to_string().contains("[exit 1, "));
 }
 
@@ -104,8 +105,8 @@ async fn an_unknown_tool_is_reported_to_the_ai() {
 
 #[tokio::test]
 async fn the_ai_sees_the_status_line() {
-    let mut setup = Setup::new(vec![claude("Looking.", &["echo hi"]), claude("Done.", &[])]).await;
-    setup.run(CLAUDE, "Go").await.unwrap();
+    let mut setup = Setup::new(vec![anthropic("Looking.", &["echo hi"]), anthropic("Done.", &[])]).await;
+    setup.run(ANTHROPIC, "Go").await.unwrap();
 
     let Message::Output { text, .. } = &setup.session.transcript.messages()[2] else {
         panic!("the third message should be the output");
@@ -118,24 +119,24 @@ async fn the_ai_sees_the_status_line() {
 
 #[tokio::test]
 async fn the_session_works_again_after_an_error() {
-    let mut setup = Setup::new(vec![error(401, "wrong key"), claude("Hello.", &[])]).await;
-    let problem = setup.run(CLAUDE, "Hi").await.unwrap_err();
+    let mut setup = Setup::new(vec![error(401, "wrong key"), anthropic("Hello.", &[])]).await;
+    let problem = setup.run(ANTHROPIC, "Hi").await.unwrap_err();
     assert!(problem.to_string().contains("wrong key"));
-    assert_eq!(setup.run(CLAUDE, "Hi again").await.unwrap(), "Hello.");
+    assert_eq!(setup.run(ANTHROPIC, "Hi again").await.unwrap(), "Hello.");
 }
 
 #[tokio::test]
 async fn a_cut_off_reply_is_continued() {
-    let mut setup = Setup::new(vec![claude_cut_off("One, two"), claude("three.", &[])]).await;
-    assert_eq!(setup.run(CLAUDE, "Count").await.unwrap(), "three.");
+    let mut setup = Setup::new(vec![anthropic_cut_off("One, two"), anthropic("three.", &[])]).await;
+    assert_eq!(setup.run(ANTHROPIC, "Count").await.unwrap(), "three.");
     assert!(setup.ai.requests()[1].to_string().contains("cut off by the length limit"));
 }
 
 #[tokio::test]
 async fn a_running_command_reports_its_output() {
-    let replies = vec![claude("Building.", &["echo one; sleep 1; echo two"]), claude("Done.", &[])];
+    let replies = vec![anthropic("Building.", &["echo one; sleep 1; echo two"]), anthropic("Done.", &[])];
     let mut setup = Setup::new(replies).await;
-    setup.run(CLAUDE, "Build").await.unwrap();
+    setup.run(ANTHROPIC, "Build").await.unwrap();
 
     let events = setup.log.all();
     let started = events.iter().find_map(|event| match event {

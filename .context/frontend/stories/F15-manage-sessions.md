@@ -2,9 +2,7 @@
 
 **As a** user, **I want** to rename, pin, duplicate, archive and delete sessions, **so that** a long list stays tidy.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Menus, dialogs, notifications"
-
-![Menus, dialogs, notifications](../design/18-Menus.png)
+**Design:** canvas boards "Menus, dialogs, notifications"
 
 **GPUI:** One menu for right-click and the ⋯ button, drawn over the window; inline rename `Input`.
 
@@ -40,5 +38,4 @@
 
 **Status:** Done
 
-**Result (17 Dec 2026, macOS):** All pass. TC2, TC5 and TC6 need the functions of backend story 7: they
-are marked `ignore` until those are merged, and pass together with them.
+**Checked (17 Dec 2026):** all tests pass.

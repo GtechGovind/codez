@@ -2,14 +2,13 @@
 
 **As a** user, **I want** Ctrl K to reach every session and action, **so that** I never have to hunt for a button.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Ctrl K", "Keyboard shortcuts"
-
-![Ctrl K](../design/12-Palette.png)
-![Keyboard shortcuts](../design/17-SettingsMore.png)
+**Design:** canvas boards "Ctrl K", "Keyboard shortcuts"
 
 **GPUI:** GPUI actions and `KeyBinding`s; the palette is a modal layer with an input and a list.
 
 ## Acceptance criteria
+
+The stories write Ctrl. On a Mac it is ⌘.
 
 - **AC1** Ctrl K opens the palette; Esc closes it; arrows move; Enter runs.
 - **AC2** It lists actions with their shortcuts: New session, Switch model, Open folder, Output pane, Edit transcript, Settings.
@@ -24,7 +23,7 @@
 |---|---|---|---|---|
 | 1 | 1 | Ctrl K, Down, Enter | Second item runs | `palette_runs_the_selected_action` |
 | 2 | 2 | Open the palette | Six actions with shortcuts | `palette_lists_actions` |
-| 3 | 3 | Type F:\Work\api | Offer to start there | manual |
+| 3 | 3 | Type `~/Work/api`, or `F:\Work\api` on Windows | Offer to start there | manual |
 | 4 | 4 | Press each shortcut | Each action runs | manual |
 | 5 | 5 | Type "retr" | Sessions with it in the title, then in a message, each once | `palette_finds_sessions` |
 | 6 | 6 | Press the keys in an empty box, then with two lines | The chat scrolls, then it does not | `the_keys_scroll_from_the_composer` |
@@ -33,9 +32,5 @@
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, Windows 11):** TC1 and TC2 pass on the state. TC3 and TC4 are manual and left
-for Govind.
-
-**Result (17 Dec 2026, macOS):** ⌘ takes the place of Ctrl. TC1 and TC2 pass on the state. Checked in the
-window for TC4: ⌘ with K, N, M, J, B, comma and Down. The other shortcuts and TC3 are left. TC5 passes on
-the state. If the search fails, only the titles are used.
+**Checked (17 Dec 2026):** all automatic tests pass. For TC4, K, N, M, J, B, comma and Down were tried in the window.
+The other shortcuts and TC3 are left for Govind.

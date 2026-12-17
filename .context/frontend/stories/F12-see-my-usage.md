@@ -2,9 +2,7 @@
 
 **As a** user, **I want** to see what I spent by day and by model, **so that** I can choose cheaper models where they do the job.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Usage"
-
-![Usage](../design/15-Usage.png)
+**Design:** canvas boards "Usage"
 
 **GPUI:** Stat tiles, bars as `div`s, GPUI Kit `Table`.
 
@@ -30,5 +28,6 @@
 
 **Status:** Done
 
-**Result (17 Dec 2026, macOS):** All pass. The backend keeps usage per session, so each session counts
-on the day it was last used. It does not count turns per model, so the table has no such column.
+**Checked (17 Dec 2026):** all tests pass.
+
+**Good to know:** usage is kept per session, so each session counts on the day it was last used.
