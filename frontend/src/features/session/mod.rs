@@ -17,6 +17,7 @@ pub mod plain_words;
 pub mod recall;
 mod shell;
 pub mod state;
+mod thinking;
 pub mod view;
 pub mod words;
 

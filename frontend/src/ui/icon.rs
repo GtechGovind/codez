@@ -74,6 +74,7 @@ icons! {
     Sparkle, 1.9, r#"<path d="M12 3.5l2.2 6.3 6.3 2.2-6.3 2.2L12 20.5l-2.2-6.3L3.5 12l6.3-2.2z"/>"#;
     Spinner, 2.6, r#"<path d="M12 3a9 9 0 1 0 9 9"/>"#;
     SquarePen, 1.8, r#"<path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6"/><path d="M17.5 3.5a2.1 2.1 0 0 1 3 3L13 14l-4 1 1-4z"/>"#;
+    Star, 2.6, r#"<path d="M12 3.5v17M4.6 7.75l14.8 8.5M19.4 7.75 4.6 16.25"/>"#;
     Stop, 0.0, r#"<rect x="3" y="3" width="18" height="18" rx="4" fill="black"/>"#;
     Tune, 1.8, r#"<path d="M3 6h8M15 6h6M3 12h4M11 12h10M3 18h11M18 18h3"/><path d="M15 3.5v5M7 9.5v5M14 15.5v5"/>"#;
     Unfold, 1.8, r#"<path d="M4 12h16M12 8.5v-5M9 6l3-3 3 3M12 15.5v5M9 18l3 3 3-3"/>"#;
