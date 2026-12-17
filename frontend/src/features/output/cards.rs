@@ -24,13 +24,15 @@ use crate::{
 
 const CORNER: f32 = 10.0;
 /// From the edge of a card to what is in it.
-const INSET: f32 = 12.0;
+const INSET: f32 = 14.0;
+/// Above a command, and below what stands last in its card.
+const SPACE: f32 = 10.0;
 /// The sign before a command, and the space after it.
 const PROMPT_WIDTH: f32 = 17.0;
 
 impl OutputPane {
     pub(super) fn terminal(&self, cx: &mut Context<Self>) -> Div {
-        let rows = list(self.list.clone(), cx.processor(Self::row)).size_full().pt(px(4.0)).pb(px(12.0));
+        let rows = list(self.list.clone(), cx.processor(Self::row)).size_full().pt(px(4.0)).pb(px(14.0));
         div().relative().flex_1().min_h_0().child(rows).vertical_scrollbar(&self.list)
     }
 
@@ -38,7 +40,7 @@ impl OutputPane {
         let Some(row) = self.log.rows.get(index).cloned() else { return div().into_any_element() };
         let row = match row {
             Row::Folder(folder) => {
-                let folder = div().px(px(6.0)).pt(px(6.0)).pb(px(2.0)).text_code().child(folder);
+                let folder = div().px(px(INSET)).pt(px(8.0)).pb(px(4.0)).text_code().child(folder);
                 folder.text_color(hex(terminal::QUIET))
             }
             Row::Head { card, command, is_open } => self.head(card, command, is_open, cx),
@@ -56,10 +58,10 @@ impl OutputPane {
                 // Round corners need more height than there is, so the upper half is cut off.
                 let edge = self.part(card).absolute().bottom_0().h(px(2.0 * CORNER));
                 let edge = edge.border_b_1().rounded_b(px(CORNER));
-                div().relative().h(px(CORNER)).overflow_hidden().child(edge)
+                div().relative().h(px(SPACE)).overflow_hidden().child(edge)
             }
         };
-        div().w_full().px(px(10.0)).child(row).into_any_element()
+        div().w_full().px(px(12.0)).child(row).into_any_element()
     }
 
     /// A slice of a card, from its left edge to its right edge.
@@ -114,11 +116,11 @@ impl OutputPane {
                     cx.listener(move |pane, _: &ClickEvent, _, cx| pane.fold(card..card + 1, is_open, cx)),
                 )
             });
-        let part = self.part(card).pt(px(8.0)).pb(px(6.0)).border_t_1().rounded_t(px(CORNER)).child(head);
+        let part = self.part(card).pt(px(SPACE)).pb(px(6.0)).border_t_1().rounded_t(px(CORNER)).child(head);
         // The margin of a row is not a part of its height.
-        div().pt(px(8.0)).child(match is_open {
+        div().pt(px(10.0)).child(match is_open {
             Some(true) => part,
-            _ => part.pb(px(8.0)).border_b_1().rounded_b(px(CORNER)),
+            _ => part.pb(px(SPACE)).border_b_1().rounded_b(px(CORNER)),
         })
     }
 
