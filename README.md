@@ -20,7 +20,7 @@ curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/inst
 
 **macOS and Linux in one line, or [download the installer](https://github.com/GtechGovind/codez/releases/latest) for macOS, Windows or Linux**
 
-[Why Codez](#why-codez) · [Numbers](#the-numbers) · [How it works](#how-it-works) · [Build it](#build-it-yourself)
+[Website](https://gtechgovind.github.io/codez/) · [Wiki](https://github.com/GtechGovind/codez/wiki) · [Discussions](https://github.com/GtechGovind/codez/discussions) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -204,8 +204,8 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 | [`scripts/`](scripts) | The installers |
 | [`.github/workflows/`](.github/workflows) | Tests and builds for macOS, Linux and Windows |
 
-Start with the [architecture](.context/frontend/architecture.md). Before a pull request, run
-`cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
+Pull requests are welcome, small ones too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, and the
+[architecture](.context/frontend/architecture.md) how the parts fit together.
 
 ## License
 
