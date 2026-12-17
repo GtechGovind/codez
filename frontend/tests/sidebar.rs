@@ -9,10 +9,14 @@ use codez_app::{
     actions::{UserAction, shortcut_of},
     app::{AppState, SessionState, Status, group_by_folder, next_session},
     bridge::Bridge,
-    features::sidebar::{
-        clock::Clock,
-        cost_card::Costs,
-        session_row::{dot_color, timer},
+    features::{
+        session::home::folders,
+        sidebar::{
+            clock::Clock,
+            cost_card::Costs,
+            folders::{archived, folders_by_age},
+            session_row::{dot_color, timer},
+        },
     },
     theme::Colors,
 };
@@ -32,6 +36,10 @@ fn session(id: &str, folder: &str, hours_ago: u64) -> SessionInfo {
         id: id.into(),
         folder: folder.into(),
         title: format!("Session {id}"),
+        model: None,
+        last_task: None,
+        is_pinned: false,
+        is_archived: false,
         created_at: CLOCK.now_ms - hours_ago * HOUR,
         updated_at: CLOCK.now_ms - hours_ago * HOUR,
         usage: Usage::default(),
@@ -63,7 +71,33 @@ fn sidebar_groups_sessions_by_folder() {
     let ids =
         |group: usize| groups[group].sessions.iter().map(|session| session.id.as_str()).collect::<String>();
     assert_eq!([ids(0), ids(1), ids(2)], ["138", "24579", "6"], "newest first");
-    assert_eq!(next_session(&sessions, Some("8"), 1), Some("2"), "Ctrl Down follows the same order");
+    assert_eq!(next_session(&sessions, Some("8"), 1), Some("2"), "the next session follows the same order");
+}
+
+#[test]
+fn pinned_sessions_are_first_in_their_folder() {
+    let mut sessions = [session("1", "F:/Codez", 0), session("2", "F:/api", 1), session("3", "F:/Codez", 2)];
+    sessions[2].is_pinned = true;
+
+    let groups = group_by_folder(&sessions);
+    let ids: Vec<_> = groups[0].sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(ids, ["3", "1"]);
+    assert_eq!(groups[0].path, Path::new("F:/Codez"), "the folders keep their order");
+    assert_eq!(next_session(&sessions, None, 1), Some("3"), "the first one on screen");
+    assert_eq!(next_session(&sessions, Some("3"), 1), Some("1"));
+}
+
+#[test]
+fn archived_sessions_are_apart() {
+    let mut sessions = [session("1", "F:/Codez", 0), session("2", "F:/api", 1), session("3", "F:/Codez", 2)];
+    sessions[0].is_archived = true;
+    sessions[1].is_archived = true;
+
+    let groups = group_by_folder(&sessions);
+    assert_eq!(groups.len(), 1, "a folder with only archived sessions is not in the list");
+    assert_eq!(groups[0].sessions, [&sessions[2]]);
+    assert_eq!(archived(&sessions), [&sessions[0], &sessions[1]]);
+    assert_eq!(next_session(&sessions, Some("3"), 1), None, "the keys pass the archive by");
 }
 
 #[test]
@@ -87,8 +121,8 @@ fn status_dot_follows_the_task() {
 }
 
 #[test]
-fn ctrl_n_starts_a_session() {
-    assert_eq!(shortcut_of(UserAction::NewSession).map(|shortcut| shortcut.binding), Some("ctrl-n"));
+fn main_key_n_starts_a_session() {
+    assert_eq!(shortcut_of(UserAction::NewSession).map(|shortcut| shortcut.binding), Some("secondary-n"));
 
     let (home, tokio) = (tempfile::tempdir().unwrap(), Runtime::new().unwrap());
     let backend = Backend::new(home.path(), Keys::new("codez-test-sidebar"));
@@ -96,6 +130,30 @@ fn ctrl_n_starts_a_session() {
     app.sessions = vec![session("1", "F:/Codez", 0), session("2", "F:/api", 1)];
     app.current = Some("2".into());
     assert_eq!(app.folder(), Some(Path::new("F:/api")), "the new session gets the folder of the current one");
+}
+
+#[test]
+fn a_new_folder_does_not_change_the_colour_of_the_others() {
+    let mut sessions =
+        vec![session("1", "F:/Codez", 5), session("2", "F:/api", 9), session("3", "F:/api", 0)];
+    assert_eq!(folders_by_age(&sessions), [Path::new("F:/api"), Path::new("F:/Codez")]);
+    sessions.insert(0, session("4", "F:/new", 0));
+    assert_eq!(folders_by_age(&sessions)[..2], [Path::new("F:/api"), Path::new("F:/Codez")]);
+}
+
+#[test]
+fn home_shows_the_current_folder_among_its_tabs() {
+    let names = ["a", "b", "c", "d", "e"];
+    let sessions: Vec<_> = names.iter().zip(0..).map(|(name, hours)| session(name, name, hours)).collect();
+    let groups = group_by_folder(&sessions);
+    let shown = |current: Option<&str>| {
+        let folders = folders(&groups, current.map(Path::new));
+        folders.iter().map(|folder| folder.path.display().to_string()).collect::<String>()
+    };
+    assert_eq!(shown(None), "abcde");
+    assert_eq!(shown(Some("b")), "abcde", "it is a tab already");
+    assert_eq!(shown(Some("e")), "eabcd");
+    assert_eq!(shown(Some("new")), "newabcde", "it has no session yet");
 }
 
 #[test]
@@ -111,7 +169,6 @@ fn cost_card_sums_today() {
     ];
     let costs = Costs::of(&sessions, CLOCK);
     assert_eq!(costs.today(), 1.75, "2 hours ago was yesterday in local time");
-    assert_eq!(costs.summary(), "3k tokens · 3 sessions");
     assert_eq!(costs.per_day, [0.75, 0.0, 0.0, 0.0, 2.0, 3.0, 1.75]);
 }
 

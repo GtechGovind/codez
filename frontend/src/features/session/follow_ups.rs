@@ -1,0 +1,103 @@
+//! What the user may want after a finished task. Only looks at what happened, so it costs nothing.
+
+use super::state::{Command, CommandResult, Entry};
+
+const TEST_RUNNERS: [&str; 17] = [
+    "cargo test",
+    "cargo nextest",
+    "npm test",
+    "npm run test",
+    "npm t ",
+    "pnpm test",
+    "yarn test",
+    "jest",
+    "vitest",
+    "pytest",
+    "go test",
+    "mvn test",
+    "gradle test",
+    "gradlew test",
+    "make test",
+    "phpunit",
+    "dotnet test",
+];
+/// A shorter answer, such as a greeting, has nothing to explain.
+const SHORT_ANSWER: usize = 120;
+const LONG_ANSWER: usize = 1_500;
+
+/// At most three messages that fit what the task did. `entries` are those of the task.
+pub fn follow_ups(entries: &[Entry], is_git: bool) -> Vec<&'static str> {
+    let answer = entries.iter().rev().find_map(|entry| match entry {
+        Entry::Reply(text) => Some(text.trim()),
+        _ => None,
+    });
+    let answer = answer.unwrap_or_default();
+    // The AI asked something, and only the user knows what to say.
+    if answer.ends_with('?') {
+        return Vec::new();
+    }
+    let commands: Vec<&Command> = entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Command(command) => Some(command),
+            _ => None,
+        })
+        .collect();
+    if commands.is_empty() {
+        return match answer.chars().count() {
+            0..SHORT_ANSWER => Vec::new(),
+            SHORT_ANSWER..LONG_ANSWER => vec!["Explain it more simply", "Give me an example"],
+            _ => vec!["Make it shorter", "Explain it more simply", "Give me an example"],
+        };
+    }
+
+    let last = |is_kind: fn(&str) -> bool| commands.iter().rposition(|command| is_kind(&command.text));
+    let tests = last(runs_tests);
+    let written = last(writes_a_file);
+    let committed = last(commits).is_some_and(|commit| went_well(commands[commit]));
+    if tests.is_some_and(|tests| !went_well(commands[tests])) {
+        return vec!["Fix the failing test", "Explain why the test fails"];
+    }
+    if committed {
+        return vec!["Explain the change", "What should we do next?"];
+    }
+    if written.is_none() {
+        return vec!["Explain it in more detail", "Give me a short summary", "What should we do next?"];
+    }
+    let is_tested = tests > written;
+    let mut next = vec![if is_tested { "Explain the change" } else { "Run the tests" }];
+    next.extend(if is_git { &["Show me the diff", "Commit with a good message"][..] } else { &[] });
+    if !is_git && !is_tested {
+        next.push("Explain the change");
+    }
+    next
+}
+
+fn went_well(command: &Command) -> bool {
+    // In `cargo test | tail` the exit code is the one of `tail`.
+    matches!(command.result, Some(CommandResult::Exit { code: 0, .. })) && !command.output.contains("FAILED")
+}
+
+pub fn runs_tests(command: &str) -> bool {
+    TEST_RUNNERS.iter().any(|runner| command.contains(runner))
+}
+
+pub fn commits(command: &str) -> bool {
+    command.contains("git commit")
+}
+
+/// A guess from the text of the command: `cat > a.rs`, `sed -i`, `git apply`.
+fn writes_a_file(command: &str) -> bool {
+    let tools = ["sed -i", "tee ", "git apply", "apply_patch", "patch -", ".write(", "write_text("];
+    tools.iter().any(|tool| command.contains(tool)) || redirects_to_a_file(command)
+}
+
+/// Not `2>&1`, `> /dev/null`, `->`, `=>` or `>=`.
+fn redirects_to_a_file(command: &str) -> bool {
+    command.match_indices('>').any(|(place, _)| {
+        let before = command[..place].chars().next_back();
+        let target = command[place + 1..].trim_start_matches(['>', ' ']);
+        let is_name = target.starts_with(|first: char| first.is_alphabetic() || "./~\"'$_".contains(first));
+        !matches!(before, Some('-' | '=' | '<')) && is_name && !target.starts_with("/dev/")
+    })
+}

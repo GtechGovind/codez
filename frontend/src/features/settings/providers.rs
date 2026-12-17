@@ -1,7 +1,7 @@
 //! Providers and keys. A key goes to the backend and is never shown again.
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, SharedString, Window,
+    AnimationExt, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Window,
     component::{
         input::{InputEvent, InputState},
         select::Select,
@@ -21,15 +21,24 @@ use crate::{
     app::AppState,
     models::{MAIN_PROVIDERS, Provider},
     ollama,
-    theme::{TextStyles, colors, radius, tokens::high_shadow},
-    ui::{self, Button, ButtonStyle, IconName, coming_soon, icon},
+    platform::KEY_STORE,
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{high_shadow, scaled},
+    },
+    ui::{self, Button, ButtonStyle, IconName, icon},
 };
+
+/// The field with the space above it.
+const FIELD_HEIGHT: f32 = 40.0;
 
 /// The field for a new key of one provider.
 pub(super) struct KeyForm {
     app: Entity<AppState>,
     pub(super) provider: Provider,
     pub(super) is_open: bool,
+    /// How far the field has unfolded below the name of its provider, from 0 to 1.
+    pub(super) shown: f32,
     input: Entity<InputState>,
     error: Option<SharedString>,
 }
@@ -57,21 +66,34 @@ impl KeyForm {
             InputEvent::Focus | InputEvent::Blur => {}
         })
         .detach();
-        Self { app, provider, is_open: false, input, error: None }
+        Self { app, provider, is_open: false, shown: 0.0, input, error: None }
     }
 
-    fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = true;
+        self.error = None;
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
     }
 
-    /// Also forgets what was typed.
+    /// Also forgets what was typed. An error stays, so that it does not vanish before the rest does.
     pub(super) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.is_open = false;
-        self.error = None;
+        if self.input.read(cx).focus_handle(cx).is_focused(window) {
+            window.blur(cx);
+        }
         self.input.update(cx, |input, cx| input.set_value("", window, cx));
         cx.notify();
+    }
+
+    pub(super) fn reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.error = None;
+        self.close(window, cx);
+    }
+
+    /// Whether the field shows. A rejected key always has one.
+    pub(super) fn is_wanted(&self, cx: &App) -> bool {
+        self.is_open || self.app.read(cx).rejected.contains(self.provider.id)
     }
 
     /// If the key is refused, the saved one stays.
@@ -84,7 +106,7 @@ impl KeyForm {
             anyhow::Ok(())
         });
         match saved {
-            Ok(()) => self.close(window, cx),
+            Ok(()) => self.reset(window, cx),
             Err(error) => {
                 self.error = Some(format!("Not saved: {error:#}").into());
                 cx.notify();
@@ -92,13 +114,13 @@ impl KeyForm {
         }
     }
 
-    fn error_line(&self, cx: &App) -> Option<Div> {
-        let error = self.error.clone()?;
-        Some(div().text_caption().text_color(colors(cx).stop_text).child(error))
+    fn error_line(&self, cx: &App) -> Option<impl IntoElement + use<>> {
+        let error = div().text_caption().text_color(colors(cx).stop_text).child(self.error.clone()?);
+        Some(error.with_animation("key-error", motion::standard(), motion::rise))
     }
 }
 
-/// The field and its button, below the row of the provider.
+/// The field and its button, below the name of the provider.
 impl Render for KeyForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = Button::new("save-key", "Save", ButtonStyle::Primary)
@@ -109,29 +131,38 @@ impl Render for KeyForm {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .pl(px(58.0))
-            .pr(px(16.0))
-            .pb(px(12.0))
+            .pt(px(8.0))
             .child(div().flex().items_center().gap(px(8.0)).child(field).child(save))
             .children(self.error_line(cx))
+            .when(self.shown < 1.0, |form| {
+                form.relative().h(px(FIELD_HEIGHT * self.shown)).overflow_hidden().opacity(self.shown)
+            })
+            .when(!self.is_wanted(cx), |form| form.child(shield()))
     }
+}
+
+/// Over something that fades away, so that it takes no more clicks.
+fn shield() -> Div {
+    div().absolute().inset_0().occlude()
 }
 
 impl SettingsView {
     pub(super) fn providers(&self, cx: &Context<Self>) -> Div {
-        let about = "Keys live in Windows Credential Manager, never in a file. \
-                     Codez picks the provider from the model name.";
+        let about = format!(
+            "Keys live in {KEY_STORE}, never in a file. Codez picks the provider from the model name."
+        );
         let mut rows: Vec<_> = self.key_forms.iter().filter_map(|form| self.provider_row(form, cx)).collect();
         rows.push(self.other_provider_row(cx));
         div()
-            .child(div().text_color(colors(cx).secondary).child(about))
+            .child(div().text_ui().text_color(colors(cx).secondary).child(about))
             .child(ui::group(rows, cx))
             .child(ui::group(vec![self.ollama_row(cx)], cx))
     }
 
     /// `None` for one of the other providers while it has no key.
     fn provider_row(&self, form: &Entity<KeyForm>, cx: &Context<Self>) -> Option<AnyElement> {
-        let KeyForm { provider, is_open, .. } = *form.read(cx);
+        let KeyForm { provider, is_open, shown, .. } = *form.read(cx);
+        let has_field = shown > 0.0 || form.read(cx).is_wanted(cx);
         let app = self.app.read(cx);
         let status = key_status(provider, app.connected.as_ref(), &app.rejected);
         let has_key = matches!(status, KeyStatus::Connected | KeyStatus::Rejected);
@@ -163,12 +194,17 @@ impl SettingsView {
         );
         // A rejected key always shows its field, so there is nothing to open.
         let is_rejected = status == KeyStatus::Rejected;
-        let control = div().flex_none().when(!is_rejected, |control| control.child(toggle));
         let initial = div().font_weight(FontWeight::SEMIBOLD).child(&provider.name[..1]);
-        let text = with_tile(initial, provider.name, div().text_color(color).child(detail), cx);
-        let row = self.highlight(provider_row(provider), ui::row(text, control), cx);
-        let field = (is_open || is_rejected).then(|| form.clone());
-        Some(div().child(row).children(field).into_any_element())
+        let field = has_field.then(|| form.clone());
+        let detail = div().child(div().text_color(color).child(detail)).children(field);
+        let text = with_tile(initial, provider.name, detail, cx).flex_1();
+        // With a field below the name, the tile stays beside the name.
+        let text = text.when(has_field, |text| text.items_start());
+        let row = match is_rejected {
+            true => ui::row(text, div().hidden()),
+            false => ui::row(text, toggle),
+        };
+        Some(self.highlight(provider_row(provider), row).into_any_element())
     }
 
     fn other_provider_row(&self, cx: &Context<Self>) -> AnyElement {
@@ -180,7 +216,7 @@ impl SettingsView {
         });
         let add = Button::new("add-provider", "Add key", ButtonStyle::Secondary).small().on_click(open);
         let row = ui::row(with_tile(plus, OTHER_PROVIDER.title, detail, cx), add);
-        self.highlight(OTHER_PROVIDER, row, cx).into_any_element()
+        self.highlight(OTHER_PROVIDER, row).into_any_element()
     }
 
     fn ollama_row(&self, cx: &Context<Self>) -> AnyElement {
@@ -191,18 +227,20 @@ impl SettingsView {
                 .child(format!("Running, {}", count(models.len() as u64, "model"))),
             None => div().text_color(colors.secondary).child("Not running"),
         };
-        let address = fixed_value(format!("http://{}", ollama::ADDRESS), 200.0, cx).text_code();
+        let address = div().flex_none().text_code().text_color(colors.secondary).child(ollama::ADDRESS);
         let initial = div().font_weight(FontWeight::SEMIBOLD).child("L");
         let text = with_tile(initial, state::OLLAMA.title, detail, cx);
-        let row = ui::row(text, coming_soon("ollama-address", address).flex_none());
-        self.highlight(state::OLLAMA, row, cx).into_any_element()
+        let row = ui::row(text, address);
+        self.highlight(state::OLLAMA, row).into_any_element()
     }
 
-    /// Above the settings, until it is saved or cancelled.
-    pub(super) fn add_provider_sheet(&self, cx: &Context<Self>) -> impl IntoElement {
+    /// Above the settings, until it is saved or cancelled. `t` is how far it is open.
+    pub(super) fn add_provider_sheet(&self, t: f32, cx: &Context<Self>) -> impl IntoElement {
         let colors = colors(cx);
         let form = self.new_key.read(cx);
-        let label = |text: &'static str| div().pt(px(4.0)).font_weight(FontWeight::MEDIUM).child(text);
+        let label = |text: &'static str| {
+            div().pt(px(6.0)).text_size(scaled(13.0)).font_weight(FontWeight::MEDIUM).child(text)
+        };
         let cancel = Button::new("cancel", "Cancel", ButtonStyle::Secondary)
             .on_click(cx.listener(|view, _, window, cx| view.close_sheet(window, cx)));
         let save = cx.listener(|view, _, window, cx| {
@@ -214,13 +252,13 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .w(px(464.0))
+            .w(px(420.0))
             .max_w_full()
             .p(px(22.0))
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .shadow(high_shadow())
             .occlude()
             .child(div().text_heading().child("Add a provider"))
@@ -238,7 +276,7 @@ impl SettingsView {
             .items_center()
             .justify_center()
             .p(px(16.0))
-            .bg(colors.shell.opacity(0.7))
+            .bg(colors.shell.opacity(0.7 * t))
             .occlude()
             .on_click(cx.listener(|view, _, window, cx| view.close_sheet(window, cx)))
             // Escape closes the sheet first, and only then the settings.
@@ -246,7 +284,8 @@ impl SettingsView {
                 UserAction::Stop => view.close_sheet(window, cx),
                 _ => cx.propagate(),
             }))
-            .child(card)
+            .child(motion::rise(card, t))
+            .when(!form.is_open, |sheet| sheet.child(shield()))
     }
 
     fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -265,25 +304,9 @@ fn with_tile(sign: impl IntoElement, title: &'static str, detail: Div, cx: &App)
         .rounded(radius::ROW)
         .border_1()
         .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
+        .bg(colors(cx).card)
         .child(sign);
-    let title = div().font_weight(FontWeight::MEDIUM).child(title);
-    let text = div().flex().flex_col().min_w_0().child(title).child(detail.text_caption());
-    div().flex().items_center().gap(px(10.0)).min_w_0().child(tile).child(text)
-}
-
-/// Looks like a text field, for a value that cannot be changed yet.
-pub(super) fn fixed_value(text: impl Into<SharedString>, width: f32, cx: &App) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .w(px(width))
-        .h(px(30.0))
-        .px(px(12.0))
-        .rounded(radius::ROW)
-        .border_1()
-        .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
-        .child(text.into())
+    let detail = detail.text_caption().line_height(scaled(19.4));
+    let text = div().flex().flex_col().flex_1().min_w_0().gap(px(3.0)).child(title).child(detail);
+    div().flex().items_center().gap(px(14.0)).min_w_0().child(tile).child(text)
 }

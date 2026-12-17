@@ -1,39 +1,36 @@
-# Story F9: Edit the transcript
+# Story F9: Read and edit the transcript
 
 **As a** user, **I want** to fix, trim or remove what the AI sees, even in very long sessions, **so that** the AI works from the right context.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Edit transcript"
-
-![Edit transcript](../design/14-Transcript.png)
+**Design:** canvas boards "Edit transcript"
 
 **GPUI:** Variable-height virtual `list()`: only rows on screen are drawn, so 3,000 messages stay smooth.
 
-**Backend:** get and save the transcript (story 5).
+**Backend:** reads the transcript, and takes in the changes of its file before each turn (story 5).
 
-**Later:** "Summarize into one note" is shown with a LATER badge.
+**Not in the window:** editing. The page is for reading, and "Edit file" opens the transcript file in your editor.
 
 ## Acceptance criteria
 
-- **AC1** Ctrl E opens edit mode. The model sees exactly this on its next turn.
-- **AC2** I can edit or revert a message, trim or delete a command's output, and remove everything after a point.
-- **AC3** Search and filters (All, Edited, Big output) find messages in long sessions. Old turns fold into one row with "Trim all output".
-- **AC4** Save applies the changes, Discard drops them, Ctrl Z undoes the last change.
+- **AC1** Ctrl E opens the transcript. It shows exactly what the model sees on its next turn.
+- **AC2** "Edit file" opens the transcript file in the editor. It waits while Codez works in the session.
+- **AC3** Search and filters (All, Big output) find messages in long sessions. Old turns fold into one row.
+- **AC4** What I save in the editor shows when I come back to the window, and the list keeps its place.
 - **AC5** A session with 3,000 messages opens in under 300 ms and scrolls smoothly.
 
 ## Test cases
 
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
-| 1 | 1, 4 | Edit a message, Save, send | AI sees the edit | manual |
-| 2 | 2 | Trim one output, Save | Transcript holds the trimmed output | `trim_output_is_saved` |
-| 3 | 3 | Search "retry" | Only matching messages | `search_filters_the_transcript` |
-| 4 | 4 | Edit, then Ctrl Z, then Discard | Nothing changed | `discard_keeps_the_transcript` |
-| 5 | 5 | Open 3,000 messages | Under 300 ms, smooth scroll | manual (timed) |
+| 1 | 2, 4 | Press Edit file, change a message, save, come back, send | The page shows the edit, and the AI sees it | manual |
+| 2 | 3 | Search "retry" | Only matching messages | `search_filters_the_transcript` |
+| 3 | 3 | Choose Big output | Only long outputs | `big_output_filter_shows_only_long_outputs` |
+| 4 | 3 | Open a long session | The old turns are one row | `old_turns_fold_into_one_row` |
+| 5 | 4 | Come back without a change | The list is not built again | `the_same_messages_are_not_news` |
+| 6 | 5 | Open 3,000 messages | Under 300 ms, smooth scroll | manual (timed) |
 
 **Code:** `frontend/src/features/transcript/`
 
-**Status:** Partly done: waits for the backend
+**Status:** Done, manual checks left
 
-**Result (17 Dec 2026, Windows 11):** Read-only for now. TC3 passes. TC1, TC2 and TC4 are blocked:
-the backend cannot save a transcript, so Edit, Trim, Delete, Discard and Save show "Coming soon".
-TC5 is manual and left for Govind.
+**Checked (17 Dec 2026):** all automatic tests pass. TC1 and TC6 are left for Govind.

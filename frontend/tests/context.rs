@@ -3,7 +3,7 @@
 use codez_app::{
     app::{Command, CommandResult, Entry},
     features::session::context::state::{
-        ContextFill, Warnings, is_high, split_by_kind, summary, tokens_text, totals, window_text,
+        ContextFill, Warnings, cached_share, is_high, split_by_kind, summary, tokens_text, window_text,
     },
 };
 use codez_backend::domain::Usage;
@@ -41,7 +41,7 @@ fn context_details_add_up() {
         text: "ls".into(),
         output: "a line of output\n".repeat(500),
         result: Some(CommandResult::Exit { code: 0, seconds: 0.1 }),
-        started: None,
+        ..Command::default()
     };
     let entries =
         [Entry::User("Explain this".into()), Entry::Reply("I'll look.".into()), Entry::Command(command)];
@@ -74,8 +74,7 @@ fn numbers_are_short() {
     assert_eq!([950, 6_000, 48_213, 1_050_000].map(tokens_text), ["950", "6.0k", "48.2k", "1.05M"]);
     assert_eq!([200_000, 1_000_000, 1_048_576].map(window_text), ["200k", "1M", "1.05M"]);
 
-    let usage =
-        Usage { input_tokens: 48_200, output_tokens: 3_100, cached_tokens: 31_000, ..Usage::default() };
-    assert_eq!(totals(&usage), "In 48.2k · out 3.1k · cached 31.0k (64%)");
-    assert_eq!(totals(&Usage::default()), "In 0 · out 0 · cached 0");
+    let usage = Usage { input_tokens: 48_200, cached_tokens: 31_000, ..Usage::default() };
+    assert_eq!(cached_share(&usage).as_deref(), Some("64%"));
+    assert_eq!(cached_share(&Usage::default()), None, "nothing was sent yet");
 }

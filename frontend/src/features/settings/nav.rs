@@ -1,172 +1,154 @@
 //! The sidebar of the settings.
 
 use gpui_kit::{
-    AnyElement, Context, Div, FontWeight, Hsla, Svg, component::input::Input, div, linear_color_stop,
-    linear_gradient, prelude::*, px, rgb, svg, white,
+    AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Stateful, component::input::Input, div,
+    prelude::*, px, white,
 };
 
 use super::{
     SettingsView,
-    state::{GROUPS, KeyStatus, Page, count, key_status},
+    state::{GROUPS, Page},
 };
 use crate::{
     app::Route,
-    assets::LOGO,
-    models::{OLLAMA, providers},
+    features::sidebar::{quiet_text, search_box},
     preferences::ThemeChoice,
-    theme::{
-        TextStyles, colors, radius,
-        tokens::{low_shadow, scaled},
-    },
-    ui::{self, IconName, icon, later_badge},
+    theme::{TextStyles, colors, tokens::tile},
+    title_bar::WindowTop,
+    ui::{self, IconName, color_tile, icon, round_button, title},
+    workspace::{GAP, SIDEBAR_WIDTH, fade_in},
 };
 
 impl SettingsView {
-    pub(super) fn nav(&self, pages: &[Page], cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn nav(&self, pages: &[Page], top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let in_view = self.page_in_view(pages);
-        let groups = GROUPS.into_iter().filter_map(|(title, members)| {
-            let shown = members.iter().filter(|page| pages.contains(page));
-            let items: Vec<_> = shown.map(|page| self.nav_item(*page, in_view == Some(*page), cx)).collect();
-            let title = div()
-                .px(px(18.0))
-                .pt(px(12.0))
-                .pb(px(4.0))
-                .text_size(scaled(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(colors(cx).secondary)
-                .child(title);
-            (!items.is_empty()).then(|| div().flex_none().child(title).children(items))
+        let groups = GROUPS.into_iter().filter_map(|members| {
+            let shown = members.iter().filter(|page| pages.contains(page)).enumerate();
+            let item =
+                |(place, page): (usize, &Page)| self.nav_item(*page, place == 0, in_view == Some(*page), cx);
+            let items: Vec<_> = shown.map(item).collect();
+            (!items.is_empty()).then(|| div().flex().flex_col().flex_none().gap(px(1.0)).children(items))
         });
-        div()
+        let list = div()
             .id("settings-nav")
             .flex()
             .flex_col()
-            .flex_none()
-            .w(px(254.0))
-            .h_full()
+            .flex_1()
+            .min_h_0()
+            .gap(px(14.0))
+            .pt(px(16.0))
             .overflow_y_scroll()
-            .child(self.back(cx))
-            .child(div().flex_none().px(px(10.0)).py(px(8.0)).child(self.search_field(cx)))
-            .child(self.codez_card(cx))
-            .children(groups)
+            .child(ui::thread())
+            .children(groups);
+        let nav = div()
+            .flex()
+            .flex_col()
+            .size_full()
+            .px(px(GAP))
+            .child(self.header(cx))
+            .child(self.search_field(cx))
+            .child(list);
+        // The gap is outside of what scrolls.
+        div()
+            .flex_none()
+            .w(px(SIDEBAR_WIDTH))
+            .h_full()
+            .pt(top.sidebar_gap())
+            .child(fade_in("settings-nav", nav))
     }
 
     /// For a narrow window: no list of pages, so that the sheet has room.
-    pub(super) fn compact_nav(&self, cx: &Context<Self>) -> impl IntoElement {
+    pub(super) fn compact_nav(&self, top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let search = div().flex_1().max_w(px(280.0)).child(self.search_field(cx));
-        div().flex().flex_none().items_center().justify_between().child(self.back(cx)).child(search)
+        let nav = div().flex().flex_none().items_center().justify_between();
+        nav.when(top == WindowTop::Buttons, |nav| nav.h(px(44.0)).pl(top.buttons_end() - px(8.0)))
+            .child(div().flex().items_center().gap(px(8.0)).child(self.back(cx)).child(settings_title()))
+            .child(search)
+    }
+
+    fn header(&self, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .pl(px(2.0))
+            .pr(px(6.0))
+            .pb(px(14.0))
+            .child(self.back(cx))
+            .child(settings_title())
     }
 
     fn back(&self, cx: &Context<Self>) -> impl IntoElement {
-        let colors = colors(cx);
-        let ink = colors.ink;
-        div()
-            .id("back")
-            .flex()
-            .flex_none()
-            .items_center()
-            .gap(px(6.0))
-            .h(px(32.0))
-            .px(px(14.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors.secondary)
-            .cursor_pointer()
-            .hover(move |back| back.text_color(ink))
+        round_button("back", IconName::ChevronLeft, cx)
+            .tooltip(ui::tooltip("Back to the chats (Esc)"))
+            .on_mouse_down(MouseButton::Left, ui::take_press)
             .on_click(cx.listener(|view, _, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
             }))
-            .child(icon(IconName::ChevronLeft, 14.0, colors.secondary))
-            .child("Back to sessions")
     }
 
     fn search_field(&self, cx: &Context<Self>) -> impl IntoElement {
-        let colors = colors(cx);
-        let input = Input::new(&self.search_input).appearance(false).cleanable(true).text_ui().prefix(icon(
-            IconName::Search,
-            14.0,
-            colors.secondary,
-        ));
-        div().rounded(radius::ROW).bg(colors.ink.opacity(0.06)).child(input)
-    }
-
-    fn codez_card(&self, cx: &Context<Self>) -> impl IntoElement {
-        let colors = colors(cx);
-        let ready = self.ready_providers(cx);
-        let status = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .text_caption()
-            .text_color(colors.secondary)
-            .child(ui::dot((ready > 0).then_some(colors.done), cx))
-            .child(format!("{} ready", count(ready, "provider")));
-        let name = div().font_weight(FontWeight::SEMIBOLD).child("Codez");
-        div()
-            .flex()
+        let input = Input::new(&self.search_input).appearance(false).cleanable(true).text_ui().px_0();
+        let Hsla { a: strength, .. } = colors(cx).on_shell;
+        let hovered = Hsla { a: 1.6 * strength, ..colors(cx).on_shell };
+        let ring = div().absolute().inset_0().rounded(px(9.0)).border_1();
+        let ring = ring.border_color(colors(cx).accent.opacity(self.search_focus));
+        search_box(cx)
+            .relative()
             .flex_none()
-            .items_center()
-            .gap(px(12.0))
-            .mx(px(10.0))
-            .my(px(4.0))
-            .p(px(12.0))
-            .rounded(radius::GROUP)
-            .bg(colors.sheet)
-            .shadow(low_shadow())
-            .child(ui::logo(px(40.0), cx))
-            .child(div().flex().flex_col().child(name).child(status))
+            .hover(move |field| field.bg(hovered))
+            .child(div().flex_1().min_w_0().child(input))
+            .child(ring)
     }
 
-    fn nav_item(&self, page: Page, is_selected: bool, cx: &Context<Self>) -> impl IntoElement {
+    /// `is_first`: the line of its group starts here.
+    fn nav_item(&self, page: Page, is_first: bool, is_selected: bool, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
-        let (text, secondary) = match is_selected {
-            true => (colors.on_accent, colors.on_accent.opacity(0.8)),
-            false => (colors.ink, colors.secondary),
-        };
-        let hovered = colors.ink.opacity(0.05);
+        let hovered = colors.ink;
+        let open = is_selected.then(|| (page.title().into(), colors.ink));
+        let on_line = if is_first { ui::thread_start(open) } else { ui::thread_stop(open) };
         div()
             .id(page.title())
             .flex()
+            .flex_none()
             .items_center()
-            .gap(px(10.0))
-            .h(px(38.0))
-            .mx(px(6.0))
-            .my(px(1.0))
-            .px(px(8.0))
-            .rounded(px(10.0))
-            .text_color(text)
+            .gap(px(9.0))
+            .h(px(32.0))
+            .pl(px(8.0))
+            .pr(px(10.0))
+            .text_ui()
             .cursor_pointer()
+            .active(|item| item.opacity(0.7))
             .map(|item| match is_selected {
-                true => item.bg(colors.accent).font_weight(FontWeight::MEDIUM),
-                false => item.hover(move |item| item.bg(hovered)),
+                true => item.font_weight(FontWeight::SEMIBOLD),
+                false => item.text_color(colors.quiet).hover(move |item| item.text_color(hovered)),
             })
             .on_click(cx.listener(move |view, _, _, cx| view.jump_to(page, cx)))
-            .child(tile(page))
+            .child(page_tile(page).child(on_line))
             .child(div().flex_1().min_w_0().truncate().child(page.title()))
-            .children(self.nav_detail(page, text, secondary, cx))
+            .children(self.nav_detail(page, cx))
     }
 
-    /// The small fact at the end of an item.
-    fn nav_detail(&self, page: Page, text: Hsla, secondary: Hsla, cx: &Context<Self>) -> Option<AnyElement> {
+    /// The small fact at the end of an item, or a red dot if the page needs the user.
+    fn nav_detail(&self, page: Page, cx: &Context<Self>) -> Option<AnyElement> {
+        let app = self.app.read(cx);
         let fact = match page {
             Page::Providers => {
-                return Some(number_in_circle(self.ready_providers(cx), text).into_any_element());
+                let dot = div().flex_none().size(px(7.0)).rounded_full().bg(colors(cx).stop_text);
+                return (!app.rejected.is_empty()).then(|| dot.into_any_element());
             }
-            Page::Notifications => return Some(later_badge(cx).into_any_element()),
-            Page::Appearance => theme_label(self.app.read(cx).preferences.theme).into(),
+            Page::Appearance => theme_label(app.preferences.theme).into(),
             Page::Data => self.storage?.size(),
             Page::About => env!("CARGO_PKG_VERSION").into(),
             Page::Agent | Page::Models | Page::Shortcuts => return None,
         };
-        Some(div().text_caption().text_color(secondary).child(fact).into_any_element())
+        Some(quiet_text(fact, cx).into_any_element())
     }
+}
 
-    fn ready_providers(&self, cx: &Context<Self>) -> u64 {
-        let app = self.app.read(cx);
-        let is_connected = |provider: &_| {
-            key_status(*provider, app.connected.as_ref(), &app.rejected) == KeyStatus::Connected
-        };
-        providers().filter(is_connected).count() as u64 + u64::from(app.is_connected(OLLAMA))
-    }
+fn settings_title() -> impl IntoElement {
+    title("Settings", 17.0, FontWeight::SEMIBOLD, -0.01)
 }
 
 pub(super) fn theme_label(theme: ThemeChoice) -> &'static str {
@@ -177,42 +159,15 @@ pub(super) fn theme_label(theme: ThemeChoice) -> &'static str {
     }
 }
 
-fn number_in_circle(number: u64, text: Hsla) -> Div {
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(20.0))
-        .rounded_full()
-        .bg(text.opacity(0.12))
-        .text_size(scaled(11.5))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(number.to_string())
-}
-
-/// A white icon on a gradient. Its colours are used nowhere else, and are the same in both themes.
-fn tile(page: Page) -> Div {
-    let white_icon = |name| icon(name, 15.0, white());
-    let (top, bottom, sign): (u32, u32, Svg) = match page {
-        Page::Providers => (0x4A95FF, 0x0A66D8, white_icon(IconName::KeyRound)),
-        Page::Models => (0xA485F2, 0x6A3DC4, white_icon(IconName::Cpu)),
-        Page::Agent => (0x5A5A5E, 0x2B2B2E, white_icon(IconName::Terminal)),
-        Page::Appearance => (0x5E6AFF, 0x393EC9, white_icon(IconName::Contrast)),
-        Page::Notifications => (0xFF7A6B, 0xD13438, white_icon(IconName::Bell)),
-        Page::Shortcuts => (0x98989E, 0x58585C, white_icon(IconName::Keyboard)),
-        Page::Data => (0x3CC57A, 0x1F9D55, white_icon(IconName::Database)),
-        Page::About => (0xFF7B55, 0xF2542D, svg().size(px(17.0)).path(LOGO).text_color(white())),
+fn page_tile(page: Page) -> Div {
+    let (color, name) = match page {
+        Page::Providers => (tile::BLUE, IconName::Key),
+        Page::Models => (tile::PURPLE, IconName::Chip),
+        Page::Agent => (tile::GRAPHITE, IconName::Prompt),
+        Page::Appearance => (tile::INDIGO, IconName::Contrast),
+        Page::Shortcuts => (tile::GREY, IconName::Keyboard),
+        Page::Data => (tile::GREEN, IconName::Database),
+        Page::About => (tile::EMBER, IconName::Z),
     };
-    let gradient =
-        linear_gradient(180.0, linear_color_stop(rgb(top), 0.0), linear_color_stop(rgb(bottom), 1.0));
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(26.0))
-        .rounded(px(7.0))
-        .bg(gradient)
-        .child(sign)
+    color_tile(color, 20.0).relative().child(icon(name, 12.0, white()))
 }

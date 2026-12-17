@@ -2,148 +2,103 @@
 
 pub mod state;
 
+use codez_backend::domain::Usage;
 use gpui_kit::{
-    Anchor, AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, Window,
-    base::Selectable, component::popover::Popover, div, prelude::*, px,
+    Anchor, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, MouseButton, Stateful, Window,
+    anchored, base::motion::MotionReveal, deferred, div, prelude::*, px,
 };
 
 use crate::{
-    app::{AppState, Route, SessionState},
-    models,
+    app::{AppState, Overlay, Route},
+    features::session::controls::close_later,
     theme::{
-        TextStyles, colors, motion, radius,
-        tokens::{high_shadow, scaled},
+        TextStyles, Theme, colors, mix, motion, radius,
+        tokens::{hex, high_shadow, scaled},
     },
-    ui::{self, Button, ButtonStyle, IconName, Part, coming_soon},
+    ui::{self, Button, ButtonStyle, IconName, Part, icon, title},
 };
 use state::{
-    ContextFill, Kind, Warnings, cost_text, is_high, percent_text, split_by_kind, summary, tokens_text,
-    totals, window_text,
+    ContextFill, Kind, Warnings, cached_share, cost_text, is_high, percent_text, split_by_kind, summary,
+    tokens_text, window_text,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MeterPlace {
-    /// "Context ▬▬ 48.2k / 200k"
-    Header,
-    /// "◔ 24% · $0.21"
-    Composer,
-}
-
-/// Shows how full the context is. A click opens the details.
+/// Shows how full the context is, such as "◔ 24% · $0.21". A click opens the details.
 pub struct ContextMeter {
     app: Entity<AppState>,
-    place: MeterPlace,
-    ring: RingMove,
-}
-
-/// The ring moves from one share to the next. Each move has a number, so that it plays once.
-#[derive(Clone, Copy, Default)]
-struct RingMove {
-    number: usize,
-    from: f32,
-    to: f32,
+    /// Leaves out what the ring tells already.
+    is_short: bool,
 }
 
 impl ContextMeter {
-    pub fn new(app: Entity<AppState>, place: MeterPlace, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, place, ring: RingMove::default() }
+        Self { app, is_short: false }
     }
 
-    fn move_ring(&mut self, share: f32) {
-        if share != self.ring.to {
-            self.ring = RingMove { number: self.ring.number + 1, from: self.ring.to, to: share };
-        }
+    /// For a narrow composer.
+    pub fn set_short(&mut self, is_short: bool, cx: &mut Context<Self>) {
+        self.is_short = is_short;
+        cx.notify();
     }
-}
 
-impl Render for ContextMeter {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let app = self.app.clone();
-        let state = app.read(cx);
-        let Some(session) = state.session() else { return div().into_any_element() };
-        let fill = ContextFill::new(&session.info.usage, &state.settings.model);
-        self.move_ring(fill.share().unwrap_or_default());
-        let (content, anchor) = match self.place {
-            MeterPlace::Header => (header_meter(session, fill, cx), Anchor::TopRight),
-            MeterPlace::Composer => (composer_meter(session, fill, self.ring, cx), Anchor::BottomRight),
+    /// The ring with the share, and the text beside it. `open` is how far the details are open.
+    fn button(&self, fill: ContextFill, share: f32, open: f32, cx: &mut Context<Self>) -> Stateful<Div> {
+        let cost = self.app.read(cx).session().and_then(|session| session.info.usage.cost_usd);
+        let text = match (self.is_short, fill.window) {
+            // The details still have the numbers.
+            (true, Some(_)) => None,
+            (true, None) => Some(summary(&fill, None)),
+            (false, _) => Some(summary(&fill, cost)),
         };
-        Popover::new("context")
-            .anchor(anchor)
-            .offset(px(8.0))
-            .appearance(false)
-            .trigger(MeterButton { content, is_open: false })
-            .content(move |_, _, cx| details(&app, cx))
-            .into_any_element()
-    }
-}
-
-/// A click on it opens the details.
-#[derive(IntoElement)]
-struct MeterButton {
-    content: Div,
-    is_open: bool,
-}
-
-impl Selectable for MeterButton {
-    fn selected(mut self, selected: bool) -> Self {
-        self.is_open = selected;
-        self
-    }
-
-    fn is_selected(&self) -> bool {
-        self.is_open
-    }
-}
-
-impl RenderOnce for MeterButton {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let toggle = cx.listener(|meter, _, _, cx| {
+            meter.app.update(cx, |app, cx| app.toggle_overlay(Overlay::Context, cx));
+        });
         let colors = colors(cx);
-        let hovered = colors.line;
-        self.content
+        let (hovered, pressed) = (colors.line, colors.off);
+        let (slice, edge) = match is_high(share) {
+            true => (colors.working, colors.working),
+            false => (colors.ink, colors.secondary),
+        };
+        div()
             .id("meter")
             .flex()
             .flex_none()
             .items_center()
             .gap(px(8.0))
             .h(px(32.0))
-            .px(px(10.0))
+            .px(px(11.0))
             .rounded(radius::PILL)
-            .bg(if self.is_open { colors.line } else { colors.fill })
-            .text_caption()
+            .bg(mix(colors.fill, colors.line, open))
+            .text_size(scaled(13.0))
+            .text_color(mix(colors.secondary, colors.ink.opacity(0.85), open))
             .whitespace_nowrap()
             .cursor_pointer()
             .hover(move |button| button.bg(hovered))
+            .active(move |button| button.bg(pressed))
+            .on_click(toggle)
+            .children(fill.window.map(|_| ui::context_meter(share, slice, edge)))
+            .children(text)
     }
 }
 
-fn header_meter(session: &SessionState, fill: ContextFill, cx: &App) -> Div {
-    let colors = colors(cx);
-    let used = div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .when(fill.share().is_some_and(is_high), |used| used.text_color(colors.working_text))
-        .child(tokens_text(fill.tokens));
-    let window = fill
-        .window
-        .map(|window| div().text_color(colors.secondary).child(format!("/ {}", window_text(window))));
-    let split = split_by_kind(&session.entries, fill.tokens);
-    let bar = fill.window.map(|window| div().w(px(64.0)).child(bar(&split, window, 6.0, cx)));
-    let numbers = div().flex().gap(px(5.0)).child(used).children(window);
-    div().child("Context").children(bar).child(numbers)
-}
-
-fn composer_meter(session: &SessionState, fill: ContextFill, ring: RingMove, cx: &App) -> Div {
-    let colors = colors(cx);
-    let (ink, amber, track) = (colors.ink, colors.working, colors.line);
-    let RingMove { number, from, to } = ring;
-    let ring = div().with_animation(("ring", number), motion::gentle(), move |ring, t| {
-        let share = from + (to - from) * t;
-        ring.child(ui::context_ring(share, if is_high(share) { amber } else { ink }, track))
-    });
-    div()
-        .text_color(colors.secondary)
-        .children(fill.window.map(|_| ring))
-        .child(summary(&fill, session.info.usage.cost_usd))
+impl Render for ContextMeter {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let app = self.app.read(cx);
+        let Some(session) = app.session() else { return div() };
+        let fill = ContextFill::new(&session.info.usage, app.model());
+        let is_open = app.overlay == Some(Overlay::Context);
+        // Of this session: the details of another one do not fade out with these numbers.
+        let details_id = ("details", session.info.id.clone());
+        let share = motion::glide("ring", fill.share().unwrap_or_default(), motion::GENTLE, window, cx);
+        let open = motion::presence(details_id, is_open, motion::STANDARD, window, cx);
+        let details = open.and_then(|t| Some(motion::surface(details(&self.app, is_open, cx)?, is_open, t)));
+        let details = details.map(|details| {
+            let place = anchored().anchor(Anchor::BottomRight).snap_to_window_with_margin(px(4.0));
+            div().absolute().top(px(-10.0)).right_0().child(deferred(place.child(details)))
+        });
+        let button = self.button(fill, share, open.unwrap_or_default(), cx);
+        div().relative().child(button).children(details)
+    }
 }
 
 fn bar(split: &[(Kind, u64)], window: u64, height: f32, cx: &App) -> impl IntoElement + use<> {
@@ -166,142 +121,172 @@ fn kind_color(kind: Kind, cx: &App) -> Hsla {
 }
 
 /// The card that a click opens.
-fn details(app: &Entity<AppState>, cx: &App) -> AnyElement {
+fn details(app: &Entity<AppState>, is_open: bool, cx: &App) -> Option<Div> {
     let state = app.read(cx);
-    let Some(session) = state.session() else { return div().into_any_element() };
+    let session = state.session()?;
     let usage = &session.info.usage;
-    let fill = ContextFill::new(usage, &state.settings.model);
+    let fill = ContextFill::new(usage, state.model());
     let split = split_by_kind(&session.entries, fill.tokens);
     let colors = colors(cx);
-    let cost = div()
-        .flex()
-        .justify_between()
-        .child("This session")
-        .children(usage.cost_usd.map(|cost| value(cost_text(cost))));
-    let summarize = div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .text_color(colors.secondary)
-        .child(ui::later_badge(cx))
-        .child("Auto-summarize old turns at 90%");
-
-    div()
-        .relative()
+    let menu_app = app.clone();
+    let card = div()
         .flex()
         .flex_col()
-        .gap(px(12.0))
-        .w(px(342.0))
-        .p(px(16.0))
-        .rounded(radius::GROUP)
+        .gap(px(14.0))
+        .w(px(300.0))
+        .px(px(15.0))
+        .py(px(13.0))
+        .rounded(px(16.0))
         .border_1()
         .border_color(colors.line)
-        .bg(colors.sheet)
+        .bg(colors.card)
         .text_color(colors.ink)
-        .text_caption()
+        .text_size(scaled(13.0))
         .shadow(high_shadow())
-        .child(used_tokens(fill, &state.settings.model, cx))
-        .children(fill.window.map(|window| bar(&split, window, 8.0, cx)))
-        .child(legend(&split, cx))
-        .child(div().h(px(1.0)).bg(colors.line))
-        .child(div().flex().flex_col().gap(px(4.0)).child(cost).child(totals(usage)))
-        .child(detail_actions(app))
-        .child(coming_soon("summarize-later", summarize))
-        .with_animation("context-details", motion::standard(), |card, t| {
-            card.opacity(t).top(px(4.0 * (1.0 - t)))
+        .occlude()
+        .when(is_open, |card| {
+            card.on_mouse_up_out(MouseButton::Left, move |_, _, cx| {
+                close_later(&menu_app, Overlay::Context, cx);
+            })
         })
-        .into_any_element()
+        .child(used_tokens(app, fill, cx))
+        .children(fill.window.map(|window| bar(&split, window, 6.0, cx)))
+        .child(div().flex().children(split.iter().map(|(kind, tokens)| kind_tile(*kind, *tokens, cx))))
+        .child(div().h(px(1.0)).bg(colors.line))
+        .child(totals_row(usage, cx));
+    Some(card)
 }
 
-fn used_tokens(fill: ContextFill, model: &str, cx: &App) -> Div {
-    let secondary = colors(cx).secondary;
-    let model = match fill.window {
-        Some(window) => format!("{} · {} window", models::label(model), window_text(window)),
-        None => models::label(model).to_owned(),
-    };
-    let used = match fill.percent() {
-        Some(percent) => format!("tokens used · {percent}"),
-        None => "tokens used".to_owned(),
-    };
-    let title = div().flex_none().text_ui().font_weight(FontWeight::SEMIBOLD).child("Context");
-    let tokens = div().text_size(scaled(24.0)).font_weight(FontWeight::BOLD).child(tokens_text(fill.tokens));
-    let line = |start: Div, end: String| {
-        let end = div().min_w_0().truncate().text_color(secondary).child(end);
-        div().flex().items_baseline().gap(px(7.0)).child(start).child(end)
-    };
-    div().flex().flex_col().gap(px(4.0)).child(line(title, model)).child(line(tokens, used))
-}
-
-/// What each colour of the bar means, in two columns.
-fn legend(split: &[(Kind, u64)], cx: &App) -> Div {
-    let item = |(kind, tokens): &(Kind, u64)| {
-        div()
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap(px(6.0))
-            .child(div().flex_none().size(px(8.0)).rounded(px(2.0)).bg(kind_color(*kind, cx)))
-            .child(div().flex_1().min_w_0().child(kind.label()))
-            .child(value(tokens_text(*tokens)))
-    };
-    let lines = split.chunks(2).map(|line| div().flex().gap(px(14.0)).children(line.iter().map(item)));
-    let note = div().text_color(colors(cx).secondary).child("Split by kind is estimated");
-    div().flex().flex_col().gap(px(8.0)).children(lines).child(note)
-}
-
-fn value(text: String) -> Div {
-    div().flex_none().font_weight(FontWeight::MEDIUM).child(text)
-}
-
-fn detail_actions(app: &Entity<AppState>) -> Div {
+/// `48.2k / 1M`, and the button that opens the transcript to make it shorter.
+fn used_tokens(app: &Entity<AppState>, fill: ContextFill, cx: &App) -> Div {
+    let used = title(tokens_text(fill.tokens), 24.0, FontWeight::SEMIBOLD, -0.01);
+    let window = fill.window.map(|tokens| {
+        let window = div().text_body().text_color(colors(cx).secondary);
+        window.child(format!("/ {}", window_text(tokens)))
+    });
     let app = app.clone();
-    let trim = Button::new("trim-output", "Trim command output", ButtonStyle::Secondary).small();
-    let edit = Button::new("edit-transcript", "Edit transcript", ButtonStyle::Secondary)
-        .small()
+    let edit = ui::round_button("edit-transcript", IconName::Edit, cx)
+        .mr(px(-6.0))
+        .tooltip(ui::tooltip("Edit transcript"))
         .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Transcript, cx)));
-    div().flex().gap(px(6.0)).child(coming_soon("trim-output-later", trim)).child(edit)
+    div().flex().items_center().gap(px(7.0)).child(used).children(window).child(div().flex_1()).child(edit)
+}
+
+/// What each colour of the bar means, with its tokens. The name is in the tooltip.
+fn kind_tile(kind: Kind, tokens: u64, cx: &App) -> impl IntoElement {
+    let name = match kind {
+        Kind::SystemPrompt => IconName::Sliders,
+        Kind::UserMessages => IconName::Person,
+        Kind::Replies => IconName::Sparkle,
+        Kind::CommandOutput => IconName::Prompt,
+    };
+    let (fill, color) = kind_colors(kind, cx.global::<Theme>().is_dark);
+    let tile = div()
+        .flex()
+        .items_center()
+        .justify_center()
+        .size(px(34.0))
+        .rounded(px(10.0))
+        .bg(hex(fill))
+        .child(icon(name, 17.0, hex(color)));
+    div()
+        .id(kind.label())
+        .flex()
+        .flex_col()
+        .flex_1()
+        .items_center()
+        .gap(px(6.0))
+        .tooltip(ui::tooltip(format!("{}, an estimate", kind.label())))
+        .child(tile)
+        .child(div().font_weight(FontWeight::MEDIUM).child(tokens_text(tokens)))
+}
+
+/// Behind the icon, and the icon itself.
+fn kind_colors(kind: Kind, is_dark: bool) -> (u32, u32) {
+    match (kind, is_dark) {
+        (Kind::SystemPrompt, false) => (0xF2F1EE, 0x5F5F64),
+        (Kind::UserMessages, false) => (0xE8F0FC, 0x0A58BD),
+        (Kind::Replies, false) => (0xF0EBFB, 0x6B3FC4),
+        (Kind::CommandOutput, false) => (0xFFF3DD, 0x8A5200),
+        (Kind::SystemPrompt, true) => (0x2C2C2F, 0xC7C7CC),
+        (Kind::UserMessages, true) => (0x16273D, 0x8AB8FF),
+        (Kind::Replies, true) => (0x2A2140, 0xC3A9F7),
+        (Kind::CommandOutput, true) => (0x3A2A10, 0xFFC867),
+    }
+}
+
+/// What the session used until now.
+fn totals_row(usage: &Usage, cx: &App) -> Div {
+    let quiet = colors(cx).secondary;
+    let total = |name: IconName, tooltip: &'static str, value: String| {
+        div()
+            .id(tooltip)
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .tooltip(ui::tooltip(tooltip))
+            .child(icon(name, 14.0, quiet))
+            .child(value)
+    };
+    let cost = usage.cost_usd.map(|cost| total(IconName::Dollar, "Cost of this session", cost_text(cost)));
+    div()
+        .flex()
+        .justify_between()
+        .children(cost)
+        .child(total(IconName::ArrowUp, "Tokens sent", tokens_text(usage.input_tokens)))
+        .child(total(IconName::ArrowDown, "Tokens received", tokens_text(usage.output_tokens)))
+        .children(cached_share(usage).map(|share| total(IconName::Bolt, "Read from the cache", share)))
 }
 
 /// The line above the composer when the context is nearly full. Empty otherwise.
 pub struct ContextWarning {
     app: Entity<AppState>,
     warnings: Warnings,
+    /// The session and its share when the warning was last needed. It still shows them while it closes.
+    last: Option<(String, f32)>,
 }
 
 impl ContextWarning {
     pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, warnings: Warnings::default() }
+        Self { app, warnings: Warnings::default(), last: None }
     }
 
     /// The current session and its share, if the warning has to show.
     fn nearly_full(&mut self, cx: &App) -> Option<(String, f32)> {
         let app = self.app.read(cx);
         let info = &app.session()?.info;
-        let share = ContextFill::new(&info.usage, &app.settings.model).share()?;
+        let share = ContextFill::new(&info.usage, app.model()).share()?;
         self.warnings.is_shown(&info.id, share).then(|| (info.id.clone(), share))
     }
 }
 
 impl Render for ContextWarning {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some((session, share)) = self.nearly_full(cx) else { return div().into_any_element() };
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = self.nearly_full(cx);
+        let is_open = now.is_some();
+        // Each session has its own, so that the warning of one does not fade out over another.
+        let id = ("warning", self.app.read(cx).current.clone().unwrap_or_default());
+        let open = motion::presence(id, is_open, motion::GENTLE, window, cx);
+        self.last = now.or(self.last.take());
+        let Some((t, (session, share))) = open.zip(self.last.clone()) else {
+            return div().into_any_element();
+        };
         let text = format!(
-            "{} of the context is used. Trim long command output or start a fresh session from here.",
+            "{} of the context is used. Start a new session soon, so that the AI has room to work.",
             percent_text(share)
         );
-        let trim = Button::new("trim", "Trim", ButtonStyle::Link);
         let new_session = Button::new("new-session", "New session", ButtonStyle::Link)
             .on_click(cx.listener(|warning, _, _, cx| warning.app.update(cx, |app, cx| app.new_session(cx))));
-        let close = ui::round_button("close-warning", IconName::X, cx).size(px(28.0)).on_click(cx.listener(
-            move |warning, _, _, cx| {
+        let close = ui::round_button("close-warning", IconName::Close, cx).size(px(28.0)).on_click(
+            cx.listener(move |warning, _, _, cx| {
                 warning.warnings.close(&session);
                 cx.notify();
-            },
-        ));
+            }),
+        );
         let colors = colors(cx);
-        let ring = ui::context_ring(share, colors.working, colors.working.opacity(0.25));
-        div()
+        let ring = ui::context_meter(share, colors.working, colors.working);
+        let warning = div()
             .flex()
             .flex_wrap()
             .items_start()
@@ -313,11 +298,11 @@ impl Render for ContextWarning {
             .text_color(colors.working_text)
             .text_ui()
             .child(div().flex().flex_none().items_center().h(px(28.0)).child(ring))
-            .child(div().flex_1().min_w(px(200.0)).py(px(4.0)).child(text))
-            .child(coming_soon("trim-later", trim).flex_none())
+            .child(div().flex_1().min_w(px(200.0)).py(px(4.0)).line_height(scaled(20.25)).child(text))
             .child(new_session)
-            .child(close)
-            .with_animation("context-warning", motion::gentle(), |warning, t| warning.opacity(t))
-            .into_any_element()
+            .child(close);
+        let warning = div().w_full().pb(px(8.0)).child(motion::surface(warning, is_open, t));
+        // The composer makes room for it, and takes the room back.
+        MotionReveal::new("reveal", t, warning.into_any_element()).into_any_element()
     }
 }

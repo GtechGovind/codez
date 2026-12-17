@@ -41,3 +41,15 @@ pub struct ToolCall {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signatures: Vec<String>,
 }
+
+/// A message without the lines that Codez added at its end for the AI, such as the usage.
+pub fn without_notes(text: &str) -> &str {
+    let mut text = text.trim_end();
+    loop {
+        let start = text.rfind('\n').map_or(0, |end| end + 1);
+        if !text[start..].starts_with("[codez]") {
+            return text;
+        }
+        text = text[..start].trim_end();
+    }
+}

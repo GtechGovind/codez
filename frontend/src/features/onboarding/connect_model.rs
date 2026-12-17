@@ -10,15 +10,18 @@ use super::{
 use crate::{
     app::AppState,
     models::{self, ANTHROPIC, GEMINI, OLLAMA, OPENAI, Provider},
-    theme::{TextStyles, colors, radius},
+    platform::KEY_STORE,
+    theme::{
+        TextStyles, colors, mix, radius,
+        tokens::{CODE_FONT, scaled},
+    },
     ui::{self, IconName},
 };
 
 impl Onboarding {
     pub(super) fn connect_model(&self, cx: &mut Context<Self>) -> Div {
         let provider = self.state.provider;
-        let next = next_button("connect", "Continue", cx)
-            .cursor_pointer()
+        let next = next_button("connect", "Continue", true, cx)
             .on_click(cx.listener(|onboarding, _, window, cx| onboarding.connect(window, cx)));
         let rows = [[ANTHROPIC, OPENAI], [GEMINI, OLLAMA]].map(|providers| {
             let cards = providers.map(|provider| self.provider_card(provider, cx));
@@ -41,14 +44,15 @@ impl Onboarding {
             ANTHROPIC => "Claude Opus and Sonnet",
             OPENAI => "GPT models",
             GEMINI => "Google models",
-            _ if is_found => "Found on this PC · free, no key",
+            _ if is_found => "Found on this computer · free, no key",
             _ => "Free local models · not found yet",
         };
         let colors = colors(cx);
         let (background, border, text_color) = match is_found {
             true => (colors.done_fill, colors.done.opacity(0.35), colors.done_text),
-            false => (colors.sheet, colors.line, colors.secondary),
+            false => (colors.card, colors.line, colors.secondary),
         };
+        let (hovered, pressed) = (mix(background, colors.ink, 0.03), mix(background, colors.ink, 0.07));
         let card = div()
             .id(provider.id)
             .flex()
@@ -56,18 +60,25 @@ impl Onboarding {
             .flex_1()
             .min_w_0()
             .justify_center()
-            .gap(px(2.0))
-            .min_h(px(66.0))
+            .gap(px(4.0))
             .rounded(radius::GROUP)
             .bg(background)
             .cursor_pointer()
+            .hover(move |card| card.bg(hovered))
+            .active(move |card| card.bg(pressed))
             .on_click(choose)
-            .child(div().text_ui().font_weight(FontWeight::SEMIBOLD).child(provider.name))
-            .child(div().text_caption().text_color(text_color).child(text));
+            .child(
+                div()
+                    .text_body()
+                    .line_height(scaled(17.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(provider.name),
+            )
+            .child(div().text_caption().line_height(scaled(15.0)).text_color(text_color).child(text));
         // The wider border takes its pixel from the padding, so that the text stays in its place.
         match provider == self.state.provider {
-            true => card.border_2().px(px(13.0)).border_color(colors.ink),
-            false => card.border_1().px(px(14.0)).border_color(border),
+            true => card.border_2().p(px(13.0)).border_color(colors.ink),
+            false => card.border_1().p(px(14.0)).border_color(border),
         }
     }
 
@@ -98,10 +109,11 @@ impl Onboarding {
             .items_center()
             .h(px(42.0))
             .px(px(4.0))
-            .rounded(px(12.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(border)
-            .child(Input::new(&self.key).appearance(false));
+            .font_family(CODE_FONT)
+            .child(Input::new(&self.key).appearance(false).text_size(scaled(13.0)));
         div().child(label(format!("{} API key", provider.name))).child(field)
     }
 
@@ -161,10 +173,13 @@ fn key_page(provider: Provider) -> Option<&'static str> {
 }
 
 fn key_note(key_page: &'static str, cx: &mut Context<Onboarding>) -> Div {
+    let accent = colors(cx).accent;
     let link = div()
         .id("key-page")
-        .text_color(colors(cx).accent)
+        .text_color(accent)
         .cursor_pointer()
+        .hover(move |link| link.text_color(accent.opacity(0.8)))
+        .active(move |link| link.text_color(accent.opacity(0.6)))
         .on_click(move |_, _, cx| cx.open_url(key_page))
         .child("Where do I get a key?");
     div()
@@ -174,6 +189,6 @@ fn key_note(key_page: &'static str, cx: &mut Context<Onboarding>) -> Div {
         .mt(px(8.0))
         .text_caption()
         .text_color(colors(cx).secondary)
-        .child("Saved in Windows Credential Manager, never in a file.")
+        .child(format!("Saved in {KEY_STORE}, never in a file."))
         .child(link)
 }

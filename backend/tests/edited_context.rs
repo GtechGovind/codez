@@ -11,8 +11,9 @@ use codez_backend::{
     session::{Session, SessionStore},
     tools::Tools,
 };
-use support::{FakeAi, FakeReply, bash_path, claude, error};
+use support::{FakeAi, FakeReply, anthropic, bash_path, error};
 use tempfile::TempDir;
+use tokio_util::sync::CancellationToken;
 
 const LONG: &str = "a very long message";
 
@@ -29,7 +30,7 @@ impl Setup {
         let store = SessionStore::new(home.path().join("sessions"));
         let session = store.create(home.path()).unwrap();
         let mut setup = Self { home, store, session };
-        setup.run(LONG, vec![claude("Noted.", &[])]).await;
+        setup.run(LONG, vec![anthropic("Noted.", &[])]).await;
         setup
     }
 
@@ -38,7 +39,8 @@ impl Setup {
         let settings = ai.settings("claude-opus-5-5");
         let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
         let tools = Tools::new(self.home.path(), &settings).unwrap();
-        run_task(&client, &tools, &mut self.session, text, &|_| {}).await.unwrap();
+        run_task(&client, &tools, &mut self.session, text, &CancellationToken::new(), &|_| {}).await.unwrap();
+        self.session.save().unwrap();
         ai
     }
 
@@ -46,16 +48,17 @@ impl Setup {
         self.session.transcript.file().into()
     }
 
-    /// A command with which the AI shortens the first message.
+    /// A command with which the AI shortens the first message. The `sed` of macOS needs a suffix after
+    /// `-i`.
     fn shorten(&self) -> String {
-        format!("sed -i 's/{LONG}/short/' '{}' && echo edited", bash_path(&self.file()))
+        format!("sed -i.old 's/{LONG}/short/' '{}' && echo edited", bash_path(&self.file()))
     }
 }
 
 #[tokio::test]
 async fn an_edit_by_the_ai_is_used_next() {
     let mut setup = Setup::new().await;
-    let replies = vec![claude("Cleaning.", &[&setup.shorten()]), claude("Done.", &[])];
+    let replies = vec![anthropic("Cleaning.", &[&setup.shorten()]), anthropic("Done.", &[])];
     let ai = setup.run("Clean up", replies).await;
 
     let requests = ai.requests();
@@ -81,7 +84,7 @@ async fn an_edit_made_while_closed_is_used() {
 async fn a_broken_edit_is_ignored() {
     let mut setup = Setup::new().await;
     let break_it = format!("echo broken > '{}'", bash_path(&setup.file()));
-    let ai = setup.run("Clean up", vec![claude("Cleaning.", &[&break_it]), claude("Done.", &[])]).await;
+    let ai = setup.run("Clean up", vec![anthropic("Cleaning.", &[&break_it]), anthropic("Done.", &[])]).await;
 
     let second = ai.requests()[1]["messages"].to_string();
     assert!(second.contains(LONG));
@@ -93,7 +96,8 @@ async fn a_broken_edit_is_ignored() {
 async fn a_refused_edit_is_rolled_back() {
     let mut setup = Setup::new().await;
     let shorten = setup.shorten();
-    let replies = vec![claude("Cleaning.", &[&shorten]), error(400, "bad message"), claude("Done.", &[])];
+    let replies =
+        vec![anthropic("Cleaning.", &[&shorten]), error(400, "bad message"), anthropic("Done.", &[])];
     let ai = setup.run("Clean up", replies).await;
 
     assert_eq!(ai.requests()[1]["messages"][0]["content"], "short");
@@ -111,7 +115,7 @@ async fn a_refused_edit_keeps_my_new_message() {
     fs::write(setup.file(), edited).unwrap();
     setup.session = setup.store.open(&setup.session.info.id).unwrap();
 
-    let ai = setup.run("My new question", vec![error(400, "bad message"), claude("Done.", &[])]).await;
+    let ai = setup.run("My new question", vec![error(400, "bad message"), anthropic("Done.", &[])]).await;
     let second = ai.requests()[1]["messages"].to_string();
     assert!(second.contains(LONG) && second.contains("My new question"));
 }
@@ -119,7 +123,7 @@ async fn a_refused_edit_keeps_my_new_message() {
 #[tokio::test]
 async fn an_edit_drops_old_reasoning() {
     let mut setup = Setup::new().await;
-    let replies = vec![claude("Cleaning.", &[&setup.shorten()]), claude("Done.", &[])];
+    let replies = vec![anthropic("Cleaning.", &[&setup.shorten()]), anthropic("Done.", &[])];
     let ai = setup.run("Clean up", replies).await;
 
     assert!(ai.requests()[0].to_string().contains("signed"));

@@ -47,15 +47,10 @@ pub fn summary(fill: &ContextFill, cost_usd: Option<f64>) -> String {
     }
 }
 
-/// The session's totals: `In 48.2k · out 3.1k · cached 31.0k (64%)`.
-pub fn totals(usage: &Usage) -> String {
-    let [input, output, cached] =
-        [usage.input_tokens, usage.output_tokens, usage.cached_tokens].map(tokens_text);
-    let cached_share = match usage.input_tokens {
-        0 => String::new(),
-        input => format!(" ({})", percent_text(usage.cached_tokens as f32 / input as f32)),
-    };
-    format!("In {input} · out {output} · cached {cached}{cached_share}")
+/// How much of what was sent came from the cache: `64%`. `None` if nothing was sent yet.
+pub fn cached_share(usage: &Usage) -> Option<String> {
+    let has_sent = usage.input_tokens > 0;
+    has_sent.then(|| percent_text(usage.cached_tokens as f32 / usage.input_tokens as f32))
 }
 
 pub fn percent_text(share: f32) -> String {
@@ -106,7 +101,7 @@ impl Kind {
 /// to `tokens` exactly.
 pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
     /// About the length of the backend's `prompt.md` and its description of the bash tool.
-    const SYSTEM_PROMPT_LENGTH: usize = 2_000;
+    const SYSTEM_PROMPT_LENGTH: usize = 3_600;
 
     let (mut user, mut replies, mut output) = (0, 0, 0);
     for entry in entries {

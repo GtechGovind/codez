@@ -16,9 +16,20 @@ pub enum Event {
         reason: String,
         wait_s: u64,
     },
+    /// The AI is writing a tool call, which can take a while for a long file. Sent now and then, with
+    /// how much there is so far. `ToolStarted` follows when the call is complete.
+    WritingCommand {
+        characters: usize,
+    },
     ToolStarted {
         call: ToolCall,
     },
+    /// What a running command printed since the last event of this kind.
+    ToolOutput {
+        call_id: String,
+        text: String,
+    },
+    /// The command ended, also because the user stopped it. `output` is the whole text the AI sees.
     ToolFinished {
         call_id: String,
         output: String,

@@ -8,6 +8,8 @@ use codez_backend::domain::Settings;
 use crate::{
     actions::SHORTCUTS,
     models::{MAIN_PROVIDERS, Provider},
+    numbers::thousands,
+    platform,
     preferences::Preferences,
 };
 
@@ -19,27 +21,25 @@ pub enum Page {
     Agent,
     Models,
     Appearance,
-    Notifications,
     Shortcuts,
     Data,
     About,
 }
 
-/// The sidebar. The sheet has its own order: [`Page::ALL`].
-pub const GROUPS: [(&str, &[Page]); 3] = [
-    ("Models", &[Page::Providers, Page::Models, Page::Agent]),
-    ("Workspace", &[Page::Appearance, Page::Notifications, Page::Shortcuts]),
-    ("Codez", &[Page::Data, Page::About]),
+/// The sidebar, in the order of the sheet.
+pub const GROUPS: [&[Page]; 3] = [
+    &[Page::Providers, Page::Models, Page::Agent],
+    &[Page::Appearance, Page::Shortcuts],
+    &[Page::Data, Page::About],
 ];
 
 impl Page {
     /// From the top of the sheet to the bottom.
-    pub const ALL: [Page; 8] = [
+    pub const ALL: [Page; 7] = [
         Page::Providers,
-        Page::Agent,
         Page::Models,
+        Page::Agent,
         Page::Appearance,
-        Page::Notifications,
         Page::Shortcuts,
         Page::Data,
         Page::About,
@@ -51,15 +51,10 @@ impl Page {
             Page::Agent => "Agent and commands",
             Page::Models => "Models and prices",
             Page::Appearance => "Appearance",
-            Page::Notifications => "Notifications",
             Page::Shortcuts => "Keyboard shortcuts",
             Page::Data => "Data and storage",
-            Page::About => "About and updates",
+            Page::About => "About",
         }
-    }
-
-    pub fn is_later(self) -> bool {
-        matches!(self, Page::Notifications | Page::About)
     }
 
     pub fn rows(self) -> Vec<Row> {
@@ -67,15 +62,12 @@ impl Page {
             Page::Providers => {
                 MAIN_PROVIDERS.map(provider_row).into_iter().chain([OTHER_PROVIDER, OLLAMA]).collect()
             }
-            Page::Agent => {
-                vec![RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT, MAX_STEPS, SYSTEM_PROMPT]
-            }
-            Page::Models => vec![DEFAULT_MODEL, DEFAULT_EFFORT, ENDPOINT, PRICES],
+            Page::Agent => vec![RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT],
+            Page::Models => vec![DEFAULT_MODEL, ENDPOINT, PRICES],
             Page::Appearance => vec![THEME, TEXT_SIZE],
-            Page::Notifications => vec![TASK_FINISHED, TASK_FAILED, SOUND, TASKBAR_BADGE],
             Page::Shortcuts => SHORTCUTS.iter().map(|shortcut| row(shortcut.label, "key")).collect(),
-            Page::Data => vec![SESSIONS_FOLDER, EXPORT, AUTO_DELETE],
-            Page::About => vec![VERSION, LOGS],
+            Page::Data => vec![SESSIONS_FOLDER],
+            Page::About => vec![VERSION],
         }
     }
 }
@@ -85,15 +77,10 @@ pub struct Row {
     pub title: &'static str,
     /// Other words that find it.
     words: &'static str,
-    pub is_later: bool,
 }
 
 const fn row(title: &'static str, words: &'static str) -> Row {
-    Row { title, words, is_later: false }
-}
-
-const fn later(title: &'static str, words: &'static str) -> Row {
-    Row { title, words, is_later: true }
+    Row { title, words }
 }
 
 pub fn provider_row(provider: Provider) -> Row {
@@ -103,32 +90,21 @@ pub fn provider_row(provider: Provider) -> Row {
 pub const OTHER_PROVIDER: Row = row("Add another provider", "api key groq xai deepseek openrouter");
 pub const OLLAMA: Row = row("Ollama, local", "provider address url offline");
 
-pub const RUN_WITHOUT_ASKING: Row = row("Run commands without asking", "permission approve");
+pub const RUN_WITHOUT_ASKING: Row = row("Codez runs commands without asking", "permission approve");
 pub const SHELL: Row = row("Shell", "bash terminal git");
 pub const COMMAND_TIMEOUT: Row = row("Stop a command after", "time limit timeout seconds");
-pub const OUTPUT_LIMIT: Row = row("Output the model sees per command", "limit bytes");
-pub const MAX_STEPS: Row = row("Max steps per turn", "limit");
-pub const SYSTEM_PROMPT: Row = row("System prompt", "instructions");
+pub const OUTPUT_LIMIT: Row = row("Output the AI sees per command", "limit bytes kb size tokens cost");
 
 pub const DEFAULT_MODEL: Row = row("Default model", "ai");
-pub const DEFAULT_EFFORT: Row = later("Default effort", "thinking");
 pub const ENDPOINT: Row = row("Custom address", "endpoint url gateway server");
-pub const PRICES: Row = row("Price table for cost estimates", "dollars tokens money");
+pub const PRICES: Row = row("Price table", "cost dollars tokens money estimate");
 
 pub const THEME: Row = row("Theme", "dark light system colour color");
 pub const TEXT_SIZE: Row = row("Text size", "font zoom");
 
-pub const TASK_FINISHED: Row = row("When a task finishes", "done");
-pub const TASK_FAILED: Row = row("When a task stops with an error", "failed");
-pub const SOUND: Row = row("Play a sound", "");
-pub const TASKBAR_BADGE: Row = row("Show a badge on the taskbar icon while working", "");
+pub const SESSIONS_FOLDER: Row = row("Sessions are saved in", "folder files size explorer finder");
 
-pub const SESSIONS_FOLDER: Row = row("Sessions are saved in", "folder files size explorer");
-pub const EXPORT: Row = later("Export all sessions as Markdown", "");
-pub const AUTO_DELETE: Row = later("Delete archived sessions older than 30 days", "");
-
-pub const VERSION: Row = row(concat!("Codez ", env!("CARGO_PKG_VERSION")), "version update check");
-pub const LOGS: Row = row("Open logs folder", "");
+pub const VERSION: Row = row(concat!("Codez ", env!("CARGO_PKG_VERSION")), "version");
 
 // ---- Search ----
 
@@ -198,6 +174,11 @@ pub enum Field {
     TextSize,
 }
 
+/// What a "KB" is in the output limit: the saved default is 40,000 bytes.
+const KB: f64 = 1_000.0;
+/// About how many bytes of text make one token.
+const BYTES_PER_TOKEN: usize = 4;
+
 const TEXT_SIZES: RangeInclusive<f32> = 12.0..=20.0;
 
 impl Field {
@@ -220,15 +201,35 @@ impl Field {
         match self {
             Field::Shell | Field::Endpoint => None,
             Field::CommandTimeout => Some("seconds"),
-            Field::OutputLimit => Some("bytes"),
+            Field::OutputLimit => Some("KB"),
             Field::TextSize => Some("px"),
         }
+    }
+
+    /// What it does, where the title alone does not say it.
+    pub fn about(self, settings: &Settings) -> Option<String> {
+        Some(match self {
+            Field::Shell => return None,
+            Field::CommandTimeout => "If the AI does not ask for another limit itself".into(),
+            Field::OutputLimit => {
+                let tokens = thousands((settings.output_limit / BYTES_PER_TOKEN) as u64);
+                format!(
+                    "Up to about {tokens} tokens each time. Of a longer output, the AI gets the start and \
+                     the end. More lets it see more, but every request costs more and the context fills \
+                     sooner."
+                )
+            }
+            Field::Endpoint => {
+                "For a gateway or your own server. Replaces the address of the provider.".into()
+            }
+            Field::TextSize => return None,
+        })
     }
 
     /// What an empty field means.
     pub fn placeholder(self) -> &'static str {
         match self {
-            Field::Shell => "Git Bash, found automatically",
+            Field::Shell => platform::SHELL_HINT,
             Field::Endpoint => "None",
             Field::CommandTimeout | Field::OutputLimit | Field::TextSize => "",
         }
@@ -240,8 +241,8 @@ impl Field {
             Field::Shell => {
                 settings.bash_path.as_ref().map(|path| path.display().to_string()).unwrap_or_default()
             }
-            Field::CommandTimeout => settings.command_timeout_s.to_string(),
-            Field::OutputLimit => settings.output_limit.to_string(),
+            Field::CommandTimeout => thousands(settings.command_timeout_s),
+            Field::OutputLimit => with_thousands(settings.output_limit as f64 / KB),
             Field::Endpoint => settings.endpoint.clone().unwrap_or_default(),
             Field::TextSize => preferences.text_size.to_string(),
         }
@@ -258,7 +259,11 @@ impl Field {
                 settings.bash_path = not_empty.map(Into::into);
             }
             Field::CommandTimeout => settings.command_timeout_s = number(text)?,
-            Field::OutputLimit => settings.output_limit = number(text)?,
+            Field::OutputLimit => {
+                let size: f64 = number(text.trim_end_matches(['K', 'k', 'B', 'b']).trim_end())?;
+                ensure!(size >= 1.0, "the AI must see at least 1 KB");
+                settings.output_limit = (size * KB).round() as usize;
+            }
             Field::Endpoint => settings.endpoint = not_empty.map(Into::into),
             Field::TextSize => {
                 let size = number(text)?;
@@ -275,7 +280,14 @@ impl Field {
 }
 
 fn number<T: FromStr>(text: &str) -> Result<T> {
-    text.parse().ok().with_context(|| format!("\"{text}\" is not a number that fits here"))
+    text.replace(',', "").parse().ok().with_context(|| format!("\"{text}\" is not a number that fits here"))
+}
+
+/// `1234.5` -> `1,234.5`.
+fn with_thousands(number: f64) -> String {
+    let text = number.to_string();
+    let decimals = text.split_once('.').map(|(_, decimals)| format!(".{decimals}"));
+    thousands(number as u64) + &decimals.unwrap_or_default()
 }
 
 // ---- Storage ----
@@ -306,12 +318,12 @@ impl Storage {
         const MB: u64 = 1024 * KB;
         match self.bytes {
             0..MB => format!("{} KB", self.bytes.div_ceil(KB)),
-            bytes => format!("{} MB", bytes / MB),
+            bytes => format!("{} MB", thousands(bytes / MB)),
         }
     }
 }
 
 /// `1 file`, `2 files`.
 pub fn count(number: u64, thing: &str) -> String {
-    format!("{number} {thing}{}", if number == 1 { "" } else { "s" })
+    format!("{} {thing}{}", thousands(number), if number == 1 { "" } else { "s" })
 }

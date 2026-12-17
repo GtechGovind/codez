@@ -4,9 +4,16 @@ use std::time::{Duration, Instant};
 
 use codez_app::{
     app::{Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status},
-    features::session::words,
+    features::session::{
+        follow_ups::follow_ups,
+        hints,
+        recall::{Arrow, recall},
+        words,
+    },
 };
-use codez_backend::domain::{AssistantMessage, Event, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+use codez_backend::domain::{
+    AssistantMessage, Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage,
+};
 use serde_json::json;
 
 fn opened(messages: Vec<Message>) -> SessionState {
@@ -14,6 +21,10 @@ fn opened(messages: Vec<Message>) -> SessionState {
         id: "1".into(),
         folder: "F:/AI/Codez".into(),
         title: String::new(),
+        model: None,
+        last_task: None,
+        is_pinned: false,
+        is_archived: false,
         created_at: 0,
         updated_at: 0,
         usage: Usage::default(),
@@ -115,7 +126,7 @@ fn esc_stops_the_task() {
 }
 
 #[test]
-fn done_pill_shows_the_summary() {
+fn done_line_shows_the_summary() {
     let now = Instant::now();
     let mut session = opened(Vec::new());
     session.info.usage.cost_usd = Some(0.10);
@@ -133,7 +144,6 @@ fn done_pill_shows_the_summary() {
     // Only what this task cost, not the whole session.
     assert_eq!(words::done_summary(*seconds, *commands, *cost_usd), "in 2m 14s · 2 commands · $0.34");
     assert_eq!(session.status(), Status::Done);
-    assert_eq!(session.reply_before(last), Some("All good."), "this is what the copy button copies");
 
     assert_eq!(words::done_summary(4.2, 0, None), "in 4s", "an unknown cost is left out");
     assert_eq!(words::done_summary(60.0, 1, Some(0.001)), "in 1m 0s · 1 command · <$0.01");
@@ -168,20 +178,71 @@ fn every_error_has_a_readable_reason() {
 }
 
 #[test]
-fn a_chip_fills_the_composer() {
+fn chips_come_after_a_finished_task() {
     let now = Instant::now();
     let mut session = started(now);
+    apply(&mut session, run("a", "ls", "src\n[exit 0, 0.1s]"), now);
     assert!(session.follow_ups().is_empty(), "no chips while it works");
+    apply(&mut session, [text("There is one folder."), done()], now);
+    assert_eq!(session.follow_ups().len(), 3);
 
-    apply(&mut session, [text("Done."), usage(1, 0.1), done()], now);
-    let chips = session.follow_ups();
-    assert_eq!(chips, ["Commit with a good message", "Add a test for this", "Explain the change"]);
-
-    // The text is only put in the composer. It is gone once something was sent.
-    session.start(chips[0], now);
-    assert!(session.follow_ups().is_empty());
+    session.start("Go on", now);
+    assert!(session.follow_ups().is_empty(), "gone once something was sent");
     apply(&mut session, [Event::Stopped], now);
     assert!(session.follow_ups().is_empty(), "no chips after a stopped task");
+}
+
+#[test]
+fn chips_fit_what_happened() {
+    let command = |text: &str, output: &str, code| {
+        let result = Some(CommandResult::Exit { code, seconds: 0.1 });
+        let (text, output) = (text.into(), output.into());
+        Entry::Command(Command { text, output, result, ..Command::default() })
+    };
+    let reply = |text: &str| Entry::Reply(text.into());
+    let write = || command("cat > src/a.rs <<'EOF'\nfn a() {}\nEOF", "", 0);
+
+    assert!(follow_ups(&[reply("Hello! What can I do?")], true).is_empty(), "the AI asked something");
+    assert!(follow_ups(&[reply("Hello.")], true).is_empty(), "there is nothing to explain");
+    assert_eq!(follow_ups(&[reply(&"word ".repeat(50))], true)[0], "Explain it more simply");
+    assert_eq!(follow_ups(&[reply(&"word ".repeat(500))], true)[0], "Make it shorter");
+
+    let edited = follow_ups(&[write(), reply("Done.")], true);
+    assert_eq!(edited, ["Run the tests", "Show me the diff", "Commit with a good message"]);
+    assert_eq!(follow_ups(&[write(), reply("Done.")], false), ["Run the tests", "Explain the change"]);
+
+    let tested = [write(), command("cargo test", "test result: ok", 0), reply("Done.")];
+    let expected = ["Explain the change", "Show me the diff", "Commit with a good message"];
+    assert_eq!(follow_ups(&tested, true), expected);
+    for failed in [command("npm test", "", 1), command("cargo test | tail", "test result: FAILED", 0)] {
+        assert_eq!(follow_ups(&[write(), failed], true)[0], "Fix the failing test");
+    }
+
+    let committed = [write(), command("git add -A && git commit -m 'Add a'", "", 0)];
+    assert!(!follow_ups(&committed, true).contains(&"Commit with a good message"));
+    for look in ["ls 2>&1", "rg 'a -> b' src 2>/dev/null", "awk '$1 >= 3' x", "git diff > /dev/null"] {
+        assert!(!follow_ups(&[command(look, "", 0)], true).contains(&"Run the tests"), "{look}");
+    }
+}
+
+#[test]
+fn arrows_bring_back_sent_messages() {
+    let user = |text: &str| Message::User { text: text.into() };
+    let session = opened(vec![user("first"), user("second")]);
+    let up = |shown, text| recall(&session, shown, text, Arrow::Up);
+    let down = |shown, text| recall(&session, shown, text, Arrow::Down);
+
+    assert_eq!(up(None, ""), Some(Some(0)));
+    assert_eq!(up(Some(0), "second"), Some(Some(1)));
+    assert_eq!(up(Some(1), "first"), Some(Some(1)), "the oldest stays");
+    assert_eq!(down(Some(1), "first"), Some(Some(0)));
+    assert_eq!(down(Some(0), "second"), Some(None), "then it is empty again");
+
+    assert_eq!(up(Some(0), "second, changed"), None, "the arrow moves the cursor");
+    assert_eq!(up(None, "my text"), None);
+    assert_eq!(down(None, ""), None);
+    assert_eq!(up(Some(1), ""), Some(Some(0)), "emptied by hand: it starts again");
+    assert_eq!(recall(&opened(Vec::new()), None, "", Arrow::Up), None);
 }
 
 #[test]
@@ -196,8 +257,7 @@ fn time_limit_row() {
     let Entry::Command(command) = &session.entries[2] else { panic!("no command") };
     let result = command.result.as_ref().expect("the command is finished");
     assert_eq!(*result, CommandResult::TimedOut { seconds: 120.0 });
-    assert_eq!(words::verb(result), "Stopped");
-    assert_eq!(words::time_note(result).as_deref(), Some("after 2 min. The agent was told."));
+    assert_eq!(hints::line(command).title, "Stopped a command after 2 min");
     assert_eq!(command.output, "ready");
 }
 
@@ -251,18 +311,116 @@ fn a_retry_discards_the_text_of_the_turn() {
 }
 
 #[test]
-fn long_texts_are_cut_for_the_rows() {
-    assert_eq!(words::last_lines("a\nb\nc\nd", 2), ("c\nd", 4));
-    assert_eq!(words::last_lines("a\nb\n", 2), ("a\nb\n", 2));
-    assert_eq!(words::last_lines("", 2), ("", 0));
-    assert_eq!(words::first_line("cd src\nls"), "cd src …");
-    assert_eq!(words::first_line("ls "), "ls");
-}
-
-#[test]
 fn times_are_short() {
     assert_eq!([words::clock(41.9), words::clock(3723.0)], ["0:41", "1:02:03"]);
     assert_eq!([words::command_time(9.82), words::command_time(134.0)], ["9.8 s", "2m 14s"]);
-    let limited = CommandResult::TimedOut { seconds: 90.0 };
-    assert_eq!(words::time_note(&limited).as_deref(), Some("after 90 s. The agent was told."));
+    assert_eq!([words::time_limit(90.0), words::time_limit(120.0)], ["90 s", "2 min"]);
+}
+
+/// The only command of a session in which it just ran.
+fn command_after(events: impl IntoIterator<Item = Event>) -> Command {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, events, now);
+    session.commands().next().expect("a command ran").clone()
+}
+
+#[test]
+fn a_stopped_command_keeps_its_output() {
+    let start = || Event::ToolStarted { call: call("a", "cargo test") };
+    let output = "Compiling\n[stopped by the user, 4.2s]".into();
+    let stopped = command_after([start(), Event::ToolFinished { call_id: "a".into(), output }]);
+    assert_eq!((stopped.output.as_str(), stopped.result), ("Compiling", Some(CommandResult::Stopped)));
+
+    // Without a last word from the backend, what was printed so far stays.
+    let printed = Event::ToolOutput { call_id: "a".into(), text: "Compiling\n".into() };
+    let stopped = command_after([start(), printed, Event::Stopped]);
+    assert_eq!((stopped.output.as_str(), stopped.result), ("Compiling\n", Some(CommandResult::Stopped)));
+}
+
+#[test]
+fn a_cut_output_says_so() {
+    let cut = "start\n...[70 bytes cut; full output: /tmp/a.txt]...\nend";
+    let mut command = command_after(run("a", "seq 100", &format!("{cut}\n[exit 0, 0.1s]")));
+    assert_eq!(&cut[command.cut().expect("it is cut")], "...[70 bytes cut; full output: /tmp/a.txt]...");
+
+    command.full_output = Some("start\nmiddle\nend".into());
+    assert_eq!((command.cut(), command.shown_output()), (None, "start\nmiddle\nend"));
+
+    let similar = command_after(run("a", "cat x", "...[a] and [b]...\n[exit 0, 0.1s]"));
+    assert_eq!(similar.cut(), None);
+}
+
+#[test]
+fn progress_shows_while_a_command_is_written() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, [text("I'll write it."), Event::WritingCommand { characters: 2_134 }], now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+    assert_eq!(words::writing_command(2_134), "Writing a command, 2.1k characters");
+    assert_eq!(words::writing_command(90), "Writing a command, 90 characters");
+}
+
+#[test]
+fn a_quiet_reply_shows_that_we_wait() {
+    let Some(earlier) = Instant::now().checked_sub(Duration::from_secs(10)) else { return };
+    let mut session = started(earlier);
+    apply(&mut session, [text("First.")], earlier);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+    apply(&mut session, [text(" Second.")], Instant::now());
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1)]);
+    apply(&mut session, [usage(1, 0.01)], Instant::now());
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking], "the turn is over");
+}
+
+fn reopened(messages: Vec<Message>, last_task: TaskEnd) -> SessionState {
+    let mut info = opened(Vec::new()).info;
+    info.last_task = Some(last_task);
+    SessionState::new(SessionDetails { info, messages })
+}
+
+#[test]
+fn a_reopened_session_shows_how_it_ended() {
+    let user = Message::User { text: "Do it".into() };
+    let reply = Message::Assistant(AssistantMessage {
+        text: "It works now. ".repeat(20),
+        ..AssistantMessage::default()
+    });
+    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, cost_usd: None };
+
+    let session = reopened(vec![user.clone(), reply.clone()], done.clone());
+    assert_eq!(session.status(), Status::Done);
+    assert!(!session.follow_ups().is_empty());
+
+    let session = reopened(vec![user.clone(), reply.clone(), user.clone()], done);
+    assert_eq!(session.status(), Status::Idle, "the last message was never answered");
+    assert!(session.follow_ups().is_empty());
+
+    let session = reopened(vec![user], TaskEnd::Failed { message: "HTTP 401".into() });
+    assert!(matches!(session.entries.last(), Some(Entry::Ending(Ending::Failed { .. }))));
+    assert!(session.follow_ups().is_empty());
+}
+
+#[test]
+fn a_missing_model_is_told_apart() {
+    let message = r#"The model "x" does not exist at Anthropic. Pick another model."#;
+    assert_eq!(Failure::of(message), Failure::NoSuchModel);
+    assert_eq!(words::failure_title(Failure::NoSuchModel, None), "This model does not exist");
+}
+
+#[test]
+fn a_quick_command_after_another_does_not_flash() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, run("a", "ls", "x\n[exit 0, 0.1s]"), now);
+    let before = session.rows();
+    assert_eq!(before, [Row::Entry(0), Row::Entry(1), Row::Thinking]);
+
+    let call = call("b", "pwd");
+    apply(&mut session, [Event::ToolStarted { call }], Instant::now());
+    assert_eq!(session.rows(), before, "nothing moves while it may still be quick");
+    session.command_mut(1).unwrap().started = Instant::now().checked_sub(Duration::from_secs(1));
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2)], "now it has its line");
+    apply(&mut session, [Event::ToolFinished { call_id: "b".into(), output: "[exit 0, 1.0s]".into() }], now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Commands(1..3), Row::Thinking]);
 }

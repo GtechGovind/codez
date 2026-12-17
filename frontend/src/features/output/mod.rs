@@ -1,284 +1,392 @@
-//! Story F5: see command output.
+//! Story F5: the side panel, with the terminal of a session and the files that Codez wrote.
 
+mod cards;
+mod files;
 pub mod state;
+pub mod text;
 
-use std::{ops::Range, time::Instant};
+use std::{
+    ops::Range,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
-    AnimationExt, App, ClickEvent, Context, Div, DragMoveEvent, EmptyView, Entity, FontWeight,
-    HighlightStyle, ListHorizontalSizingBehavior, MouseButton, SharedString, Stateful, StyledText,
-    UniformListScrollHandle, Window,
-    component::scroll::{ScrollableElement, ScrollbarAxis},
-    div,
-    prelude::*,
-    px, uniform_list,
+    App, ClickEvent, ClipboardItem, Context, Div, Entity, FollowMode, FontWeight, Hsla, ListAlignment,
+    ListOffset, ListState, MouseButton, SharedString, Stateful, Window, div, prelude::*, px,
 };
 
 use crate::{
-    app::{AppState, Command, SessionState},
-    theme::{TextStyles, colors, motion, radius, tokens::scaled},
-    ui,
+    app::{AppEvent, AppState, SessionState},
+    theme::{
+        TextStyles, colors, mix, motion, radius,
+        tokens::{hex, terminal},
+    },
+    title_bar::HEADER_HEIGHT,
+    ui::{self, IconName, SegmentColors, icon, take_press},
 };
-use state::{OutputState, Tab, Verdict, result_text, verdict};
-
-const MIN_WIDTH: f32 = 280.0;
-/// The pane takes at most this much of the window.
-const MAX_SHARE: f32 = 0.6;
-const PADDING: f32 = 14.0;
+use files::Files;
+use state::{Log, Tab, whole_text};
+use text::OVERDRAW;
 
 pub struct OutputPane {
     app: Entity<AppState>,
-    state: OutputState,
-    scroll: UniformListScrollHandle,
-    commands_scroll: UniformListScrollHandle,
-    is_resizing: bool,
+    tab: Tab,
+    pub log: Log,
+    /// The rows of the log. It follows the end, unless the user scrolled up to read.
+    pub list: ListState,
+    wraps: bool,
+    /// The commands that the user clicked in the chat.
+    shown: Moment,
+    /// The cards that were unfolded last.
+    opened: Moment,
+    /// The cards that came last.
+    added: Moment,
+    /// When the last task started. A new one takes the terminal back to its end.
+    task: Option<Instant>,
+    files: Files,
 }
 
-/// What is dragged to change the width.
-struct LeftEdge;
+/// The colours of the bar: the terminal is dark in both themes, a file is a page.
+struct BarColors {
+    line: Hsla,
+    control: Hsla,
+    raised: Hsla,
+    text: Hsla,
+    quiet: Hsla,
+    hovered: Hsla,
+    pressed: Hsla,
+}
 
-impl OutputPane {
-    pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self {
-            app,
-            state: OutputState::default(),
-            scroll: UniformListScrollHandle::new(),
-            commands_scroll: UniformListScrollHandle::new(),
-            is_resizing: false,
+/// What happened to some cards, and shows for a short time. It is kept here and not in the rows, because
+/// the list forgets a row that is off the screen.
+#[derive(Debug, Clone)]
+struct Moment {
+    cards: Range<usize>,
+    started: Instant,
+    time: Duration,
+}
+
+impl Moment {
+    fn new(cards: Range<usize>, time: Duration, cx: &App) -> Self {
+        let time = if cx.reduce_motion() { Duration::ZERO } else { time };
+        Self { cards, started: cx.background_executor().now(), time }
+    }
+
+    /// From 0 to 1. A card that it is not about is always at 1.
+    fn progress(&self, card: usize, cx: &App) -> f32 {
+        match self.cards.contains(&card) && self.is_running(cx) {
+            true => {
+                let passed = cx.background_executor().now() - self.started;
+                motion::ease(passed.as_secs_f32() / self.time.as_secs_f32())
+            }
+            false => 1.0,
         }
     }
 
-    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.state.tab = tab;
-        if tab == Tab::AllCommands {
-            self.commands_scroll.scroll_to_bottom();
+    fn is_running(&self, cx: &App) -> bool {
+        !self.cards.is_empty() && cx.background_executor().now() - self.started < self.time
+    }
+}
+
+impl OutputPane {
+    pub fn new(app: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        cx.subscribe(&app, |pane, _, event, cx| match event {
+            AppEvent::ShowCommands(commands) => pane.show_commands(commands.clone(), cx),
+            AppEvent::ShowFile(name) => {
+                pane.tab = Tab::Files;
+                pane.files.pick(name.clone());
+                cx.notify();
+            }
+            _ => {}
+        })
+        .detach();
+        let nothing = Moment::new(0..0, Duration::ZERO, cx);
+        Self {
+            app,
+            tab: Tab::default(),
+            log: Log::default(),
+            list: ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all(),
+            wraps: true,
+            shown: nothing.clone(),
+            opened: nothing.clone(),
+            added: nothing,
+            task: None,
+            files: Files::default(),
         }
+    }
+
+    fn show_commands(&mut self, commands: Range<usize>, cx: &mut Context<Self>) {
+        self.tab = Tab::Terminal;
+        self.update_terminal(cx);
+        self.fold(commands.clone(), false, cx);
+        if let Some(item_ix) = self.log.row_of(commands.start) {
+            self.list.scroll_to(ListOffset { item_ix, offset_in_item: px(0.0) });
+        }
+        self.shown = Moment::new(commands, motion::GENTLE, cx);
         cx.notify();
     }
 
-    fn pick(&mut self, command: usize, cx: &mut Context<Self>) {
-        if let Some(session) = self.app.read(cx).session() {
-            self.state.pick(session, command);
-            cx.notify();
+    /// Puts what is new in the terminal.
+    fn update_terminal(&mut self, cx: &Context<Self>) {
+        let app = self.app.clone();
+        let Some(session) = app.read(cx).session() else { return };
+        let is_other = !self.log.is_of(&session.info.id);
+        let task = session.task.as_ref().map(|task| task.started);
+        let is_new_task = task.is_some() && task != self.task;
+        self.task = task.or(self.task);
+        let known = self.log.card_count();
+        if let Some(change) = self.log.update(session) {
+            // Rows that only changed keep their place, so what the user reads does not move.
+            let both = change.old.len().min(change.count);
+            self.list.splice(change.old.start + both..change.old.end, change.count - both);
+            self.list.remeasure_items(change.old.start..change.old.start + change.count);
+        }
+        let count = self.log.card_count();
+        if !is_other && count > known {
+            self.added = Moment::new(known..count, motion::GENTLE, cx);
+        }
+        if is_other || is_new_task {
+            self.shown.cards = 0..0;
+            self.list.set_follow_mode(FollowMode::Tail);
         }
     }
 
-    fn resize(&mut self, drag: &DragMoveEvent<LeftEdge>, window: &mut Window, cx: &mut Context<Self>) {
-        let widest = (f32::from(window.viewport_size().width) * MAX_SHARE).max(MIN_WIDTH);
-        let width = f32::from(drag.bounds.right() - drag.event.position.x).clamp(MIN_WIDTH, widest);
-        self.is_resizing = true;
-        self.app.update(cx, |app, cx| {
-            app.preferences.output_pane_width = width;
+    /// Leaves only the line of these commands, or shows their output again.
+    fn fold(&mut self, places: Range<usize>, is_folded: bool, cx: &mut Context<Self>) {
+        if !is_folded {
+            // The list would go to its end, away from the command.
+            self.list.pause_following_tail();
+        }
+        if !is_folded && places.clone().any(|place| self.log.is_folded(place)) {
+            self.opened = Moment::new(places.clone(), motion::STANDARD, cx);
+        }
+        self.log.fold(places, is_folded);
+        cx.notify();
+    }
+
+    /// Shows every line of a command, also those that the backend left out.
+    fn show_all(&mut self, place: usize, cx: &mut Context<Self>) {
+        self.list.pause_following_tail();
+        self.log.show_all(place);
+        self.app.update(cx, |app, cx| app.load_full_output(place, cx));
+        cx.notify();
+    }
+
+    fn copy(&self, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.app.update(cx, |app, cx| app.toast_success("Copied", cx));
+    }
+
+    /// `page` is how far the pane has turned from the terminal at 0 to a page at 1.
+    fn bar(&self, page: f32, cx: &Context<Self>) -> Div {
+        let colors = BarColors::terminal().mix(BarColors::page(cx), page);
+        let is_running =
+            self.app.read(cx).session().is_some_and(|session| session.running_command().is_some());
+        let is_terminal = self.tab == Tab::Terminal;
+        div()
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(2.0))
+            .h(px(HEADER_HEIGHT))
+            .pl(px(10.0))
+            .pr(px(12.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(self.tabs(&colors, cx))
+            .child(div().flex_1())
+            .when(is_terminal, |bar| {
+                let copy = cx.listener(|pane: &mut Self, _: &ClickEvent, _, cx| {
+                    let text = pane.app.read(cx).session().map(whole_text);
+                    pane.copy(text.unwrap_or_default(), cx);
+                });
+                bar.children(self.fold_button(&colors, cx))
+                    .child(self.wrap_button(&colors, cx))
+                    .child(bar_button("copy-all", IconName::Copy, "Copy all", &colors).on_click(copy))
+            })
+            .when(is_terminal && is_running, |bar| bar.child(self.stop_button(cx)))
+    }
+
+    fn tabs(&self, colors: &BarColors, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pane = cx.entity();
+        let select = move |index: usize, _: &mut Window, cx: &mut App| {
+            pane.update(cx, |pane, cx| {
+                pane.tab = if index == 0 { Tab::Terminal } else { Tab::Files };
+                cx.notify();
+            });
+        };
+        let labels = vec!["Terminal".into(), "Files".into()];
+        let BarColors { control, raised, text, quiet, .. } = *colors;
+        ui::segmented("output-tabs", labels, self.tab as usize, select, cx)
+            .colors(SegmentColors { track: control, raised, text, quiet })
+            .own_widths()
+    }
+
+    fn wrap_button(&self, colors: &BarColors, cx: &Context<Self>) -> Stateful<Div> {
+        let label = if self.wraps { "Do not wrap long lines" } else { "Wrap long lines" };
+        let toggle = cx.listener(|pane: &mut Self, _: &ClickEvent, _, cx| {
+            pane.wraps = !pane.wraps;
+            pane.list.remeasure();
             cx.notify();
         });
+        bar_button("wrap", IconName::Wrap, label, colors).on_click(toggle)
     }
 
-    /// The width is saved once, when the drag ends.
-    fn end_resize(&mut self, cx: &mut Context<Self>) {
-        if std::mem::take(&mut self.is_resizing) {
-            self.app.update(cx, |app, cx| app.save_preferences(|_| {}, cx));
-        }
-    }
-
-    fn tabs(&self, cx: &Context<Self>) -> impl IntoElement {
-        let pane = cx.entity();
-        let selected = usize::from(self.state.tab == Tab::AllCommands);
-        let select = move |index, _: &mut Window, cx: &mut App| {
-            let tab = if index == 0 { Tab::Output } else { Tab::AllCommands };
-            pane.update(cx, |pane, cx| pane.show_tab(tab, cx));
+    /// Folds all commands, or unfolds them if they are folded.
+    fn fold_button(&self, colors: &BarColors, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let count = self.log.card_count();
+        let is_folded = self.log.is_all_folded();
+        let (name, label) = match is_folded {
+            true => (IconName::Unfold, "Unfold all commands"),
+            false => (IconName::Fold, "Fold all commands"),
         };
-        let labels = vec!["Output".into(), "All commands".into()];
-        div().flex().flex_none().child(ui::segmented("output-tabs", labels, selected, select, cx))
+        let toggle = cx.listener(move |pane, _: &ClickEvent, _, cx| {
+            pane.fold(0..count, !is_folded, cx);
+        });
+        (count > 0).then(|| bar_button("fold", name, label, colors).on_click(toggle))
     }
 
-    fn output(&self, session: &SessionState, cx: &Context<Self>) -> Div {
-        let page = div().flex().flex_col().flex_1().min_h_0();
-        let shown = self.state.shown(session);
-        let Some(command) = shown.and_then(|index| session.commands().nth(index)) else {
-            return page.px(px(PADDING)).child(note("No commands yet", cx));
-        };
-        let text = match command.result {
-            None => note("The output shows when the command finishes.", cx).into_any_element(),
-            Some(_) if self.state.lines.is_empty() => note("It printed nothing.", cx).into_any_element(),
-            Some(_) => self.lines(cx).into_any_element(),
-        };
-        let output = div()
-            .flex_1()
-            .min_h_0()
-            .mx(px(PADDING))
-            .mb(px(PADDING))
-            .px(px(PADDING))
-            .py(px(10.0))
-            .rounded(radius::ROW)
-            .bg(colors(cx).group)
-            .child(text);
-        page.child(heading(command, cx)).child(output).children(self.other_commands(session, cx))
-    }
-
-    fn lines(&self, cx: &Context<Self>) -> impl IntoElement {
-        let draw = |pane: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
-            pane.state.lines[range].iter().map(|text| line(text.clone().into(), cx)).collect::<Vec<_>>()
-        };
-        let lines = uniform_list("output-lines", self.state.lines.len(), cx.processor(draw))
-            .with_width_from_item(self.state.longest_line())
-            .with_horizontal_sizing_behavior(ListHorizontalSizingBehavior::Unconstrained)
-            .track_scroll(&self.scroll)
-            .size_full();
-        div().relative().size_full().child(lines).scrollbar(&self.scroll, ScrollbarAxis::Both)
-    }
-
-    fn other_commands(&self, session: &SessionState, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let others = self.state.others(session);
-        let rows: Vec<_> = others
-            .into_iter()
-            .filter_map(|index| Some(self.command_row(index, session.commands().nth(index)?, cx)))
-            .collect();
-        let bar = div().flex().flex_col().flex_none().px(px(PADDING - 8.0)).py(px(6.0));
-        (!rows.is_empty()).then(|| bar.border_t_1().border_color(colors(cx).line).children(rows))
-    }
-
-    fn all_commands(&self, session: &SessionState, cx: &Context<Self>) -> Div {
-        let page = div().relative().flex_1().min_h_0().px(px(PADDING - 8.0)).pb(px(PADDING));
-        let count = session.commands().count();
-        if count == 0 {
-            return page.px(px(PADDING)).child(note("No commands yet", cx));
-        }
-        let draw = |pane: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
-            let Some(session) = pane.app.read(cx).session() else { return Vec::new() };
-            let commands = session.commands().skip(range.start);
-            range.zip(commands).map(|(index, command)| pane.command_row(index, command, cx)).collect()
-        };
-        let rows = uniform_list("all-commands", count, cx.processor(draw))
-            .track_scroll(&self.commands_scroll)
-            .size_full();
-        page.child(rows).vertical_scrollbar(&self.commands_scroll)
-    }
-
-    /// A click shows its output.
-    fn command_row(&self, index: usize, command: &Command, cx: &Context<Self>) -> Stateful<Div> {
-        let fill = colors(cx).fill;
+    /// Stops the task, and the command with it.
+    fn stop_button(&self, cx: &Context<Self>) -> Stateful<Div> {
+        let is_stopping = self.app.read(cx).session().is_some_and(SessionState::is_stopping);
         div()
-            .id(("command", index))
+            .id("stop-command")
             .flex()
+            .flex_none()
             .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .w_full()
-            .h(scaled(24.0))
-            .px(px(8.0))
-            .rounded(radius::ROW)
+            .h(px(28.0))
+            .ml(px(6.0))
+            .px(px(13.0))
+            .rounded(radius::PILL)
+            .border_1()
+            .border_color(hex(terminal::BUTTON_EDGE))
+            .text_caption()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(hex(terminal::ERROR))
             .cursor_pointer()
-            .hover(move |row| row.bg(fill))
-            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.pick(index, cx)))
-            .child(command_text(command))
-            .child(status(command, cx))
+            .when(is_stopping, |button| button.opacity(0.5))
+            .hover(|button| button.bg(hex(terminal::CONTROL)))
+            .active(|button| button.bg(hex(terminal::RAISED)))
+            .on_mouse_down(MouseButton::Left, take_press)
+            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.app.update(cx, AppState::stop)))
+            .child(if is_stopping { "Stopping…" } else { "Stop" })
     }
 }
 
-/// The shown command, with Stop or how it ended.
-fn heading(command: &Command, cx: &App) -> Div {
-    let end = match command.result {
-        None => ui::coming_soon("stop-command", stop_button(cx)).flex_none().into_any_element(),
-        Some(_) => status(command, cx).into_any_element(),
-    };
+impl BarColors {
+    fn terminal() -> Self {
+        Self {
+            line: hex(terminal::HAIRLINE),
+            control: hex(terminal::CONTROL),
+            raised: hex(terminal::RAISED),
+            text: hex(0xF2F2F3),
+            quiet: hex(terminal::QUIET),
+            hovered: hex(terminal::CONTROL),
+            pressed: hex(terminal::RAISED),
+        }
+    }
+
+    fn page(cx: &App) -> Self {
+        let colors = colors(cx);
+        Self {
+            line: colors.hairline,
+            control: colors.fill,
+            raised: colors.raised,
+            text: colors.ink,
+            quiet: colors.secondary,
+            hovered: colors.fill,
+            pressed: colors.line,
+        }
+    }
+
+    fn mix(self, to: Self, t: f32) -> Self {
+        Self {
+            line: mix(self.line, to.line, t),
+            control: mix(self.control, to.control, t),
+            raised: mix(self.raised, to.raised, t),
+            text: mix(self.text, to.text, t),
+            quiet: mix(self.quiet, to.quiet, t),
+            hovered: mix(self.hovered, to.hovered, t),
+            pressed: mix(self.pressed, to.pressed, t),
+        }
+    }
+}
+
+fn bar_button(
+    id: &'static str,
+    name: IconName,
+    label: impl Into<SharedString>,
+    colors: &BarColors,
+) -> Stateful<Div> {
+    let (hovered, pressed) = (colors.hovered, colors.pressed);
     div()
+        .id(id)
         .flex()
         .flex_none()
         .items_center()
-        .justify_between()
-        .gap(px(12.0))
-        .min_h(px(28.0))
-        .px(px(PADDING))
-        .mb(px(12.0))
-        .child(command_text(command).font_weight(FontWeight::MEDIUM))
-        .child(end)
-}
-
-fn stop_button(cx: &App) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .h(px(28.0))
-        .px(px(11.0))
-        .rounded(radius::PILL)
-        .border_1()
-        .border_color(colors(cx).line)
-        .text_caption()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colors(cx).stop_text)
-        .child("Stop command")
-}
-
-/// Its first line.
-fn command_text(command: &Command) -> Div {
-    let text = command.text.lines().next().unwrap_or_default().to_owned();
-    div().flex_1().min_w_0().truncate().text_code().child(text)
-}
-
-/// How it ended, or how long it runs.
-fn status(command: &Command, cx: &App) -> Div {
-    let running = || {
-        let seconds = command.started.map_or(0, |started| (Instant::now() - started).as_secs());
-        format!("{}:{:02}", seconds / 60, seconds % 60)
-    };
-    let text = result_text(command).unwrap_or_else(running);
-    div().flex_none().text_caption().text_color(colors(cx).secondary).child(text)
-}
-
-fn line(text: SharedString, cx: &App) -> Div {
-    let mark = verdict(&text).map(|(word, verdict)| {
-        let color = match verdict {
-            Verdict::Good => colors(cx).done_text,
-            Verdict::Bad => colors(cx).stop_text,
-        };
-        (word, HighlightStyle { color: Some(color), ..HighlightStyle::default() })
-    });
-    let text = StyledText::new(text).with_highlights(mark);
-    div().h(scaled(19.75)).line_height(scaled(19.75)).text_code().whitespace_nowrap().child(text)
-}
-
-fn note(text: &'static str, cx: &App) -> Div {
-    div().text_caption().text_color(colors(cx).secondary).child(text)
+        .justify_center()
+        .size(px(28.0))
+        .rounded(radius::ROW)
+        .cursor_pointer()
+        .hover(move |button| button.bg(hovered))
+        .active(move |button| button.bg(pressed))
+        .on_mouse_down(MouseButton::Left, take_press)
+        .tooltip(ui::tooltip(label))
+        .child(icon(name, 15.0, colors.quiet))
 }
 
 impl Render for OutputPane {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let app = self.app.clone();
-        let session = app.read(cx).session();
-        if session.is_some_and(|session| self.state.read_lines(session)) {
-            self.scroll = UniformListScrollHandle::new();
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.update_terminal(cx);
+        self.update_files(cx);
+        if [&self.shown, &self.opened, &self.added].into_iter().any(|moment| moment.is_running(cx)) {
+            window.request_animation_frame();
         }
-        let content = session.map(|session| match self.state.tab {
-            Tab::Output => self.output(session, cx),
-            Tab::AllCommands => self.all_commands(session, cx),
-        });
-        let edge = div()
-            .id("left-edge")
-            .absolute()
-            .left_0()
-            .top_0()
-            .h_full()
-            .w(px(6.0))
-            .cursor_col_resize()
-            .on_drag(LeftEdge, |_, _, _, cx| cx.new(|_| EmptyView));
-        let pane = div()
-            .relative()
+        let is_terminal = self.tab == Tab::Terminal;
+        let page = if is_terminal { 0.0 } else { 1.0 };
+        let page = motion::glide("page", page, motion::STANDARD, window, cx);
+        let theme = colors(cx);
+        let background = mix(hex(terminal::BACKGROUND), theme.sheet, page);
+        let edge = mix(hex(terminal::EDGE), theme.sheet_edge, page);
+        let text = mix(hex(terminal::TEXT), theme.ink, page);
+        div()
             .flex()
             .flex_col()
             .size_full()
-            .child(div().flex_none().p(px(PADDING)).child(self.tabs(cx)))
-            .children(content)
-            .with_animation("slide-in", motion::gentle(), |pane, t| {
-                pane.left(px(32.0 * (1.0 - t))).opacity(t)
-            });
-        div()
-            .relative()
-            .size_full()
-            .on_drag_move(cx.listener(Self::resize))
-            .capture_any_mouse_up(cx.listener(|pane, _, _, cx| pane.end_resize(cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|pane, _, _, cx| pane.end_resize(cx)))
-            .child(pane)
-            .child(edge)
+            .rounded(radius::GROUP)
+            .border_1()
+            .border_color(edge)
+            .bg(background)
+            .text_color(text)
+            .overflow_hidden()
+            .child(self.bar(page, cx))
+            // While another session is read from disk, the old commands have nothing to show.
+            .when(self.app.read(cx).session().is_some(), |pane| match is_terminal {
+                true => pane.child(self.terminal(cx).opacity(1.0 - page)),
+                false => pane.child(self.files(cx).opacity(page)),
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui_kit::TestAppContext;
+
+    use super::*;
+
+    #[gpui_kit::test]
+    fn a_moment_is_about_its_cards_and_ends(cx: &mut TestAppContext) {
+        let moment = cx.update(|cx| Moment::new(2..4, motion::STANDARD, cx));
+        let progress =
+            |card: usize, cx: &mut TestAppContext| cx.update(|cx| moment.clone().progress(card, cx));
+        assert_eq!((progress(1, cx), progress(4, cx)), (1.0, 1.0), "the other cards do not move");
+        assert!(progress(2, cx) < 0.01);
+
+        cx.executor().advance_clock(motion::QUICK);
+        assert!((0.5..1.0).contains(&progress(3, cx)));
+        cx.executor().advance_clock(motion::QUICK);
+        assert_eq!(progress(3, cx), 1.0);
+        assert!(!cx.update(|cx| moment.is_running(cx)));
     }
 }

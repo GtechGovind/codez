@@ -1,29 +1,41 @@
 //! The layout of the window: sidebar, sheet, output pane, and what opens above them.
 
+use std::{cell::Cell, rc::Rc};
+
+use anyhow::Result;
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Bounds, Context, Div, Entity, TaskExt, Window, WindowBounds,
-    WindowOptions, component::TitleBar, deferred, div, point, prelude::*, px, size,
+    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity,
+    MouseButton, MouseDownEvent, Pixels, Stateful, Task, TaskExt, Window, WindowBounds, WindowOptions,
+    canvas, component::TitleBar, deferred, div, point, prelude::*, px, size,
 };
 
 use crate::{
-    app::{AppState, Overlay, Route},
+    actions::Quit,
+    app::{AppState, Route, SessionPopup, Toast},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
-        session::SessionView, settings::SettingsView, sidebar::Sidebar, states::StateView,
-        transcript::TranscriptView, usage::UsageView,
+        session::SessionView, session_menu::SessionMenu, settings::SettingsView, sidebar::Sidebar,
+        states::StateView, transcript::TranscriptView, usage::UsageView,
     },
     preferences::{Preferences, WindowPlace},
     theme::{self, TextStyles, colors, motion, radius, tokens},
+    title_bar::{self, MENU_SIZE, WindowTop},
     ui::{self, IconName},
 };
 
 /// A narrower window folds the sidebar away.
 pub const COMPACT_WIDTH: f32 = 900.0;
-const SIDEBAR_WIDTH: f32 = 254.0;
-const GAP: f32 = 8.0;
+pub const SIDEBAR_WIDTH: f32 = 255.0;
+pub const GAP: f32 = 8.0;
 /// The least width of a session and of the output pane beside it.
 const SESSION_WIDTH: f32 = 420.0;
-const OUTPUT_WIDTH: f32 = 250.0;
+const OUTPUT_WIDTH: f32 = 320.0;
+/// The output pane takes at most this much of the window.
+const OUTPUT_SHARE: f32 = 0.6;
+/// Inside the output pane, its edge can still be dragged.
+const EDGE_INSET: f32 = 6.0;
+/// The sidebar and the side panel come from this far.
+const SLIDE: f32 = 32.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SidebarPlace {
@@ -43,12 +55,35 @@ pub fn sidebar_place(window_width: f32, is_open: bool, is_peeking: bool) -> Side
     }
 }
 
+/// What is dragged to change the width of the output pane.
+struct OutputEdge;
+
+/// The widest the output pane can be beside the session.
+fn output_room(window_width: f32, sidebar: SidebarPlace) -> f32 {
+    let sidebar = if sidebar == SidebarPlace::Beside { SIDEBAR_WIDTH + GAP } else { 0.0 };
+    window_width - sidebar - SESSION_WIDTH - 3.0 * GAP
+}
+
+/// Keeps a dragged width of the output pane within its limits.
+pub fn dragged_width(width: f32, window_width: f32, room: f32) -> f32 {
+    let widest = room.min(window_width * OUTPUT_SHARE).max(OUTPUT_WIDTH);
+    width.clamp(OUTPUT_WIDTH, widest)
+}
+
 pub struct Workspace {
     app: Entity<AppState>,
     is_peeking: bool,
+    /// How the sidebar was shown last, for the time in which it leaves.
+    sidebar_kind: SidebarPlace,
+    /// The last width of the output pane, for the time in which it leaves.
+    pane_width: f32,
+    toasts: Vec<ShownToast>,
+    /// While the output pane is resized: how far from its edge the mouse holds it.
+    edge_grip: Option<f32>,
     onboarding: Entity<Onboarding>,
     sidebar: Entity<Sidebar>,
     session: Entity<SessionView>,
+    session_menu: Entity<SessionMenu>,
     output: Entity<OutputPane>,
     transcript: Entity<TranscriptView>,
     settings: Entity<SettingsView>,
@@ -57,25 +92,47 @@ pub struct Workspace {
     states: Entity<StateView>,
 }
 
+/// A toast stays here until it has faded out.
+struct ShownToast {
+    toast: Toast,
+    /// With the gap below it. Known once it is drawn.
+    height: Rc<Cell<Pixels>>,
+}
+
 pub fn open_window(app: Entity<AppState>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(window_bounds(app.read(cx).preferences.window, cx)),
         window_min_size: Some(size(px(480.0), px(400.0))),
-        ..TitleBar::window_options()
+        // Linux finds the icon with it: the name of the .desktop file.
+        app_id: Some("codez".into()),
+        ..title_bar::window_options()
     };
-    gpui_kit::open_window(options, cx, move |window, cx| {
+    let opened = gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Codez");
         remember_place(&app, window, cx);
-        follow_windows_theme(&app, window, cx);
+        follow_system_theme(&app, window, cx);
         cx.new(|cx| Workspace::new(app, window, cx))
-    })
-    .detach_and_log_err(cx);
+    });
+    come_to_front(opened, cx);
     cx.on_window_closed(|cx, _| {
         if cx.windows().is_empty() {
             cx.quit();
         }
     })
     .detach();
+}
+
+/// Started from a terminal, a Mac app stays behind the terminal until it asks for the front. It can
+/// only do that once it has a window: the window is made after `open_window` returns.
+fn come_to_front<V: 'static>(opened: Task<Result<(AnyWindowHandle, V)>>, cx: &mut App) {
+    cx.spawn(async move |cx| {
+        let (window, _) = opened.await?;
+        window.update(cx, |_, window, cx| {
+            cx.activate(true);
+            window.activate_window();
+        })
+    })
+    .detach_and_log_err(cx);
 }
 
 fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
@@ -89,29 +146,42 @@ fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
     }
 }
 
-/// Saves the size and position when the window closes.
+/// Saves the size and position when the window closes, or when the app quits.
 fn remember_place(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
-    let app = app.clone();
+    let on_close = app.clone();
     window.on_window_should_close(cx, move |window, cx| {
-        let shown = window.window_bounds();
-        let bounds = shown.get_bounds();
-        let place = WindowPlace {
-            x: bounds.origin.x.into(),
-            y: bounds.origin.y.into(),
-            width: bounds.size.width.into(),
-            height: bounds.size.height.into(),
-            maximized: matches!(shown, WindowBounds::Maximized(_)),
-        };
-        app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.window = Some(place), cx));
+        save_place(&on_close, window, cx);
         true
+    });
+    let (on_quit, handle) = (app.clone(), window.window_handle());
+    cx.on_action(move |_: &Quit, cx| {
+        let app = on_quit.clone();
+        // Later, because the window cannot be read while it handles this action.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| save_place(&app, window, cx));
+            cx.quit();
+        });
     });
 }
 
-fn follow_windows_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App) {
+fn save_place(app: &Entity<AppState>, window: &Window, cx: &mut App) {
+    let shown = window.window_bounds();
+    let bounds = shown.get_bounds();
+    let place = WindowPlace {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+        maximized: matches!(shown, WindowBounds::Maximized(_)),
+    };
+    app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.window = Some(place), cx));
+}
+
+fn follow_system_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App) {
     let app = app.clone();
     window
         .observe_window_appearance(move |_, cx| {
-            // Also if Codez has its own theme: GPUI Kit's follows Windows by itself.
+            // Also if Codez has its own theme: GPUI Kit's follows the system by itself.
             let preferences = app.read(cx).preferences.clone();
             cx.defer(move |cx| theme::apply(&preferences, cx));
         })
@@ -124,10 +194,15 @@ impl Workspace {
         let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
         Self {
             is_peeking: false,
+            sidebar_kind: SidebarPlace::Beside,
+            pane_width: 0.0,
+            toasts: Vec::new(),
+            edge_grip: None,
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
-            output: cx.new(|cx| OutputPane::new(app.clone(), window, cx)),
+            session_menu: cx.new(|cx| SessionMenu::new(app.clone(), window, cx)),
+            output: cx.new(|cx| OutputPane::new(app.clone(), cx)),
             transcript: cx.new(|cx| TranscriptView::new(app.clone(), window, cx)),
             settings: cx.new(|cx| SettingsView::new(app.clone(), window, cx)),
             usage: cx.new(|cx| UsageView::new(app.clone(), window, cx)),
@@ -138,30 +213,110 @@ impl Workspace {
     }
 
     fn sidebar_place(&self, window: &Window, cx: &App) -> SidebarPlace {
-        let is_open = self.app.read(cx).preferences.sidebar_open;
-        sidebar_place(window.viewport_size().width.into(), is_open, self.is_peeking)
+        let app = self.app.read(cx);
+        let width = window.viewport_size().width.into();
+        match sidebar_place(width, app.preferences.sidebar_open, self.is_peeking) {
+            // A session is renamed in the sidebar, so it comes back for that.
+            SidebarPlace::Folded if matches!(app.popup, Some(SessionPopup::Rename { .. })) => {
+                SidebarPlace::Above
+            }
+            place => place,
+        }
     }
 
     /// `None` if the output pane is closed, or if the session would get too narrow beside it.
     fn output_width(&self, sidebar: SidebarPlace, window: &Window, app: &AppState) -> Option<f32> {
-        let is_open =
-            app.route == Route::Session && app.preferences.output_pane_open && app.session().is_some();
-        let sidebar = if sidebar == SidebarPlace::Beside { SIDEBAR_WIDTH + GAP } else { 0.0 };
-        let room = f32::from(window.viewport_size().width) - sidebar - SESSION_WIDTH - 3.0 * GAP;
+        let is_open = app.preferences.output_pane_open && app.current.is_some();
+        let room = output_room(window.viewport_size().width.into(), sidebar);
         (is_open && room >= OUTPUT_WIDTH).then(|| app.preferences.output_pane_width.min(room))
     }
 
-    /// The sidebar, the sheet and the output pane.
-    fn main_screen(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let place = self.sidebar_place(window, cx);
+    /// The gap before the output pane and a bit of the pane. Dragging it changes the width.
+    fn output_edge(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement {
+        let line = div().absolute().left(px(GAP / 2.0 - 1.0)).top(px(12.0)).bottom(px(12.0)).w(px(2.0));
+        let line = line.rounded(px(1.0)).group_hover("output-edge", {
+            let color = colors(cx).off;
+            move |line| line.bg(color)
+        });
+        let line = line.when(self.edge_grip.is_some(), |line| line.bg(colors(cx).off));
+        let grab = cx.listener(move |workspace, event: &MouseDownEvent, window: &mut Window, cx| {
+            ui::take_press(event, window, cx);
+            let edge = f32::from(window.viewport_size().width) - GAP - width;
+            workspace.edge_grip = Some(f32::from(event.position.x) - edge);
+        });
+        div()
+            .id("output-edge")
+            .group("output-edge")
+            .absolute()
+            .left(px(-GAP))
+            .top_0()
+            .h_full()
+            .w(px(GAP + EDGE_INSET))
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, grab)
+            .on_drag(OutputEdge, |_, _, _, cx| cx.new(|_| EmptyView))
+            .on_drag_move(cx.listener(Self::resize_output))
+            .capture_any_mouse_up(cx.listener(|workspace, _, _, cx| workspace.end_resize(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|workspace, _, _, cx| workspace.end_resize(cx)))
+            .child(line)
+    }
+
+    fn resize_output(
+        &mut self,
+        drag: &DragMoveEvent<OutputEdge>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let window_width = f32::from(window.viewport_size().width);
+        let edge = f32::from(drag.event.position.x) - self.edge_grip.unwrap_or_default();
+        let room = output_room(window_width, self.sidebar_place(window, cx));
+        let width = dragged_width(window_width - GAP - edge, window_width, room);
+        self.app.update(cx, |app, cx| {
+            app.preferences.output_pane_width = width;
+            cx.notify();
+        });
+    }
+
+    /// The width is saved once, when the drag ends.
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if self.edge_grip.take().is_some() {
+            self.app.update(cx, |app, cx| app.save_preferences(|_| {}, cx));
+        }
+    }
+
+    /// How far the sidebar and the output pane are open, from 0 to 1. Asked on every page, so that they do
+    /// not slide in again when the user comes back.
+    fn slide(&mut self, place: SidebarPlace, window: &mut Window, cx: &mut Context<Self>) -> Slide {
+        let output_width = self.output_width(place, window, self.app.read(cx));
+        self.pane_width = output_width.unwrap_or(self.pane_width);
+        if place != SidebarPlace::Folded {
+            self.sidebar_kind = place;
+        }
+        let mut open = |id, is_open| {
+            let (to, time) = if is_open { (1.0, motion::GENTLE) } else { (0.0, motion::GENTLE / 2) };
+            motion::glide(id, to, time, window, cx)
+        };
+        let sidebar = open("sidebar-slide", place != SidebarPlace::Folded);
+        Slide { place, sidebar, output_width, pane: open("pane-slide", output_width.is_some()) }
+    }
+
+    /// The sidebar, the sheet and the output pane. The sheet has its last width from the start, because the
+    /// chat measures all its rows again when its width changes. Only what lies beside it moves.
+    fn main_screen(&self, slide: Slide, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let Slide { place, sidebar, output_width, pane } = slide;
         let app = self.app.read(cx);
         let page: AnyElement = match app.route {
-            Route::Transcript => self.transcript.clone().into_any_element(),
-            Route::Usage => self.usage.clone().into_any_element(),
+            Route::Transcript => fade_in("transcript", self.transcript.clone()),
+            Route::Usage => fade_in("usage", self.usage.clone()),
+            // It fades in by itself, because it has several pages.
             _ if StateView::is_needed(app) => self.states.clone().into_any_element(),
-            _ => self.session.clone().into_any_element(),
+            _ if app.current.is_none() => fade_in("home", self.session.clone()),
+            _ => fade_in("session", self.session.clone()),
         };
-        let output_width = self.output_width(place, window, app);
+        let has_pane = app.route == Route::Session && app.current.is_some();
+        let room = |width: f32| div().flex_none().w(px(width));
+        let is_usage = app.route == Route::Usage;
+        let top = WindowTop::of(window);
 
         div()
             .relative()
@@ -169,47 +324,92 @@ impl Workspace {
             .size_full()
             .gap(px(GAP))
             .px(px(GAP))
+            .pt(top.sheet_gap())
             .pb(px(GAP))
-            .when(place == SidebarPlace::Beside, |screen| {
-                screen.child(div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().child(self.sidebar.clone()))
+            .when(place == SidebarPlace::Beside, |screen| screen.child(room(SIDEBAR_WIDTH)))
+            .child(
+                sheet(cx)
+                    .flex_1()
+                    .when(is_usage && place != SidebarPlace::Beside, |sheet| sheet.pt(top.scroll_gap()))
+                    .child(page),
+            )
+            .when(has_pane, |screen| {
+                screen.children(output_width.map(room)).when(output_width.is_some() || pane > 0.0, |screen| {
+                    screen.child(self.output_pane(output_width.is_some(), pane, top, cx))
+                })
             })
-            .child(sheet(cx).flex_1().child(page))
-            .when_some(output_width, |screen, width| {
-                let pane = sheet(cx).flex_none().child(self.output.clone());
-                // The session makes room while the pane slides in.
-                screen.child(
-                    pane.with_animation("output-pane", motion::gentle(), move |pane, t| {
-                        pane.w(px(width * t))
-                    }),
-                )
+            .when(place != SidebarPlace::Folded || sidebar > 0.0, |screen| {
+                screen.child(match self.sidebar_kind {
+                    SidebarPlace::Above => self.sidebar_above(place, sidebar, top, cx),
+                    _ => self.sidebar_beside(place, sidebar, top, cx),
+                })
             })
-            .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(cx)))
             .into_any_element()
     }
 
-    fn sidebar_above(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn output_pane(&self, is_open: bool, shown: f32, top: WindowTop, cx: &mut Context<Self>) -> Div {
+        div()
+            .absolute()
+            .top(top.sheet_gap())
+            .bottom(px(GAP))
+            .right(px(GAP - SLIDE * (1.0 - shown)))
+            .w(px(self.pane_width))
+            .opacity(shown)
+            .child(self.output.clone())
+            .map(|pane| match is_open {
+                true => pane.child(self.output_edge(self.pane_width, cx)),
+                false => pane.child(shield()),
+            })
+    }
+
+    fn sidebar_beside(&self, place: SidebarPlace, shown: f32, top: WindowTop, cx: &App) -> AnyElement {
+        div()
+            .absolute()
+            .top(top.sheet_gap())
+            .bottom(px(GAP))
+            .left(px(GAP - SLIDE * (1.0 - shown)))
+            .w(px(SIDEBAR_WIDTH))
+            .pt(top.sidebar_gap())
+            .opacity(shown)
+            .child(self.sidebar.clone())
+            // The sheet is below it already.
+            .when(place == SidebarPlace::Folded, |sidebar| sidebar.bg(colors(cx).shell).child(shield()))
+            .into_any_element()
+    }
+
+    fn sidebar_above(
+        &self,
+        place: SidebarPlace,
+        shown: f32,
+        top: WindowTop,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let sidebar = div()
             .absolute()
             .top_0()
-            .left_0()
+            .left(px(-SLIDE * (1.0 - shown)))
             .bottom(px(GAP))
             .w(px(SIDEBAR_WIDTH + 2.0 * GAP))
             .px(px(GAP))
+            .pt(top.sheet_gap() + top.sidebar_gap())
             .bg(colors(cx).shell)
             .rounded(radius::GROUP)
             .shadow(tokens::high_shadow())
             .occlude()
-            .on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
-                workspace.is_peeking = false;
-                cx.notify();
-            }))
-            .child(self.sidebar.clone());
-        deferred(sidebar)
+            .opacity(shown)
+            .child(self.sidebar.clone())
+            .map(|sidebar| match place {
+                SidebarPlace::Folded => sidebar.child(shield()),
+                _ => sidebar.on_mouse_down_out(cx.listener(|workspace, _, _, cx| {
+                    workspace.is_peeking = false;
+                    cx.notify();
+                })),
+            });
+        deferred(sidebar).into_any_element()
     }
 
-    /// The strip with the window's own buttons. It has the colour of the shell, so it is not seen as
-    /// a bar.
-    fn title_bar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Brings a folded sidebar back.
+    fn menu_button(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let has_sidebar = !matches!(self.app.read(cx).route, Route::Onboarding | Route::Settings);
         let is_folded = self.sidebar_place(window, cx) == SidebarPlace::Folded;
         let open_sidebar = cx.listener(|workspace, _, window: &mut Window, cx| {
@@ -221,57 +421,133 @@ impl Workspace {
             }
             cx.notify();
         });
-        let menu = ui::round_button("menu", IconName::Menu, cx).size(px(28.0)).on_click(open_sidebar);
-        let shell = colors(cx).shell;
-        TitleBar::new().bg(shell).border_color(shell).when(has_sidebar && is_folded, |bar| bar.child(menu))
+        let shown = motion::presence("menu", is_folded, motion::STANDARD, window, cx)?;
+        let menu = ui::round_button("menu", IconName::Menu, cx).size(px(MENU_SIZE)).opacity(shown);
+        has_sidebar.then(|| menu.when(is_folded, |menu| menu.on_click(open_sidebar)))
     }
 
-    fn toasts(&self, cx: &App) -> impl IntoElement {
-        let toasts = self.app.read(cx).toasts.iter();
-        div()
-            .absolute()
-            .bottom(px(24.0))
-            .left_0()
-            .right_0()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(8.0))
-            .children(toasts.map(|toast| {
-                let (app, id) = (self.app.clone(), toast.id);
-                div()
-                    .id(id)
-                    .on_hover(move |is_hovered, _, cx| {
-                        app.update(cx, |app, _| app.hover_toast(id, *is_hovered));
-                    })
-                    .child(ui::toast(id, toast.text.clone(), toast.is_success, cx))
-            }))
+    /// Windows: the strip with the window's own buttons. It has the colour of the shell, so it is not
+    /// seen as a bar.
+    fn title_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let shell = colors(cx).shell;
+        TitleBar::new().bg(shell).border_color(shell).children(self.menu_button(window, cx))
+    }
+
+    fn toasts(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let current = self.app.read(cx).toasts.clone();
+        for toast in &current {
+            if self.toasts.iter().all(|shown| shown.toast.id != toast.id) {
+                self.toasts.push(ShownToast { toast: toast.clone(), height: Rc::default() });
+            }
+        }
+        let mut rows = Vec::new();
+        self.toasts.retain(|shown| {
+            let is_open = current.iter().any(|toast| toast.id == shown.toast.id);
+            let id = ("toast", shown.toast.id.to_string());
+            let open = motion::presence(id, is_open, motion::GENTLE, window, cx);
+            rows.extend(open.map(|open| shown.row(is_open, open, &self.app, cx)));
+            open.is_some()
+        });
+        let place = div().absolute().bottom(px(24.0 - TOAST_GAP)).left_0().right_0();
+        place.flex().flex_col().items_center().children(rows)
     }
 }
 
-/// A white page on the shell.
+/// Between two toasts.
+const TOAST_GAP: f32 = 8.0;
+
+impl ShownToast {
+    /// Its place opens and closes with it, so the toasts above move up and down with it. A new toast comes
+    /// up from below. One that leaves stays where it is.
+    fn row(&self, is_open: bool, open: f32, app: &Entity<AppState>, cx: &App) -> AnyElement {
+        let Toast { id, text, is_success, archived, .. } = self.toast.clone();
+        let undo = archived.is_some().then(|| {
+            let app = app.clone();
+            ui::toast_button("undo", "Undo", cx)
+                .on_click(move |_, _, cx| app.update(cx, |app, cx| app.undo_archive(id, cx)))
+                .into_any_element()
+        });
+        let height = self.height.clone();
+        let measure = canvas(move |bounds, _, _| height.set(bounds.size.height), |_, _, _, _| {});
+        let toast = div()
+            .relative()
+            .flex_none()
+            .pb(px(TOAST_GAP))
+            .child(measure.absolute().size_full())
+            .child(ui::toast(text, is_success, undo, cx));
+        let app = app.clone();
+        let place = div().id(id).flex_none().opacity(open);
+        let height = self.height.get();
+        match is_open {
+            true => place
+                .when(open < 1.0, |place| place.h(height * open))
+                .on_hover(move |is_hovered, _, cx| {
+                    app.update(cx, |app, _| app.hover_toast(id, *is_hovered));
+                })
+                .child(toast),
+            false => place.h(height * open).child(toast.top(-height * (1.0 - open)).child(shield())),
+        }
+        .into_any_element()
+    }
+}
+
+/// How far the sidebar and the output pane are open.
+struct Slide {
+    place: SidebarPlace,
+    sidebar: f32,
+    /// `None` if the pane is closed, or closes.
+    output_width: Option<f32>,
+    pane: f32,
+}
+
+/// Lies over something that is leaving, so that it takes no clicks.
+fn shield() -> Div {
+    div().absolute().inset_0().occlude()
+}
+
+/// A page that comes in the place of another one fades in. `id` tells the pages apart. The sheet below it
+/// must not fade, else the whole window blinks.
+pub fn fade_in(id: &'static str, page: impl IntoElement) -> AnyElement {
+    let page = div().size_full().child(page);
+    page.with_animation(id, motion::quick(), |page, t| page.opacity(t)).into_any_element()
+}
+
+/// A page on the shell.
 pub fn sheet(cx: &App) -> Div {
     div()
         .h_full()
         .min_w_0()
         .rounded(radius::GROUP)
         .border_1()
-        .border_color(colors(cx).line)
+        .border_color(colors(cx).sheet_edge)
         .bg(colors(cx).sheet)
         .overflow_hidden()
 }
 
 impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let AppState { route, overlay, .. } = *self.app.read(cx);
+        let AppState { route, .. } = *self.app.read(cx);
+        let top = WindowTop::of(window);
+        let place = self.sidebar_place(window, cx);
+        let slide = self.slide(place, window, cx);
+        let has_sidebar =
+            route == Route::Settings && !title_bar::is_compact(window) || place != SidebarPlace::Folded;
+        let above_sidebar = if has_sidebar { 1.0 } else { 0.0 };
+        let above_sidebar = motion::glide("window-buttons", above_sidebar, motion::STANDARD, window, cx);
+        title_bar::place_buttons(above_sidebar, window);
         let screen = match route {
             Route::Onboarding => {
-                let page = sheet(cx).size_full().child(self.onboarding.clone());
-                div().size_full().px(px(GAP)).pb(px(GAP)).child(page).into_any_element()
+                let gap = if title_bar::is_compact(window) { top.scroll_gap() } else { px(0.0) };
+                let page =
+                    sheet(cx).size_full().pt(gap).child(fade_in("onboarding", self.onboarding.clone()));
+                let screen = div().size_full().px(px(GAP)).pt(top.sheet_gap()).pb(px(GAP));
+                screen.child(page).into_any_element()
             }
             Route::Settings => self.settings.clone().into_any_element(),
-            _ => self.main_screen(window, cx),
+            _ => self.main_screen(slide, window, cx),
         };
+        // On a Mac the menu button lies on the page, beside the window buttons.
+        let floating_menu = (top != WindowTop::Bar).then(|| self.menu_button(window, cx)).flatten();
         div()
             .relative()
             .flex()
@@ -281,9 +557,15 @@ impl Render for Workspace {
             .text_color(colors(cx).ink)
             .font_family(tokens::FONT)
             .text_ui()
-            .child(self.title_bar(window, cx))
+            .map(|page| match top {
+                WindowTop::Bar => page.child(self.title_bar(window, cx)),
+                WindowTop::Buttons => page.child(title_bar::drag_area(route, window, cx)),
+                WindowTop::Nothing => page,
+            })
             .child(div().flex_1().min_h_0().child(screen))
-            .child(self.toasts(cx))
-            .when(overlay == Some(Overlay::Palette), |window| window.child(self.palette.clone()))
+            .child(self.session_menu.clone())
+            .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
+            .child(self.toasts(window, cx))
+            .child(self.palette.clone())
     }
 }

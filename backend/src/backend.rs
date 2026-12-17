@@ -5,6 +5,7 @@ use std::{
     env,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, bail, ensure};
@@ -13,12 +14,12 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::run_task,
-    domain::{Event, SessionDetails, SessionInfo, Settings},
+    domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage},
     files::{read_json, write_json},
     keys::Keys,
-    llm::{AiClient, provider_of},
-    session::{Session, SessionStore},
-    tools::Tools,
+    llm::{AiClient, check_model, provider_of},
+    session::{Session, SessionStore, to_markdown},
+    tools::{Tools, output::read_full},
 };
 
 pub struct Backend {
@@ -46,8 +47,13 @@ impl Backend {
 
     // ---- Sessions ----
 
+    /// The session gets the model of the settings, and keeps it when the settings change.
     pub fn create_session(&self, folder: &Path) -> Result<SessionInfo> {
-        Ok(self.sessions.create(folder)?.info)
+        let model = self.settings()?.model;
+        let mut session = self.sessions.create(folder)?;
+        session.info.model = Some(model);
+        session.save()?;
+        Ok(session.info)
     }
 
     /// The last used session first.
@@ -60,6 +66,61 @@ impl Backend {
         Ok(SessionDetails { messages: session.transcript.messages().to_vec(), info: session.info })
     }
 
+    /// This and the next three also work while a task runs. None of them moves the session in the list.
+    pub fn rename_session(&self, id: &str, title: &str) -> Result<()> {
+        let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        ensure!(!title.is_empty(), "write a name for the session");
+        self.sessions.edit(id, |session| session.title = title)
+    }
+
+    /// Used from the next task of this session on.
+    pub fn set_session_model(&self, id: &str, model: &str) -> Result<()> {
+        let model = model.trim();
+        check_model(model)?;
+        self.sessions.edit(id, |session| session.model = Some(model.into()))
+    }
+
+    pub fn pin_session(&self, id: &str, is_pinned: bool) -> Result<()> {
+        self.sessions.edit(id, |session| session.is_pinned = is_pinned)
+    }
+
+    pub fn archive_session(&self, id: &str, is_archived: bool) -> Result<()> {
+        self.sessions.edit(id, |session| session.is_archived = is_archived)
+    }
+
+    /// A new session with the same messages, folder and model, and ` (copy)` behind its title. Its usage
+    /// starts at zero.
+    pub fn duplicate_session(&self, id: &str) -> Result<SessionInfo> {
+        Ok(self.sessions.duplicate(id)?.info)
+    }
+
+    /// Deletes the files of a session for good. Refused while a task runs.
+    pub fn delete_session(&self, id: &str) -> Result<()> {
+        // Held until the files are gone, so that no task can start meanwhile.
+        let _task = self.running.start(id).context("stop the task first")?;
+        self.sessions.delete(id)
+    }
+
+    /// The sessions whose title or messages have this text, the last used first. Searches what the user
+    /// and the AI wrote, also the commands, but not what the commands printed.
+    pub fn search_sessions(&self, text: &str) -> Result<Vec<SearchHit>> {
+        self.sessions.search(text)
+    }
+
+    /// The conversation as Markdown, to paste somewhere else. Long outputs are shortened.
+    pub fn session_as_markdown(&self, id: &str) -> Result<String> {
+        let session = self.sessions.open(id)?;
+        Ok(to_markdown(&session.info.title, session.transcript.messages()))
+    }
+
+    /// All that a command printed, if `output` (the text of `ToolFinished` or of the transcript) was cut
+    /// in the middle. Like the short output, but without the last line, which says how the command ended.
+    /// Beyond 4 MB this is cut in the middle too, and says so. `None` if it was not cut, or if the file is
+    /// gone.
+    pub fn full_output(&self, session_id: &str, output: &str) -> Result<Option<String>> {
+        read_full(output, &self.sessions.outputs_folder(session_id)?)
+    }
+
     // ---- Tasks ----
 
     /// Starts a task and returns at once. The events end with `Done`, `Stopped` or `Failed`.
@@ -69,8 +130,11 @@ impl Backend {
         ensure!(!text.trim().is_empty(), "write a message first");
         let task = self.running.start(session_id)?;
 
-        let settings = self.settings()?;
         let mut session = self.sessions.open(session_id)?;
+        let mut settings = self.settings()?;
+        if let Some(model) = &session.info.model {
+            settings.model = model.clone();
+        }
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
         let ai = AiClient::new(&settings, api_key)?;
         let tools = Tools::new(&session.info.folder, &settings)?;
@@ -80,15 +144,14 @@ impl Backend {
         tokio::spawn(async move {
             // Sending only fails when the app no longer listens. The task still completes.
             let on_event = |event| drop(sender.send(event));
-            let result = tokio::select! {
-                answer = run_task(&ai, &tools, &mut session, &text, &on_event) => answer.map(Some),
-                () = task.stop.cancelled() => Ok(None),
-            };
-            let last_event = match result {
-                Ok(Some(text)) => Event::Done { text },
-                Ok(None) => save_unfinished(&mut session, Event::Stopped),
-                Err(error) => save_unfinished(&mut session, Event::Failed { message: format!("{error:#}") }),
-            };
+            let (started, before) = (Instant::now(), session.info.usage.clone());
+            session.info.last_task = None;
+            let result = run_task(&ai, &tools, &mut session, &text, &task.stop, &on_event).await;
+            let last_event = finish(&mut session, &before, started.elapsed(), result);
+            if !matches!(last_event, Event::Done { .. }) {
+                // The last turn did not report its time.
+                on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
+            }
             // End the task first, so that the app can send again as soon as it sees the last event.
             drop(task);
             on_event(last_event);
@@ -113,6 +176,7 @@ impl Backend {
     /// Used from the next task on.
     pub fn save_settings(&self, settings: &Settings) -> Result<()> {
         settings.check()?;
+        check_model(&settings.model)?;
         if let Some(home) = self.settings_file.parent() {
             std::fs::create_dir_all(home)?;
         }
@@ -126,7 +190,7 @@ impl Backend {
     }
 
     pub fn has_api_key(&self, model: &str) -> Result<bool> {
-        Ok(self.keys.get(provider_of(model)?)?.is_some())
+        self.keys.has(provider_of(model)?)
     }
 
     pub fn delete_api_key(&self, model: &str) -> Result<()> {
@@ -134,12 +198,38 @@ impl Backend {
     }
 }
 
-/// Leaves a session that was interrupted in a state that can be continued.
-fn save_unfinished(session: &mut Session, event: Event) -> Event {
-    session.transcript.close_open_calls("[stopped before it finished]");
+/// Saves how a task ended, and returns its last event. `before` is the usage when it started.
+fn finish(
+    session: &mut Session,
+    before: &Usage,
+    duration: Duration,
+    result: Result<Option<String>>,
+) -> Event {
+    let seconds = duration.as_secs_f64();
+    session.info.usage.seconds = before.seconds + seconds;
+    let (event, end) = match result {
+        Ok(Some(text)) => (Event::Done { text }, done(before, &session.info.usage)),
+        Ok(None) => (Event::Stopped, TaskEnd::Stopped { seconds }),
+        Err(error) => {
+            let message = format!("{error:#}");
+            (Event::Failed { message: message.clone() }, TaskEnd::Failed { message })
+        }
+    };
+    session.info.last_task = Some(end);
     match session.save() {
         Ok(()) => event,
         Err(error) => Event::Failed { message: format!("the session could not be saved: {error:#}") },
+    }
+}
+
+/// What a finished task took: the difference between the session's usage before and after it.
+fn done(before: &Usage, after: &Usage) -> TaskEnd {
+    let tokens = |usage: &Usage| usage.input_tokens + usage.output_tokens;
+    TaskEnd::Done {
+        seconds: after.seconds - before.seconds,
+        commands: (after.commands - before.commands) as usize,
+        tokens: tokens(after) - tokens(before),
+        cost_usd: after.cost_usd.zip(before.cost_usd).map(|(after, before)| after - before),
     }
 }
 

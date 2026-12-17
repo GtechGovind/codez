@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Codez
+Comment=Desktop coding agent
+Exec=codez
+Icon=codez
+Terminal=false
+Categories=Development;IDE;
+StartupWMClass=codez

@@ -6,12 +6,15 @@ use std::{
     collections::VecDeque,
     path::Path,
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, Once,
         atomic::{AtomicUsize, Ordering},
     },
 };
 
-use codez_backend::domain::{Event, Settings};
+use codez_backend::{
+    domain::{Event, Settings},
+    keys::Keys,
+};
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
@@ -84,19 +87,23 @@ async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>
 }
 
 pub fn error(status: u16, message: &str) -> FakeReply {
-    FakeReply { status, body: json!({ "error": { "message": message } }).to_string() }
+    error_body(status, json!({ "error": { "message": message } }))
 }
 
-/// A reply in Claude's format: some thinking, then text, then bash commands.
-pub fn claude(text: &str, commands: &[&str]) -> FakeReply {
-    claude_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
+pub fn error_body(status: u16, body: Value) -> FakeReply {
+    FakeReply { status, body: body.to_string() }
 }
 
-pub fn claude_cut_off(text: &str) -> FakeReply {
-    claude_reply(text, &[], "max_tokens")
+/// A reply in Anthropic's format: some thinking, then text, then bash commands.
+pub fn anthropic(text: &str, commands: &[&str]) -> FakeReply {
+    anthropic_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
 }
 
-fn claude_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
+pub fn anthropic_cut_off(text: &str) -> FakeReply {
+    anthropic_reply(text, &[], "max_tokens")
+}
+
+fn anthropic_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
     let mut events = vec![json!({ "type": "message_start", "message": { "usage": {
         "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200,
         "output_tokens": 1 } } })];
@@ -185,6 +192,17 @@ impl EventLog {
         });
         texts.collect()
     }
+}
+
+/// Keys in memory, so that tests never touch the credential store of this computer.
+pub fn test_keys(name: &str) -> Keys {
+    static IN_MEMORY: Once = Once::new();
+    IN_MEMORY.call_once(|| {
+        // The first use sets the real store. Replace it after that.
+        let _ = keyring::Entry::store_status();
+        keyring_core::set_default_store(keyring_core::sample::Store::new().unwrap());
+    });
+    Keys::new(&format!("codez-test-{name}"))
 }
 
 /// A path as bash wants it.

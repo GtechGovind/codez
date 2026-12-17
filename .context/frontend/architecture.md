@@ -14,7 +14,7 @@ add a feature without touching the others.
 
 ```
            ┌──────────── codez-app (frontend crate) ────────────┐
- Windows ─►│ main ─► app (routes, global state) ─► features/*   │
+  Start ─► │ main ─► app (routes, global state) ─► features/*   │
            │                │                      │   │        │
            │             bridge ◄──── Events ──────┘   ▼        │
            │                │                        ui ─► theme │
@@ -28,12 +28,12 @@ add a feature without touching the others.
 ```
 Codez/
 ├─ Cargo.toml                 workspace: members = ["backend", "frontend"]
-├─ backend/                   codez-backend (done, stories 1 to 6)
-└─ frontend/                  codez-app, the Windows app
+├─ backend/                   codez-backend (stories 1 to 7)
+└─ frontend/                  codez-app, the app for macOS, Windows and Linux
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
-   │  ├─ fonts/               Inter, JetBrains Mono
-   │  └─ icons/               logo.svg, plus Lucide from GPUI Kit
+   │  ├─ fonts/               Schibsted Grotesk, JetBrains Mono
+   │  └─ icons/               the icon of the app; the other icons are drawn in ui/icon.rs
    ├─ src/
    │  ├─ main.rs              start tokio, start GPUI, load fonts and theme, open the window
    │  ├─ lib.rs               list of modules, so that the tests can use them
@@ -42,43 +42,70 @@ Codez/
    │  ├─ models.rs            the providers and models the window knows by name
    │  ├─ ollama.rs            asks a local Ollama which models it has
    │  ├─ app.rs               AppState: Backend, settings, session list, current route
+   │  ├─ app/session_actions.rs   what the menu of a session does: rename, pin, archive, delete
+   │  ├─ numbers.rs           1234567 -> 1,234,567
+   │  ├─ paths.rs             short paths, with ~
    │  ├─ bridge.rs            runs Backend calls on tokio; feeds Events into GPUI with cx.spawn
+   │  ├─ web.rs               loads pictures from the web for GPUI
    │  ├─ actions.rs           every action and its shortcut, in one list                  F10
    │  ├─ theme/
    │  │  ├─ mod.rs            Theme global, light, dark, follow system                     F1
+   │  │  ├─ code.rs           colours in code blocks and diffs                            F4
+   │  │  ├─ mermaid.rs        the same colours under the names of Mermaid                 F4
    │  │  ├─ tokens.rs         colours, type sizes, radii, spacing from the design system
    │  │  └─ motion.rs         4 durations, 2 curves, reduced-motion switch                 F14
    │  ├─ ui/                  our look, no app logic, reused everywhere
    │  │  ├─ button.rs         primary, secondary, pill, icon, round Send/Stop
-   │  │  ├─ badge.rs          status dot, LATER badge, count
+   │  │  ├─ badge.rs          status dot, count
    │  │  ├─ context_ring.rs   ring and bar
-   │  │  ├─ coming_soon.rs    draws a control the backend cannot serve yet, disabled
    │  │  ├─ grouped_list.rs   Apple-style grouped rows for settings
-   │  │  ├─ icon.rs
+   │  │  ├─ icon.rs           every icon of the design
+   │  │  ├─ letter_tile.rs    the coloured letter of a folder
+   │  │  ├─ menu_button.rs    the … button, which says where its menu goes
    │  │  ├─ segmented.rs
    │  │  ├─ skeleton.rs
-   │  │  └─ toast.rs
+   │  │  ├─ slider.rs         the effort slider
+   │  │  ├─ table.rs          rows with columns, for usage and prices
+   │  │  ├─ thread.rs         the line of a folder, and the ring around the open session
+   │  │  ├─ title.rs          large titles, whose letters stand closer
+   │  │  ├─ toast.rs
+   │  │  └─ tooltip.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
+   │  ├─ title_bar.rs         the top of the window on a Mac: room for its buttons, dragging F1
    │  ├─ features/
    │  │  ├─ onboarding/       state.rs, welcome.rs, connect_model.rs, pick_folder.rs       F2
-   │  │  ├─ sidebar/          folders.rs, session_row.rs, cost_card.rs, clock.rs, menu.rs  F3, F15
+   │  │  ├─ sidebar/          folders.rs, session_row.rs, rename.rs, cost_card.rs, clock.rs   F3, F15
+   │  │  ├─ session_menu/     the menu of a session, and the question before deleting it   F15
    │  │  ├─ session/          the heart of the app                                         F4, F6, F7
    │  │  │  ├─ state.rs       SessionState::apply(&Event): text, commands, ending, usage
-   │  │  │  ├─ home.rs        Home: the heading, the folder, the three cards
+   │  │  │  ├─ home.rs        Home: the heading, the folder tabs, the three cards
    │  │  │  ├─ view.rs        header and message list (virtual)
+   │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
+   │  │  │  ├─ message.rs     your messages and the replies
+   │  │  │  ├─ diagram.rs     Mermaid diagrams in the replies
+   │  │  │  ├─ pictures.rs    pictures in the replies: files, the web, data addresses
+   │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
+   │  │  │  ├─ thinking.rs    the star and the words while the AI thinks
    │  │  │  ├─ words.rs       texts and times
-   │  │  │  ├─ composer.rs    input, model pill, Send/Stop, follow-up chips
-   │  │  │  └─ context/       ring, header bar, details popover, warning
-   │  │  ├─ output/           output pane and All commands                                 F5
+   │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
+   │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
+   │  │  │  ├─ follow_ups.rs, recall.rs   what to send next, earlier messages
+   │  │  │  ├─ hints.rs       the short line about a command
+   │  │  │  ├─ plain_words.rs, shell.rs   what a command did, read from the command
+   │  │  │  └─ context/       ring, details popover, warning
+   │  │  ├─ output/           the side panel: state.rs, cards.rs (the terminal), text.rs, files.rs   F5
    │  │  ├─ model_picker/                                                                  F8
-   │  │  ├─ transcript/       read-only until the backend can save: list, search, filters  F9
+   │  │  ├─ transcript/       for reading: list, search, filters. The file is edited in an editor   F9
    │  │  ├─ palette/          Ctrl K                                                       F10
    │  │  ├─ settings/         nav.rs, and one file per page                             F11
    │  │  ├─ usage/                                                                         F12
    │  │  └─ states/           empty, offline, Ollama down, folder moved, dialogs           F13
    │  └─ platform/
-   │     └─ windows.rs        the time zone; notifications (later)
+   │     ├─ mod.rs            names that differ: Ctrl or ⌘, Explorer or Finder
+   │     ├─ login_path.rs     macOS: the PATH of the user's login shell
+   │     ├─ mac_menu.rs       macOS: the menus at the top of the screen
+   │     └─ windows.rs, unix.rs   the time zone
    └─ tests/                  one file per feature: events in, state out, no window needed
 ```
 
@@ -113,8 +140,8 @@ fast and need no window.
 ## Testing
 
 - **State tests (most tests):** feed a list of `Event`s, check the state. Same style as the backend.
-- **UI tests:** none yet. Keys and clicks are checked in the running window.
-- **Manual TCs:** the ones the stories mark manual, on Windows 11.
+- **Window tests:** `#[gpui_kit::test]` for keys, clicks and focus, as in `session_menu.rs`.
+- **Manual TCs:** the ones the stories mark manual, in the app itself.
 
 No fake backend trait is needed at first: state tests use events directly. Add one only if a UI
 test needs it.

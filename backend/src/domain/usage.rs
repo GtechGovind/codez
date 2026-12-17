@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 /// Tokens of one turn. `input` is the whole context, including the two cache counts.
@@ -24,6 +26,23 @@ pub struct Usage {
     pub cost_usd: Option<f64>,
     /// Time spent working.
     pub seconds: f64,
+    /// How many commands ran.
+    #[serde(default)]
+    pub commands: u64,
+    /// The part of each model, by its name without the thinking level. Turns from before this was kept are
+    /// only in the totals.
+    #[serde(default)]
+    pub by_model: BTreeMap<String, ModelUsage>,
+}
+
+/// What one model used in a session.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ModelUsage {
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub output_tokens: u64,
+    /// `None` if its price is not known.
+    pub cost_usd: Option<f64>,
 }
 
 impl Default for Usage {
@@ -36,18 +55,27 @@ impl Default for Usage {
             output_tokens: 0,
             cost_usd: Some(0.0),
             seconds: 0.0,
+            commands: 0,
+            by_model: BTreeMap::new(),
         }
     }
 }
 
 impl Usage {
-    pub fn add_turn(&mut self, tokens: Tokens, cost_usd: Option<f64>) {
+    pub fn add_turn(&mut self, model: &str, tokens: Tokens, cost_usd: Option<f64>) {
         self.turns += 1;
         self.context_tokens = tokens.input + tokens.output;
         self.input_tokens += tokens.input;
         self.cached_tokens += tokens.cached;
         self.output_tokens += tokens.output;
         self.cost_usd = self.cost_usd.zip(cost_usd).map(|(total, turn)| total + turn);
+
+        let free = ModelUsage { cost_usd: Some(0.0), ..ModelUsage::default() };
+        let model = self.by_model.entry(model.into()).or_insert(free);
+        model.input_tokens += tokens.input;
+        model.cached_tokens += tokens.cached;
+        model.output_tokens += tokens.output;
+        model.cost_usd = model.cost_usd.zip(cost_usd).map(|(total, turn)| total + turn);
     }
 
     /// The line the AI sees after each turn, so that it can manage its context and cost.

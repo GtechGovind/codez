@@ -8,7 +8,11 @@
 use std::{env, time::Duration};
 
 use anyhow::{Context, Result};
-use codez_backend::{domain::Settings, tools::bash::Bash};
+use codez_backend::{
+    domain::Settings,
+    tools::bash::{Bash, Control},
+};
+use tokio_util::sync::CancellationToken;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -21,7 +25,8 @@ async fn main() -> Result<()> {
 
     let bash = Bash::new(&env::current_dir()?, &Settings::default())?;
     let output_file = env::temp_dir().join("codez-bash-example.txt");
-    let result = bash.run(&command, time_limit, &output_file).await?;
+    let control = Control { on_output: &|_| {}, stop: &CancellationToken::new() };
+    let result = bash.run(&command, time_limit, &output_file, &control).await?;
     println!("{}", result.to_text());
     Ok(())
 }

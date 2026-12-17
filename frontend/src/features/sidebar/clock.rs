@@ -2,7 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::platform::windows::utc_offset_s;
+use crate::platform::utc_offset_s;
 
 const MINUTE: u64 = 60;
 const HOUR: u64 = 60 * MINUTE;
