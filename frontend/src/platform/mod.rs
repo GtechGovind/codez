@@ -14,6 +14,8 @@ const IS_MAC: bool = cfg!(target_os = "macos");
 
 /// The key of most shortcuts, as the user reads it. GPUI calls it `secondary`.
 pub const MAIN_KEY: &str = if IS_MAC { "⌘" } else { "Ctrl" };
+/// The key that deletes. A Mac has the key that other keyboards call Backspace.
+pub const DELETE_KEY: &str = if IS_MAC { "⌫" } else { "Del" };
 /// The app that shows folders.
 pub const FILE_MANAGER: &str = if IS_MAC { "Finder" } else { "Explorer" };
 /// Where `codez_backend::keys` keeps the API keys.

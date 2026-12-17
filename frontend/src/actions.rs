@@ -18,6 +18,7 @@ pub enum UserAction {
     EditTranscript,
     NextSession,
     PreviousSession,
+    RenameSession,
     OpenSettings,
     ToggleSidebar,
 }
@@ -48,6 +49,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(UserAction::EditTranscript, "Edit transcript", "secondary-e", &[MAIN_KEY, "E"]),
     shortcut(UserAction::PreviousSession, "Previous session", "secondary-up", &[MAIN_KEY, "↑"]),
     shortcut(UserAction::NextSession, "Next session", "secondary-down", &[MAIN_KEY, "↓"]),
+    shortcut(UserAction::RenameSession, "Rename session", "f2", &["F2"]),
     shortcut(UserAction::OpenSettings, "Settings", "secondary-,", &[MAIN_KEY, ","]),
     shortcut(UserAction::ToggleSidebar, "Show or hide sidebar", "secondary-b", &[MAIN_KEY, "B"]),
 ];

@@ -18,7 +18,7 @@ use crate::{
         TextStyles, colors, radius,
         tokens::{low_shadow, scaled},
     },
-    ui::{self, IconName, icon, later_badge},
+    ui::{self, IconName, icon},
 };
 
 impl SettingsView {
@@ -151,7 +151,6 @@ impl SettingsView {
             Page::Providers => {
                 return Some(number_in_circle(self.ready_providers(cx), text).into_any_element());
             }
-            Page::Notifications => return Some(later_badge(cx).into_any_element()),
             Page::Appearance => theme_label(self.app.read(cx).preferences.theme).into(),
             Page::Data => self.storage?.size(),
             Page::About => env!("CARGO_PKG_VERSION").into(),
@@ -199,7 +198,6 @@ fn tile(page: Page) -> Div {
         Page::Models => (0xA485F2, 0x6A3DC4, white_icon(IconName::Cpu)),
         Page::Agent => (0x5A5A5E, 0x2B2B2E, white_icon(IconName::Terminal)),
         Page::Appearance => (0x5E6AFF, 0x393EC9, white_icon(IconName::Contrast)),
-        Page::Notifications => (0xFF7A6B, 0xD13438, white_icon(IconName::Bell)),
         Page::Shortcuts => (0x98989E, 0x58585C, white_icon(IconName::Keyboard)),
         Page::Data => (0x3CC57A, 0x1F9D55, white_icon(IconName::Database)),
         Page::About => (0xFF7B55, 0xF2542D, svg().size(px(17.0)).path(LOGO).text_color(white())),

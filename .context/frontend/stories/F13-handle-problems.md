@@ -9,7 +9,8 @@
 
 **GPUI:** Plain views; GPUI Kit `Dialog` and notifications for confirmations and toasts.
 
-**Later:** Folder relocate, retry countdown, delete, archive and Windows notifications are shown with a LATER badge.
+**Not shown:** what the design draws but Codez cannot do yet: locating a moved folder, the retry countdown
+and system notifications.
 
 ## Acceptance criteria
 
@@ -25,12 +26,13 @@
 |---|---|---|---|---|
 | 1 | 1 | Start with Ollama stopped | "Ollama isn't answering" with Try again | `ollama_down_state` |
 | 2 | 2 | Slow open (500 ms) | Skeleton appears after 300 ms | `skeleton_waits_300_ms` |
-| 3 | 4 | Archive, then Undo | Session is back | manual |
-| 4 | 5 | Command over the limit | Time-limit row shows | `time_limit_row` |
+| 3 | 4 | Archive, then Undo | Session is back | `archive_then_undo` |
+| 4 | 3 | Press Delete on the open menu | The question names the session, and Enter cancels | `the_question_before_deleting_starts_at_cancel` |
+| 5 | 5 | Command over the limit | Time-limit row shows | `time_limit_row` |
 
-**Code:** `frontend/src/features/states/`, `frontend/src/ui/toast.rs`
+**Code:** `frontend/src/features/states/`, `frontend/src/features/session_menu/delete.rs`, `frontend/src/ui/toast.rs`
 
-**Status:** Partly done: waits for the backend
+**Status:** Done
 
-**Result (17 Dec 2026, Windows 11):** TC1, TC2 and TC4 pass. TC3 is blocked: sessions cannot be
-archived or deleted (AC3 and the Undo of AC4). Offline shows as a red card in the session.
+**Result (17 Dec 2026, macOS):** All pass. TC3 needs the functions of backend story 7.
+If a folder is gone, the page offers to choose another one. Offline shows as a red card in the session.

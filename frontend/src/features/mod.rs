@@ -6,6 +6,7 @@ pub mod onboarding;
 pub mod output;
 pub mod palette;
 pub mod session;
+pub mod session_menu;
 pub mod settings;
 pub mod sidebar;
 pub mod states;

@@ -3,49 +3,31 @@
 use gpui_kit::{AnyElement, Context, Div, FontWeight, component::select::Select, div, prelude::*, px};
 
 use super::{
-    SettingsView,
-    more::soon_link,
-    state::{DEFAULT_EFFORT, DEFAULT_MODEL, Field, PRICES},
+    SettingsView, detail,
+    state::{DEFAULT_MODEL, Field, PRICES},
 };
 use crate::{
     models::{MODELS, Model, price},
     theme::{TextStyles, colors},
-    ui::{self, coming_soon, later_badge},
+    ui,
 };
 
 impl SettingsView {
     pub(super) fn models(&self, cx: &Context<Self>) -> Div {
-        let secondary = colors(cx).secondary;
-        let per_folder = div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .text_caption()
-            .text_color(secondary)
-            .child("Each folder remembers its last model")
-            .child(later_badge(cx));
+        let per_session = detail("For new sessions. Each session remembers its own model.", cx);
         let model = div().flex_none().w(px(170.0)).child(Select::new(&self.model).h(px(30.0)).text_ui());
         let rows = vec![
-            self.row(DEFAULT_MODEL, Some(per_folder), model, cx).into_any_element(),
-            self.row(DEFAULT_EFFORT, None, effort(cx), cx).into_any_element(),
+            self.row(DEFAULT_MODEL, Some(per_session), model, cx).into_any_element(),
             self.field_row(Field::Endpoint, cx),
-            self.row(PRICES, None, soon_link("edit-prices", "Edit prices"), cx).into_any_element(),
         ];
         let about_prices = "Dollars per million tokens. Used only for the cost estimates you see. \
                             Long contexts can cost more.";
-        div()
-            .child(ui::group(rows, cx))
-            .child(div().text_caption().text_color(secondary).child(about_prices))
-            .child(price_table(cx))
-            .child(div().flex().child(soon_link("add-price", "Add a model price")))
+        let prices = div()
+            .pt(px(8.0))
+            .child(div().font_weight(FontWeight::MEDIUM).child(PRICES.title))
+            .child(detail(about_prices, cx));
+        div().child(ui::group(rows, cx)).child(self.highlight(PRICES, prices, cx)).child(price_table(cx))
     }
-}
-
-/// None is selected: the backend does not tell which effort a model uses.
-fn effort(cx: &Context<SettingsView>) -> impl IntoElement {
-    const NONE: usize = usize::MAX;
-    let levels = ["Low", "Medium", "High", "Max"].map(Into::into).to_vec();
-    coming_soon("effort", ui::segmented("effort-levels", levels, NONE, |_, _, _| {}, cx)).flex_none()
 }
 
 fn price_table(cx: &Context<SettingsView>) -> Div {

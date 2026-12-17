@@ -1,6 +1,9 @@
 //! Story F9: the messages of a transcript as rows.
 
-use codez_app::features::transcript::state::{Filter, Fold, Row, Speaker, TranscriptState, thousands};
+use codez_app::{
+    features::transcript::state::{Filter, Fold, Row, Speaker, TranscriptState},
+    numbers::thousands,
+};
 use codez_backend::domain::{AssistantMessage, Message, ToolCall};
 use serde_json::json;
 
@@ -33,10 +36,10 @@ fn search_filters_the_transcript() {
     messages.extend(command("cargo test", "test retries ... ok\nretry works\n[exit 0, 2.0s]"));
     messages.extend(command("ls", "src\n[exit 0, 0.1s]"));
     let mut state = state(&messages);
-    assert_eq!(state.rows().len(), 5 + 1, "every message or command, and the end");
+    assert_eq!(state.rows().len(), 5, "every message or command");
 
     state.search = " retry ".into();
-    assert_eq!(state.rows(), [Row::Item(0), Row::Item(2), Row::Item(3), Row::End]);
+    assert_eq!(state.rows(), [Row::Item(0), Row::Item(2), Row::Item(3)]);
 
     state.search = "nowhere".into();
     assert_eq!(state.rows(), []);
@@ -67,10 +70,10 @@ fn old_turns_fold_into_one_row() {
     // 61 messages: the last 10 stay, which are 5 turns.
     let fold = Row::Fold(Fold { turns: 25, messages: 51 });
     assert_eq!(state.rows()[..2], [fold, Row::Item(26)]);
-    assert_eq!(state.rows().len(), 1 + 5 + 1);
+    assert_eq!(state.rows().len(), 1 + 5);
 
     state.search = "needle".into();
-    assert_eq!(state.rows().len(), 10 + 1, "a search looks in the folded turns");
+    assert_eq!(state.rows().len(), 10, "a search looks in the folded turns");
     state.search.clear();
 
     state.is_unfolded = true;
@@ -86,9 +89,17 @@ fn big_output_filter_shows_only_long_outputs() {
     assert_eq!(state.big_outputs, 1);
 
     state.filter = Filter::BigOutput;
-    assert_eq!(state.rows(), [Row::Item(2), Row::End]);
-    state.filter = Filter::Edited;
-    assert_eq!(state.rows(), [], "nothing can be edited yet");
+    assert_eq!(state.rows(), [Row::Item(2)]);
+}
+
+#[test]
+fn the_same_messages_are_not_news() {
+    let mut messages = vec![user("start")];
+    let mut state = state(&messages);
+    assert!(!state.read(&messages), "the list keeps its place");
+    messages.push(reply("edited in the file"));
+    assert!(state.read(&messages));
+    assert_eq!(state.rows(), [Row::Item(0), Row::Item(1)]);
 }
 
 #[test]

@@ -9,7 +9,7 @@ mod providers;
 pub mod state;
 
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, ScrollHandle, SharedString, Window,
+    AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Window,
     component::{
         IndexPath,
         input::{Input, InputEvent, InputState},
@@ -29,7 +29,7 @@ use crate::{
     app::{AppState, Route},
     models::{MAIN_PROVIDERS, MODELS, OTHER_PROVIDERS, label},
     theme::{TextStyles, colors, radius},
-    ui::{self, later_badge},
+    ui,
     workspace::{COMPACT_WIDTH, sheet},
 };
 
@@ -216,14 +216,13 @@ impl SettingsView {
         let error = error.clone().map(|error| {
             div().px(px(16.0)).pb(px(10.0)).text_caption().text_color(colors.stop_text).child(error)
         });
-        div().child(self.row(field.row(), None, control.flex_none(), cx)).children(error).into_any_element()
+        let about = field.about(&self.app.read(cx).settings).map(|about| detail(about, cx));
+        div().child(self.row(field.row(), about, control.flex_none(), cx)).children(error).into_any_element()
     }
 
     /// `detail` is the smaller line below the title.
     fn row(&self, row: Row, detail: Option<Div>, control: impl IntoElement, cx: &Context<Self>) -> Div {
-        let badge = row.is_later.then(|| later_badge(cx));
-        let title = div().flex().items_center().gap(px(8.0)).child(row.title).children(badge);
-        let text = div().flex().flex_col().min_w_0().child(title).children(detail);
+        let text = div().flex().flex_col().min_w_0().child(row.title).children(detail);
         self.highlight(row, ui::row(text, control), cx)
     }
 
@@ -256,18 +255,13 @@ impl SettingsView {
             Page::Agent => self.agent(cx),
             Page::Models => self.models(cx),
             Page::Appearance => self.appearance(cx),
-            Page::Notifications => self.notifications(cx),
             Page::Shortcuts => self.shortcuts(cx),
             Page::Data => self.data(cx),
             Page::About => self.about(cx),
         };
         let title = div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
             .map(|title| if is_first { title.text_title() } else { title.text_heading() })
-            .child(page.title())
-            .children(page.is_later().then(|| later_badge(cx)));
+            .child(page.title());
         div()
             .flex()
             .flex_col()
@@ -334,6 +328,11 @@ fn model_choices(current: &str) -> Vec<Choice> {
     let other = (!known.clone().any(|name| name == current)).then_some(current);
     let choice = |name: &str| Choice { value: name.to_owned().into(), label: label(name).to_owned().into() };
     known.chain(other).map(choice).collect()
+}
+
+/// The smaller line below the title of a row.
+fn detail(text: impl Into<SharedString>, cx: &App) -> Div {
+    div().text_caption().text_color(colors(cx).secondary).child(text.into())
 }
 
 fn text_field(input: &Entity<InputState>) -> Input {

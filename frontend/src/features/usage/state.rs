@@ -2,7 +2,9 @@
 //!
 //! The backend keeps one total per session, so all of it counts on the day the session was last used.
 
-use codez_backend::domain::SessionInfo;
+use codez_backend::domain::{ModelUsage, SessionInfo};
+
+use crate::models::{OLLAMA, price, provider_of};
 
 const DAY_S: i64 = 24 * 60 * 60;
 const MONTHS: [&str; 12] =
@@ -58,8 +60,36 @@ pub struct Summary {
     pub output_tokens: u64,
     /// Sessions whose cost is not known, so it is not in `cost_usd`.
     pub without_price: usize,
+    pub commands: u64,
+    /// The most expensive first.
+    pub models: Vec<ModelRow>,
+    /// Sessions from before commands and models were counted, so they are not, or only partly, in the
+    /// two above.
+    pub not_counted: usize,
     /// One per bar, today last.
     pub days: Vec<Day>,
+}
+
+/// What one model used, at any thinking level.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ModelRow {
+    /// Without the thinking level.
+    pub name: String,
+    pub usage: ModelUsage,
+}
+
+impl ModelRow {
+    pub fn cost(&self) -> String {
+        match self.usage.cost_usd {
+            _ if provider_of(&self.name) == Some(OLLAMA) => "Free".into(),
+            Some(cost) => dollars(cost),
+            None => "–".into(),
+        }
+    }
+
+    pub fn cached_share(&self) -> String {
+        share(self.usage.cached_tokens, self.usage.input_tokens)
+    }
 }
 
 impl Summary {
@@ -72,6 +102,9 @@ impl Summary {
             cached_tokens: 0,
             output_tokens: 0,
             without_price: 0,
+            commands: 0,
+            models: Vec::new(),
+            not_counted: 0,
             days: (0..range.bars()).rev().map(|days_ago| Day::new(today, days_ago)).collect(),
         };
         for session in sessions {
@@ -80,6 +113,10 @@ impl Summary {
                 summary.add(session, days_ago);
             }
         }
+        summary.models.sort_by(|a, b| {
+            let cost = |row: &ModelRow| row.usage.cost_usd.unwrap_or(0.0);
+            cost(b).total_cmp(&cost(a)).then(b.usage.input_tokens.cmp(&a.usage.input_tokens))
+        });
         summary
     }
 
@@ -91,16 +128,41 @@ impl Summary {
         self.cached_tokens += usage.cached_tokens;
         self.output_tokens += usage.output_tokens;
         self.without_price += usize::from(usage.cost_usd.is_none());
+        self.commands += usage.commands;
+        for (name, part) in &usage.by_model {
+            self.add_model(without_level(name), part);
+        }
+        let counted: u64 = usage.by_model.values().map(|part| part.input_tokens).sum();
+        self.not_counted += usize::from(counted < usage.input_tokens);
         if let Some(day) = self.days.iter_mut().find(|day| day.days_ago == days_ago) {
             day.cost_usd += cost_usd;
         }
     }
 
+    fn add_model(&mut self, name: &str, part: &ModelUsage) {
+        let Some(row) = self.models.iter_mut().find(|row| row.name == name) else {
+            return self.models.push(ModelRow { name: name.into(), usage: part.clone() });
+        };
+        let total = &mut row.usage;
+        total.input_tokens += part.input_tokens;
+        total.cached_tokens += part.cached_tokens;
+        total.output_tokens += part.output_tokens;
+        total.cost_usd = total.cost_usd.zip(part.cost_usd).map(|(total, part)| total + part);
+    }
+
     /// The part of the input that came from the cache, such as `63%`.
     pub fn cached_share(&self) -> String {
-        match self.input_tokens {
-            0 => "–".into(),
-            input => format!("{:.0}%", 100.0 * self.cached_tokens as f64 / input as f64),
+        share(self.cached_tokens, self.input_tokens)
+    }
+
+    /// Below the table by model. `None` if every session is in it.
+    pub fn not_counted_note(&self) -> Option<String> {
+        match self.not_counted {
+            0 => None,
+            1 => Some("1 older session is not counted in full: Codez did not keep these numbers yet.".into()),
+            count => Some(format!(
+                "{count} older sessions are not counted in full: Codez did not keep these numbers yet."
+            )),
         }
     }
 
@@ -162,6 +224,23 @@ fn days_in_month(year: i64, month: usize) -> i64 {
 
 fn is_leap(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+fn share(part: u64, whole: u64) -> String {
+    match whole {
+        0 => "–".into(),
+        whole => format!("{:.0}%", 100.0 * part as f64 / whole as f64),
+    }
+}
+
+/// `claude-opus-5-5-high` -> `claude-opus-5-5`. The ending is how much the model thinks.
+fn without_level(model: &str) -> &str {
+    let levels = ["-minimal", "-low", "-medium", "-xhigh", "-high"];
+    if let Some(name) = levels.iter().find_map(|level| model.strip_suffix(level)) {
+        return name;
+    }
+    // "max" can also be a part of the name itself, as in `qwen3.8-max`.
+    model.strip_suffix("-max").filter(|name| price(name).is_some()).unwrap_or(model)
 }
 
 pub fn dollars(usd: f64) -> String {
