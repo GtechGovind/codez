@@ -31,11 +31,11 @@ pub fn apply(preferences: &Preferences, cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub fn is_dark(choice: ThemeChoice, windows: WindowAppearance) -> bool {
+pub fn is_dark(choice: ThemeChoice, system: WindowAppearance) -> bool {
     match choice {
         ThemeChoice::Light => false,
         ThemeChoice::Dark => true,
-        ThemeChoice::System => matches!(windows, WindowAppearance::Dark | WindowAppearance::VibrantDark),
+        ThemeChoice::System => matches!(system, WindowAppearance::Dark | WindowAppearance::VibrantDark),
     }
 }
 

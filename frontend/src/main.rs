@@ -27,6 +27,9 @@ fn main() -> Result<()> {
         gpui_kit::init(cx);
         assets::load_fonts(cx);
         actions::bind_keys(cx);
+        if cfg!(target_os = "macos") {
+            actions::add_mac_menu(cx);
+        }
         let app = AppState::start(home, bridge, cx);
         theme::apply(&app.read(cx).preferences.clone(), cx);
         workspace::open_window(app, cx);

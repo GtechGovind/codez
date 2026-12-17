@@ -16,6 +16,7 @@ use super::context::{ContextMeter, ContextWarning, MeterPlace};
 use crate::{
     app::{AppEvent, AppState, Overlay, Route, SessionState},
     models,
+    platform::MAIN_KEY,
     theme::{
         TextStyles, colors, motion, radius,
         tokens::{low_shadow, scaled},
@@ -204,7 +205,7 @@ impl Composer {
             .font_weight(FontWeight::MEDIUM)
             .child(div().max_w(px(220.0)).truncate().child(models::label(&app.settings.model).to_owned()))
             .child(icon(IconName::ChevronDown, 12.0, ink))
-            .tooltip(|window, cx| Tooltip::new("Switch model (Ctrl M)").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(format!("Switch model ({MAIN_KEY} M)")).build(window, cx))
             .on_click(cx.listener(|composer, _, _, cx| {
                 composer.app.update(cx, |app, cx| app.toggle_overlay(Overlay::ModelPicker, cx));
             }));

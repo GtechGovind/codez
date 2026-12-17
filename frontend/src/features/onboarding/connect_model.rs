@@ -10,6 +10,7 @@ use super::{
 use crate::{
     app::AppState,
     models::{self, ANTHROPIC, GEMINI, OLLAMA, OPENAI, Provider},
+    platform::KEY_STORE,
     theme::{TextStyles, colors, radius},
     ui::{self, IconName},
 };
@@ -41,7 +42,7 @@ impl Onboarding {
             ANTHROPIC => "Claude Opus and Sonnet",
             OPENAI => "GPT models",
             GEMINI => "Google models",
-            _ if is_found => "Found on this PC · free, no key",
+            _ if is_found => "Found on this computer · free, no key",
             _ => "Free local models · not found yet",
         };
         let colors = colors(cx);
@@ -174,6 +175,6 @@ fn key_note(key_page: &'static str, cx: &mut Context<Onboarding>) -> Div {
         .mt(px(8.0))
         .text_caption()
         .text_color(colors(cx).secondary)
-        .child("Saved in Windows Credential Manager, never in a file.")
+        .child(format!("Saved in {KEY_STORE}, never in a file."))
         .child(link)
 }

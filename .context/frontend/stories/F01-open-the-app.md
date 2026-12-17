@@ -35,3 +35,6 @@
 **Result (17 Dec 2026, Windows 11):** TC2 and TC4 pass. TC1, TC3 and TC5 are manual and left for
 Govind. The shell runs: GPUI Kit's title bar (27 px) sits above the sheet, because Windows needs its
 three buttons.
+
+**Result (17 Dec 2026, macOS):** TC2, TC4 and TC5 pass. TC1 is not timed and TC3 is not checked. The
+app also quits with ⌘ Q, from its menu.

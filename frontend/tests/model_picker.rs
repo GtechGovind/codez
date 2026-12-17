@@ -36,7 +36,7 @@ fn picker_shows_models() {
     assert_eq!(labels(&all), expected);
     assert_eq!(all[1].detail, "Anthropic · fast and cheaper");
     assert_eq!(all[8].name, "ollama::qwen3-coder:30b");
-    assert_eq!(all[8].detail, "Ollama · runs on this PC, free");
+    assert_eq!(all[8].detail, "Ollama · runs on this computer, free");
 
     assert_eq!(labels(all.iter().filter(|choice| choice.is_current)), ["Sonnet 5.5"]);
     assert_eq!(highlighted(&all, None, ""), 1, "the current model");

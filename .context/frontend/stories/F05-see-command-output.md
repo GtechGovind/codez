@@ -22,7 +22,7 @@
 
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
-| 1 | 1 | Press Ctrl J twice | Pane shows, then hides | `ctrl_j_toggles_the_pane` |
+| 1 | 1 | Press Ctrl J twice | Pane shows, then hides | `main_key_j_toggles_the_pane` |
 | 2 | 2 | Fake command prints 3 chunks | Chunks appear live, then exit code | `output_streams_into_the_pane` |
 | 3 | 3 | Stop command mid-run | Command ends, task continues | manual |
 | 4 | 5 | Load 100,000 lines | Scrolling stays smooth | manual |

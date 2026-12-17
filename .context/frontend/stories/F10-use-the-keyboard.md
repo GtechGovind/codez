@@ -33,3 +33,6 @@
 
 **Result (17 Dec 2026, Windows 11):** TC1 and TC2 pass on the state. TC3 and TC4 are manual and left
 for Govind. Searching sessions shows "Coming soon".
+
+**Result (17 Dec 2026, macOS):** ⌘ takes the place of Ctrl. TC1 and TC2 pass on the state. Checked in the
+window for TC4: ⌘ with K, N, M, J, B, comma and Down. The other shortcuts and TC3 are left.

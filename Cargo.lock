@@ -1019,6 +1019,7 @@ dependencies = [
  "anyhow",
  "codez-backend",
  "gpui-kit",
+ "libc",
  "serde",
  "serde_json",
  "tempfile",
