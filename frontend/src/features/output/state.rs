@@ -1,7 +1,10 @@
-//! What the side panel shows: the terminal as one long text, and the files that Codez wrote.
+//! What the side panel shows: a card for every command, and the files that Codez wrote.
 
-use std::{collections::HashSet, ops::Range, path::PathBuf, time::Instant};
+use std::{collections::HashSet, iter::once, ops::Range, path::PathBuf, time::Instant};
 
+use gpui_kit::SharedString;
+
+use super::text::{Chunk, chunks};
 use crate::{
     app::{Command, CommandResult, SessionState},
     features::session::{
@@ -13,12 +16,11 @@ use crate::{
 };
 
 /// Stands in the output where the backend cut out the middle.
-pub const LEFT_OUT: &str = "··· rows left out, click this command in the chat to read them ···";
-pub const PROMPT: &str = "❯ ";
+pub const LEFT_OUT: &str = "··· rows left out ···";
+/// A card shows only the end of a longer output, until the user asks for all of it.
+pub const SHORT_LINES: usize = 12;
 /// Characters of the folder in the first line.
 const LONGEST_PATH: usize = 44;
-/// Characters of a folded command. They fit beside its time when the panel is narrow.
-const LONGEST_FOLDED: usize = 28;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -27,63 +29,77 @@ pub enum Tab {
     Files,
 }
 
-/// All commands of a session with their output, as a terminal shows them.
+/// All commands of a session, each one a card. The cards are cut into rows, because the list draws only
+/// the rows on screen: so a card with very long output stays fast.
 #[derive(Default)]
 pub struct Log {
-    pub text: String,
-    pub blocks: Vec<Block>,
+    pub rows: Vec<Row>,
+    cards: Vec<Card>,
     session: Option<String>,
-    /// The calls of the commands of which only one line is shown.
+    /// The calls of the cards of which only the command is shown.
     folded: HashSet<String>,
+    /// The calls of the cards that show every line.
+    whole: HashSet<String>,
 }
 
-/// One command in the log.
-pub struct Block {
+/// One row of the terminal. `card` is the place of its command.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Row {
+    Folder(SharedString),
+    /// The command, at the top of its card. `is_open` is `None` if there is nothing to fold.
+    Head {
+        card: usize,
+        command: SharedString,
+        is_open: Option<bool>,
+    },
+    /// A button that shows every line.
+    More {
+        card: usize,
+        label: SharedString,
+    },
+    Lines {
+        card: usize,
+        place: usize,
+        lines: Chunk<Mark>,
+    },
+    /// Where a running command prints next.
+    Cursor {
+        card: usize,
+    },
+    /// The bottom edge of an open card.
+    Foot {
+        card: usize,
+    },
+}
+
+/// The rows that changed: `old` were replaced by `count` others.
+#[derive(Debug, PartialEq)]
+pub struct Change {
+    pub old: Range<usize>,
+    pub count: usize,
+}
+
+struct Card {
     source: Source,
-    /// In the text.
-    range: Range<usize>,
-    /// The lines of the text, counted from 0.
-    pub rows: Range<usize>,
-    /// How many of them are the command. A click there folds and unfolds the block.
-    pub head: usize,
-    marks: Vec<(Range<usize>, Mark)>,
+    rows: Vec<Row>,
 }
 
-/// What the block was made from. If it changes, the block is made again.
+/// What a card was made from. If it changes, the card is made again.
 #[derive(Debug, Clone, PartialEq)]
 struct Source {
     call_id: String,
     bytes: usize,
     has_lost_start: bool,
     has_full_output: bool,
-    is_running: bool,
+    /// It runs, and long enough to show where it prints next.
+    has_cursor: bool,
     is_folded: bool,
+    is_whole: bool,
 }
 
-impl Block {
-    pub fn is_folded(&self) -> bool {
-        self.source.is_folded
-    }
-}
-
-impl Source {
-    fn of(command: &Command, is_folded: bool) -> Self {
-        Self {
-            call_id: command.call_id.clone(),
-            bytes: command.shown_output().len(),
-            has_lost_start: command.has_lost_start,
-            has_full_output: command.full_output.is_some(),
-            is_running: command.result.is_none(),
-            is_folded,
-        }
-    }
-}
-
-/// A part of the log with its own colour. Everything else is quiet.
+/// A part of the output with its own colour. Everything else is quiet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
-    Prompt,
-    Command,
     Path,
     Good,
     Bad,
@@ -94,31 +110,32 @@ impl Log {
         self.session.as_deref() == Some(session)
     }
 
-    /// Takes over what is new, and tells if something was. Blocks that did not change stay as they are.
-    pub fn update(&mut self, session: &SessionState) -> bool {
-        let is_other = self.session.as_ref() != Some(&session.info.id);
+    /// Takes over what is new, and tells which rows changed. Cards that did not change stay as they are.
+    pub fn update(&mut self, session: &SessionState) -> Option<Change> {
+        let is_other = !self.is_of(&session.info.id);
         if is_other {
-            let text = short_path(&session.info.folder, LONGEST_PATH);
-            *self = Self { session: Some(session.info.id.clone()), text, ..Self::default() };
+            *self = Self { session: Some(session.info.id.clone()), ..Self::default() };
         }
-        let pairs = self.blocks.iter().zip(session.commands());
-        let same = pairs.take_while(|(block, command)| block.source == self.source(command)).count();
-        if !is_other && same == self.blocks.len() && same == session.commands().count() {
-            return false;
+        let pairs = self.cards.iter().zip(session.commands());
+        let same = pairs.take_while(|(card, command)| card.source == self.source(command)).count();
+        if !is_other && same == self.cards.len() && same == session.commands().count() {
+            return None;
         }
-        self.blocks.truncate(same);
-        let end = self.blocks.last().map_or_else(|| self.text.find('\n'), |block| Some(block.range.end));
-        self.text.truncate(end.unwrap_or(self.text.len()));
-        for command in session.commands().skip(same) {
-            self.add(command);
+        self.cards.truncate(same);
+        for (place, command) in session.commands().enumerate().skip(same) {
+            let source = self.source(command);
+            self.cards.push(Card { rows: rows_of(place, command, &source), source });
         }
-        true
+        let folder = Row::Folder(short_path(&session.info.folder, LONGEST_PATH).into());
+        let rows = once(folder).chain(self.cards.iter().flat_map(|card| card.rows.iter().cloned())).collect();
+        let old = std::mem::replace(&mut self.rows, rows);
+        Some(change(&old, &self.rows))
     }
 
-    /// Folds these commands, or shows all of them again. [`Self::update`] puts it in the text.
+    /// Folds these cards, or opens them again. [`Self::update`] changes the rows.
     pub fn fold(&mut self, places: Range<usize>, is_folded: bool) {
-        for block in self.blocks.get(places).unwrap_or_default() {
-            let call = &block.source.call_id;
+        for card in self.cards.get(places).unwrap_or_default() {
+            let call = &card.source.call_id;
             match is_folded {
                 true => self.folded.insert(call.clone()),
                 false => self.folded.remove(call),
@@ -126,61 +143,101 @@ impl Log {
         }
     }
 
-    pub fn is_all_folded(&self) -> bool {
-        !self.blocks.is_empty() && self.blocks.iter().all(Block::is_folded)
+    /// Shows every line of this card. [`Self::update`] changes the rows.
+    pub fn show_all(&mut self, place: usize) {
+        self.whole.extend(self.cards.get(place).map(|card| card.source.call_id.clone()));
     }
 
-    /// The text with nothing folded.
-    pub fn whole_text(session: &SessionState) -> String {
-        let mut log = Self::default();
-        log.update(session);
-        log.text
+    pub fn card_count(&self) -> usize {
+        self.cards.len()
+    }
+
+    pub fn is_all_folded(&self) -> bool {
+        !self.cards.is_empty() && self.cards.iter().all(|card| card.source.is_folded)
+    }
+
+    /// The row at which a card starts.
+    pub fn row_of(&self, place: usize) -> Option<usize> {
+        self.rows.iter().position(|row| matches!(row, Row::Head { card, .. } if *card == place))
     }
 
     fn source(&self, command: &Command) -> Source {
-        Source::of(command, self.folded.contains(&command.call_id))
+        Source {
+            call_id: command.call_id.clone(),
+            bytes: command.shown_output().len(),
+            has_lost_start: command.has_lost_start,
+            has_full_output: command.full_output.is_some(),
+            has_cursor: command.result.is_none() && !command.is_quick(),
+            is_folded: self.folded.contains(&command.call_id),
+            is_whole: self.whole.contains(&command.call_id),
+        }
     }
+}
 
-    fn add(&mut self, command: &Command) {
-        let source = self.source(command);
-        self.text.push_str(if self.blocks.is_empty() { "\n" } else { "\n\n" });
-        let start = self.text.len();
-        let first_row = self.blocks.last().map_or(1, |block| block.rows.end + 1);
-        let mut marks = vec![(start..start + PROMPT.len(), Mark::Prompt)];
-        let (shown, left_out) = match source.is_folded {
-            true => (folded_command(command), None),
-            false => shown_command(command),
-        };
-        self.text.push_str(PROMPT);
-        self.text.push_str(&shown);
-        marks.push((start + PROMPT.len()..self.text.len(), Mark::Command));
-        if let Some(left_out) = left_out {
-            self.text.push('\n');
-            self.text.push_str(&left_out);
-        }
-        let output = if source.is_folded { String::new() } else { text_of(command) };
-        if !output.is_empty() {
-            self.text.push('\n');
-            let at = self.text.len();
-            marks.extend(marks_in(&output).map(|(range, mark)| (at + range.start..at + range.end, mark)));
-            self.text.push_str(&output);
-        }
-        if source.is_running && !source.is_folded {
-            // The cursor stands here.
-            self.text.push('\n');
-        }
-        let lines = self.text[start..].matches('\n').count() + 1;
-        self.blocks.push(Block {
-            source,
-            range: start..self.text.len(),
-            rows: first_row..first_row + lines,
-            head: shown.matches('\n').count() + 1,
-            marks,
-        });
+/// What lies between the rows that are the same at the start and at the end.
+fn change(old: &[Row], new: &[Row]) -> Change {
+    let start = old.iter().zip(new).take_while(|(old, new)| old == new).count();
+    let rest = old[start..].iter().rev().zip(new[start..].iter().rev());
+    let end = rest.take_while(|(old, new)| old == new).count();
+    Change { old: start..old.len() - end, count: new.len() - end - start }
+}
+
+fn rows_of(card: usize, command: &Command, source: &Source) -> Vec<Row> {
+    let (shown, note) = shown_command(command);
+    // A tab has no width in a list of lines.
+    let output = output_of(command, note).replace('\t', "    ");
+    let has_body = source.has_cursor || !output.is_empty();
+    let is_open = has_body.then_some(!source.is_folded);
+    let title = if source.is_folded { useful_line(&command.text).replace('\t', " ") } else { shown };
+    let mut rows = vec![Row::Head { card, command: title.into(), is_open }];
+    if is_open != Some(true) {
+        return rows;
     }
+    let line_count = output.lines().count();
+    let is_cut = command.cut().is_some();
+    let mut lines = output.as_str();
+    if !source.is_whole && (line_count > SHORT_LINES || is_cut) {
+        let label =
+            if is_cut { "Show all lines".into() } else { format!("Show all {}", lines_text(line_count)) };
+        rows.push(Row::More { card, label: label.into() });
+        lines = last_lines(&output, SHORT_LINES);
+    }
+    let marks: Vec<_> = marks_in(lines).collect();
+    let parts = chunks(lines, &marks).into_iter().enumerate();
+    rows.extend(parts.map(|(place, lines)| Row::Lines { card, place, lines }));
+    if source.has_cursor {
+        rows.push(Row::Cursor { card });
+    }
+    rows.push(Row::Foot { card });
+    rows
+}
 
-    pub fn marks(&self) -> impl Iterator<Item = &(Range<usize>, Mark)> {
-        self.blocks.iter().flat_map(|block| &block.marks)
+fn last_lines(text: &str, count: usize) -> &str {
+    let start = text.rmatch_indices('\n').nth(count - 1).map_or(0, |(at, _)| at + 1);
+    &text[start..]
+}
+
+/// Everything in the terminal, also what is folded.
+pub fn whole_text(session: &SessionState) -> String {
+    let folder = short_path(&session.info.folder, LONGEST_PATH);
+    once(folder).chain(session.commands().map(card_text)).collect::<Vec<_>>().join("\n\n")
+}
+
+/// A command with its output, for the clipboard.
+pub fn card_text(command: &Command) -> String {
+    let (shown, note) = shown_command(command);
+    match output_of(command, note) {
+        output if output.is_empty() => format!("❯ {shown}"),
+        output => format!("❯ {shown}\n{output}"),
+    }
+}
+
+fn output_of(command: &Command, note: Option<String>) -> String {
+    let output = text_of(command);
+    match note {
+        Some(note) if output.is_empty() => note,
+        Some(note) => format!("{note}\n{output}"),
+        None => output,
     }
 }
 
@@ -198,17 +255,8 @@ fn shown_command(command: &Command) -> (String, Option<String>) {
     }
 }
 
-/// The start of what the command is about.
-fn folded_command(command: &Command) -> String {
-    let line = useful_line(&command.text).replace('\t', " ");
-    match line.char_indices().nth(LONGEST_FOLDED) {
-        Some((end, _)) => format!("{}…", line[..end].trim_end()),
-        None => line,
-    }
-}
-
 /// The output as the panel shows it and copies it.
-pub fn text_of(command: &Command) -> String {
+fn text_of(command: &Command) -> String {
     let output = command.shown_output();
     let text = match command.cut() {
         Some(cut) => format!("{}{LEFT_OUT}{}", &output[..cut.start], &output[cut.end..]),

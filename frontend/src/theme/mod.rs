@@ -5,7 +5,7 @@ pub mod mermaid;
 pub mod motion;
 pub mod tokens;
 
-use gpui_kit::{App, Global, Pixels, WindowAppearance, component, px};
+use gpui_kit::{App, Global, Hsla, Pixels, Rgba, WindowAppearance, component, px};
 
 use crate::preferences::{Preferences, ThemeChoice};
 pub use tokens::{Colors, TextStyles, radius};
@@ -20,6 +20,14 @@ impl Global for Theme {}
 /// The colours of the current theme.
 pub fn colors(cx: &App) -> &Colors {
     &cx.global::<Theme>().colors
+}
+
+/// From one colour at 0 to another at 1. Not in HSL, because that goes through other colours.
+pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
+    let between = |from: f32, to: f32| from + (to - from) * t;
+    let (from, to) = (Rgba::from(from), Rgba::from(to));
+    let (r, g, b) = (between(from.r, to.r), between(from.g, to.g), between(from.b, to.b));
+    Rgba { r, g, b, a: between(from.a, to.a) }.into()
 }
 
 /// Shows the chosen theme and text size in the whole app, also in GPUI Kit's controls.

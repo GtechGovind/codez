@@ -190,8 +190,11 @@ pub mod terminal {
     pub const CONTROL: u32 = 0x2C2C2F;
     pub const RAISED: u32 = 0x3A3A3D;
     pub const BUTTON_EDGE: u32 = 0x4A4A4E;
-    /// The command that is shown, and a hovered button.
-    pub const SHOWN: u32 = 0x29292B;
+    /// A command with its output lies on a card.
+    pub const CARD: u32 = 0x202023;
+    pub const CARD_EDGE: u32 = 0x303034;
+    /// The edge of a card that the user clicked in the chat.
+    pub const SHOWN_EDGE: u32 = 0x6B6B72;
     pub const TEXT: u32 = 0xE6E6E8;
     pub const QUIET: u32 = 0xA1A1A6;
     pub const COMMAND: u32 = 0xFFFFFF;

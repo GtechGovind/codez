@@ -4,11 +4,11 @@
 use std::time::Instant;
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Div, Global, Hsla, Pixels, Rgba, SharedString, Window, canvas, div, fill,
-    point, prelude::*, px, quad, size, transparent_black,
+    App, BorderStyle, Bounds, Div, Global, Hsla, Pixels, SharedString, Window, canvas, div, fill, point,
+    prelude::*, px, quad, size, transparent_black,
 };
 
-use crate::theme::{colors, motion};
+use crate::theme::{colors, mix, motion};
 
 const LINE_WIDTH: f32 = 2.0;
 /// Between the line and what is on it.
@@ -133,17 +133,13 @@ struct Ring {
 impl Ring {
     /// From this ring at 0 to `end` at 1.
     fn mix(self, end: Self, t: f32) -> Self {
-        let mix = |start: f32, end: f32| start + (end - start) * t;
-        // Not in HSL, because that goes through other colours.
-        let (from, to) = (Rgba::from(self.color), Rgba::from(end.color));
-        let color =
-            Rgba { r: mix(from.r, to.r), g: mix(from.g, to.g), b: mix(from.b, to.b), a: mix(from.a, to.a) };
+        let between = |start: f32, end: f32| start + (end - start) * t;
         Self {
-            y: mix(self.y, end.y),
-            size: mix(self.size, end.size),
-            radius: mix(self.radius, end.radius),
-            width: mix(self.width, end.width),
-            color: color.into(),
+            y: between(self.y, end.y),
+            size: between(self.size, end.size),
+            radius: between(self.radius, end.radius),
+            width: between(self.width, end.width),
+            color: mix(self.color, end.color, t),
         }
     }
 }

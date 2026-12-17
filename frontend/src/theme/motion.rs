@@ -1,11 +1,20 @@
 //! Motion, as on the Motion board (design/03-Motion.png): four durations and two curves.
 //!
-//! When "Show animations" is off in Windows, GPUI shows the end of every animation at once, so no
-//! code has to check it.
+//! [`presence`] is for what opens and closes, [`glide`] for a value that changes, and [`glide_color`] for
+//! a colour. Call them in every render, also while nothing changes, because they remember the last value.
+//!
+//! When animations are off in Windows or motion is reduced in macOS, GPUI shows the end of every
+//! animation at once, so no code has to check it.
 
 use std::time::Duration;
 
-use gpui_kit::Animation;
+use gpui_kit::{
+    Animation, App, Hsla, Styled, Window,
+    base::motion::{Interpolate, Presence, Transition, TransitionId, transition},
+    px,
+};
+
+use super::mix;
 
 /// Hover, press, switches. Also menus that close.
 pub const QUICK: Duration = Duration::from_millis(120);
@@ -49,6 +58,50 @@ pub fn gentle() -> Animation {
 
 pub fn payoff() -> Animation {
     Animation::new(PAYOFF).with_easing(spring)
+}
+
+/// How far something is open, from 0 to 1. `None` when it is closed and may be left out.
+/// It opens in `time`, and closes faster, because then the user is done with it.
+pub fn presence(
+    id: impl Into<TransitionId>,
+    is_open: bool,
+    time: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<f32> {
+    let time = if is_open { time } else { QUICK.max(time / 2) };
+    let shown = Presence::new(id, is_open).transition(Transition::new(time).ease(ease)).sample(window, cx);
+    shown.should_render().then_some(shown.progress)
+}
+
+/// Fades an element in while it comes up a little. `t` goes from 0 to 1.
+pub fn rise<E: Styled>(element: E, t: f32) -> E {
+    element.relative().opacity(t).top(px(4.0 * (1.0 - t)))
+}
+
+/// Moves a value to where it should be now. The first value is taken at once.
+pub fn glide(id: impl Into<TransitionId>, to: f32, time: Duration, window: &mut Window, cx: &mut App) -> f32 {
+    transition(id, to, Transition::new(time).ease(ease), window, cx)
+}
+
+/// [`glide`] for a colour.
+pub fn glide_color(
+    id: impl Into<TransitionId>,
+    to: Hsla,
+    time: Duration,
+    window: &mut Window,
+    cx: &mut App,
+) -> Hsla {
+    transition(id, Mixed(to), Transition::new(time).ease(ease), window, cx).0
+}
+
+#[derive(Clone, PartialEq)]
+struct Mixed(Hsla);
+
+impl Interpolate for Mixed {
+    fn interpolate(&self, target: &Self, progress: f32) -> Self {
+        Self(mix(self.0, target.0, progress))
+    }
 }
 
 /// CSS `cubic-bezier(x1, y1, x2, y2)`: the height of the curve at time `t`.

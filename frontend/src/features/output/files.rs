@@ -3,14 +3,14 @@
 use std::{fs, path::Path, time::Duration};
 
 use gpui_kit::{
-    ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Task, Window, component::tooltip::Tooltip,
-    div, prelude::*, px,
+    ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Task, component::tooltip::Tooltip, div,
+    prelude::*, px,
 };
 
 use super::{
     OutputPane,
     state::{WrittenFile, lines_text, written_files},
-    text::OutputText,
+    text::LongText,
 };
 use crate::{
     theme::{TextStyles, Theme, code, colors, radius},
@@ -24,8 +24,9 @@ const LIST_HEIGHT: f32 = 150.0;
 /// A task can write many files quickly, and each one would be read.
 const PAUSE: Duration = Duration::from_millis(80);
 
+#[derive(Default)]
 pub(super) struct Files {
-    text: OutputText,
+    text: LongText,
     all: Vec<WrittenFile>,
     /// The name of the file the user clicked. `None` follows the one that changed last.
     picked: Option<String>,
@@ -38,19 +39,6 @@ pub(super) struct Files {
 }
 
 impl Files {
-    pub(super) fn new(window: &mut Window, cx: &mut Context<OutputPane>) -> Self {
-        let text = OutputText::new(window, cx);
-        Self {
-            text,
-            all: Vec::new(),
-            picked: None,
-            read: None,
-            is_missing: false,
-            is_dark: false,
-            reading: None,
-        }
-    }
-
     pub(super) fn pick(&mut self, name: String) {
         self.picked = Some(name);
     }
@@ -71,7 +59,7 @@ fn content_of(file: &WrittenFile) -> Option<String> {
 
 impl OutputPane {
     /// Reads the shown file again after each command that changed it.
-    pub(super) fn update_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn update_files(&mut self, cx: &mut Context<Self>) {
         if self.tab != super::Tab::Files {
             return;
         }
@@ -84,20 +72,21 @@ impl OutputPane {
         (self.files.read, self.files.is_dark) = (shown.clone(), is_dark);
         let Some(file) = shown else { return };
         let colors = colors(cx).clone();
-        self.files.reading = Some(cx.spawn_in(window, async move |pane, cx| {
+        self.files.reading = Some(cx.spawn(async move |pane, cx| {
             cx.background_executor().timer(PAUSE).await;
             let read = cx.background_executor().spawn(async move {
                 let text = content_of(&file)?;
                 let ending = file.path.extension().and_then(|ending| ending.to_str()).unwrap_or_default();
-                let marks = code::highlights(ending, &text, &colors, is_dark);
-                Some((text, marks))
+                // A tab has no width in a list of lines.
+                let shown = text.replace('\t', "    ");
+                let marks = code::highlights(ending, &shown, &colors, is_dark);
+                Some((text, shown, marks))
             });
             let read = read.await;
-            let _ = pane.update_in(cx, |pane, window, cx| {
+            let _ = pane.update(cx, |pane, cx| {
                 pane.files.is_missing = read.is_none();
-                let (text, marks) = read.unwrap_or_default();
-                pane.files.text.show(text, false, window, cx);
-                pane.files.text.color(marks, cx);
+                let (text, shown, marks) = read.unwrap_or_default();
+                pane.files.text.show(text, &shown, &marks);
                 cx.notify();
             });
         }));
@@ -123,7 +112,7 @@ impl OutputPane {
             .bg(colors(cx).group)
             .map(|code| match self.files.is_missing {
                 true => code.p(px(14.0)).text_ui().text_color(secondary).child("This file cannot be shown."),
-                false => code.child(self.files.text.element(colors(cx).ink)),
+                false => code.child(self.files.text.element()),
             });
         page.child(self.file_name(file, cx))
             .child(self.file_tools(file, cx))
@@ -161,8 +150,8 @@ impl OutputPane {
         };
         let wrap_label = if text.wraps { "Do not wrap long lines" } else { "Wrap long lines" };
         let wrap = small_button("wrap-file", IconName::Wrap, wrap_label, cx).on_click(cx.listener(
-            |pane, _: &ClickEvent, window, cx| {
-                pane.files.text.toggle_wrap(window, cx);
+            |pane, _: &ClickEvent, _, cx| {
+                pane.files.text.toggle_wrap();
                 cx.notify();
             },
         ));
