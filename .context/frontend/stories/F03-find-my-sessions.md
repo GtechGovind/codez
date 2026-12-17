@@ -23,7 +23,8 @@
 - **AC6** A click on a folder folds it, and this is remembered while Codez runs. The open session stays in
   sight. If Codez works in a hidden one, the folder has an orange dot.
 - **AC7** At most 6 folders and 5 sessions of each are shown. "Show all" and "more folders" bring the rest.
-- **AC8** The open session is a bubble that grows out of the chat.
+- **AC8** The open session is a bubble that grows out of the chat. It slides to the next one, and to the settings
+  and back.
 
 ## Test cases
 
@@ -38,6 +39,7 @@
 | 7 | 5 | Sessions with usage today and earlier | Card totals match the sessions' usage | `cost_card_sums_today` |
 | 8 | 1 | Use a new folder | The others keep their colour | `a_new_folder_does_not_change_the_colour_of_the_others` |
 | 9 | 6, 7 | Fold a folder, press "Show all" | As described | checked in pictures |
+| 10 | 8 | Open another session, also before the bubble arrived | It slides from where it is | `the_bubble_slides_from_where_it_is` |
 
 **Code:** `frontend/src/features/sidebar/`
 

@@ -45,6 +45,7 @@ impl SettingsView {
             .mr(px(-REACH))
             .pr(px(REACH))
             .overflow_y_scroll()
+            .child(ui::bubble())
             .children(groups);
         let nav = div()
             .flex()
@@ -111,7 +112,7 @@ impl SettingsView {
             .text_ui()
             .cursor_pointer()
             .map(|item| match is_selected {
-                true => item.font_weight(FontWeight::SEMIBOLD).child(ui::bubble(REACH, cx)),
+                true => item.font_weight(FontWeight::SEMIBOLD).child(ui::bubble_place(page.title(), REACH)),
                 false => item.hover(move |item| item.bg(hovered)),
             })
             .on_click(cx.listener(move |view, _, _, cx| view.jump_to(page, cx)))

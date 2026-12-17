@@ -16,7 +16,7 @@ mod title;
 mod toast;
 
 pub use badge::{dot, working_dot};
-pub use bubble::bubble;
+pub use bubble::{bubble, bubble_place};
 pub use button::{Button, ButtonStyle, icon_button, round_button, take_press};
 pub use context_ring::{Part, context_bar, context_meter};
 pub use grouped_list::{group, row, row_text};

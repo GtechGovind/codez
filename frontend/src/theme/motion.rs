@@ -11,7 +11,7 @@ use gpui_kit::Animation;
 pub const QUICK: Duration = Duration::from_millis(120);
 /// Menus, popovers, Send turning into Stop, and the check after a command.
 pub const STANDARD: Duration = Duration::from_millis(200);
-/// Output pane, sheets, toasts, new rows, context ring.
+/// Output pane, sheets, toasts, new rows, context ring, the bubble in the sidebar.
 pub const GENTLE: Duration = Duration::from_millis(320);
 /// Only the Done pill and its check.
 pub const PAYOFF: Duration = Duration::from_millis(360);

@@ -81,7 +81,9 @@ impl Sidebar {
             .text_caption()
             .cursor_pointer()
             .map(|row| match is_selected {
-                true => row.child(ui::bubble(REACH, cx)).font_weight(FontWeight::SEMIBOLD),
+                true => {
+                    row.child(ui::bubble_place(session.id.clone(), REACH)).font_weight(FontWeight::SEMIBOLD)
+                }
                 false => row.hover(move |row| row.bg(hovered)),
             })
             .on_click(cx.listener(move |sidebar, _, _, cx| {
