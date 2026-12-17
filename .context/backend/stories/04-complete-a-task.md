@@ -9,6 +9,7 @@ the steps myself.
 - **AC2** I see the text, each command, its output and the usage as they happen.
 - **AC3** A failing command does not end the task. The AI sees the error and decides.
 - **AC4** After each turn the AI sees its context size, tokens, cost and time.
+- **AC6** The AI knows that it is Codez, how it should work, what the app shows, and how the app is used.
 - **AC5** If the AI cannot be reached, I get a clear error, and I can send a message again.
 
 ## Test cases
@@ -22,6 +23,7 @@ the steps myself.
 | 5 | 5 | Server refuses, then works | Error, then the next message completes | `the_session_works_again_after_an_error` |
 | 6 | 1 | A reply is cut off by the length limit | The AI is asked to continue | `a_cut_off_reply_is_continued` |
 | 7 | all | `cargo run --example chat` with a real coding task | The task is done | manual |
+| 9 | 6 | Ask "who are you?" and "how do I rename a session?" | Codez; F2 or the menu | manual |
 | 8 | 2 | A command prints and goes on running | Its output so far is reported | `a_running_command_reports_its_output` |
 
 **Code:** `backend/src/agent.rs`, `backend/prompt.md`

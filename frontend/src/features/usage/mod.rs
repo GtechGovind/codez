@@ -47,7 +47,7 @@ impl UsageView {
             .flex_1()
             .min_w_0()
             .gap(px(12.0))
-            .child(ui::title("Usage", text_size::TITLE, FontWeight::BOLD, -0.02))
+            .child(ui::title("Usage", text_size::TITLE, FontWeight::BOLD, -0.01))
             .child(div().text_ui().text_color(colors(cx).secondary).child(note));
         let view = cx.entity();
         let select = move |index: usize, _: &mut Window, cx: &mut App| {
@@ -94,7 +94,7 @@ fn tiles(summary: &Summary, cx: &App) -> impl IntoElement {
 /// A label with a large value below it.
 fn tile(label: &'static str, value: impl Into<SharedString>, beside: Option<Div>, cx: &App) -> Div {
     let label = div().text_size(scaled(13.0)).text_color(colors(cx).secondary).child(label);
-    let value = ui::title(value, 26.0, FontWeight::SEMIBOLD, -0.02);
+    let value = ui::title(value, 26.0, FontWeight::SEMIBOLD, -0.01);
     let value = div().flex().items_end().gap(px(7.0)).child(value).children(beside);
     div()
         .flex()

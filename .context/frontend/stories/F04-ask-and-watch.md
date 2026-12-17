@@ -38,6 +38,9 @@
 - **AC16** ⌘ F or Ctrl F finds text in my messages and the replies.
 - **AC17** A Mermaid block is drawn as a diagram in the colours of the theme, with a button that copies its code.
   It stays code while it is being written, and if it has a mistake. A wide one scrolls sideways.
+- **AC18** A picture in a reply shows: a file of the project (path from the project folder, or a full one), a picture
+  from the web, or a `data:` address. PNG, JPEG, GIF, WebP and SVG. It is never wider than the chat. A file that
+  comes later, or changes, shows too. One that cannot be loaded shows a broken picture and its name.
 
 ## Test cases
 
@@ -65,6 +68,9 @@
 | 20 | 17 | A finished block, an open one, one with a mistake | A diagram, code, code | `only_a_finished_mermaid_block_is_a_diagram`, `a_block_that_is_still_written_is_not_closed`, `a_mistake_leaves_the_code` |
 | 21 | 17 | Flow, sequence, class, entity, state, git, Gantt, pie and mind map diagrams | Readable in light and dark | `text_on_an_own_fill_can_be_read`, checked in pictures |
 | 22 | 11 | Watch the words of Thinking | They scramble from one into the next | `a_word_scrambles_into_the_next_one` |
+| 23 | 18 | A path with spaces, a full path, `file://` | The right file | `a_picture_is_found_in_the_folder_of_the_session` |
+| 24 | 18 | Show a picture before the file is there | Its name, then the picture with its room | `a_picture_gets_its_room_once_it_is_loaded` |
+| 25 | 18 | A picture from the web | It is loaded | `a_picture_comes_from_the_web` |
 
 **Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `diagram.rs`, `hints.rs`, `thinking.rs`, `home.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/theme/mermaid.rs`, `frontend/src/bridge.rs`
 

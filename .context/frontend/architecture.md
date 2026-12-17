@@ -32,7 +32,7 @@ Codez/
 └─ frontend/                  codez-app, the Windows and macOS app
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
-   │  ├─ fonts/               Inter, JetBrains Mono
+   │  ├─ fonts/               Schibsted Grotesk, JetBrains Mono
    │  └─ icons/               the icon of the Mac app; the other icons are drawn in ui/icon.rs
    ├─ src/
    │  ├─ main.rs              start tokio, start GPUI, load fonts and theme, open the window
@@ -47,6 +47,7 @@ Codez/
    │  ├─ numbers.rs           1234567 -> 1,234,567
    │  ├─ paths.rs             short paths, with ~
    │  ├─ bridge.rs            runs Backend calls on tokio; feeds Events into GPUI with cx.spawn
+   │  ├─ web.rs               loads pictures from the web for GPUI
    │  ├─ actions.rs           every action and its shortcut, in one list                  F10
    │  ├─ theme/
    │  │  ├─ mod.rs            Theme global, light, dark, follow system                     F1
@@ -83,6 +84,7 @@ Codez/
    │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
    │  │  │  ├─ message.rs     your messages and the replies
    │  │  │  ├─ diagram.rs     Mermaid diagrams in the replies
+   │  │  │  ├─ pictures.rs    pictures in the replies: files, the web, data addresses
    │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ thinking.rs    the star and the words while the AI thinks

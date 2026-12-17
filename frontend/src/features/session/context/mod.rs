@@ -159,7 +159,7 @@ fn details(app: &Entity<AppState>, is_open: bool, cx: &App) -> Option<Div> {
 
 /// `48.2k / 1M`, and the button that opens the transcript to make it shorter.
 fn used_tokens(app: &Entity<AppState>, fill: ContextFill, cx: &App) -> Div {
-    let used = title(tokens_text(fill.tokens), 24.0, FontWeight::SEMIBOLD, -0.02);
+    let used = title(tokens_text(fill.tokens), 24.0, FontWeight::SEMIBOLD, -0.01);
     let window = fill.window.map(|tokens| {
         let window = div().text_body().text_color(colors(cx).secondary);
         window.child(format!("/ {}", window_text(tokens)))

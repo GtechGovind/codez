@@ -11,7 +11,7 @@ use codez_app::{
     app::AppState,
     assets::{self, AppAssets},
     bridge::Bridge,
-    theme, workspace,
+    theme, web, workspace,
 };
 use codez_backend::{Backend, keys::Keys};
 
@@ -26,10 +26,12 @@ fn main() -> Result<()> {
     };
     let backend = Backend::new(&home, Keys::new(keys));
     let bridge = Bridge::new(backend, tokio.handle().clone());
+    let web = web::client(tokio.handle().clone())?;
 
     gpui_kit::application().with_assets(AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         assets::load_fonts(cx);
+        cx.set_http_client(web);
         actions::bind_keys(cx);
         #[cfg(target_os = "macos")]
         platform::mac_menu::add(cx);

@@ -97,7 +97,7 @@ fn next_button(id: &'static str, label: &'static str, is_ready: bool, cx: &App) 
 
 /// The top of steps 2 and 3.
 fn heading(step: &'static str, title: &'static str, text: &'static str, cx: &App) -> Div {
-    let title = div().mt(px(8.0)).child(ui::title(title, 30.0, FontWeight::BOLD, -0.025));
+    let title = div().mt(px(8.0)).child(ui::title(title, 30.0, FontWeight::BOLD, -0.015));
     div()
         .child(
             div().text_caption().font_weight(FontWeight::MEDIUM).text_color(colors(cx).secondary).child(step),

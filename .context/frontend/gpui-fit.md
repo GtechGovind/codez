@@ -38,6 +38,7 @@ beside GPUI.
 | Streaming text with Markdown and code | GPUI Kit Markdown, updated on each text event | Exact |
 | "Ran …" command rows, collapsed groups | Flex rows that expand on click | Exact |
 | Mermaid diagrams | `merman` makes an SVG, GPUI draws it; without `layout-elk` because of its licence | Exact |
+| Pictures in replies | `TextView::image_source` finds them, `set_http_client` loads those from the web. A row is measured again once its picture is there | Exact |
 | Output pane, resizable | Flex split or GPUI Kit resizable panel | Exact |
 | Terminal of cards, with text to select and no cursor | `list()` of slices of cards; `SelectableText` of GPUI Kit, not an input | Exact |
 | Context ring and bar | `canvas()` with `PathBuilder` arc, or segmented `div`s | Exact |

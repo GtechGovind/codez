@@ -101,7 +101,7 @@ impl Kind {
 /// to `tokens` exactly.
 pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
     /// About the length of the backend's `prompt.md` and its description of the bash tool.
-    const SYSTEM_PROMPT_LENGTH: usize = 2_000;
+    const SYSTEM_PROMPT_LENGTH: usize = 3_600;
 
     let (mut user, mut replies, mut output) = (0, 0, 0);
     for entry in entries {

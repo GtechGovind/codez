@@ -1,6 +1,6 @@
 //! The messages of the chat: what you wrote, and the Markdown of the AI.
 
-use std::time::Duration;
+use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
     App, ClipboardItem, Div, Entity, IntoElement, SharedString, StyleRefinement, Window,
@@ -11,7 +11,7 @@ use gpui_kit::{
     px, relative, transparent_black,
 };
 
-use super::{check::drawn_check, diagram::Diagrams, state::Entry};
+use super::{check::drawn_check, diagram::Diagrams, pictures, state::Entry};
 use crate::{
     theme::{
         TextStyles, colors, motion, radius,
@@ -68,8 +68,8 @@ pub fn user_bubble(text: &Entity<TextViewState>, cx: &App) -> Div {
     div().flex().justify_end().w_full().child(bubble)
 }
 
-/// New words fade in. `source` is the Markdown of `text`.
-pub fn reply(text: &Entity<TextViewState>, source: &str, cx: &App) -> Div {
+/// New words fade in. `source` is the Markdown of `text`, and `folder` is where its pictures are.
+pub fn reply(text: &Entity<TextViewState>, source: &str, folder: PathBuf, cx: &App) -> Div {
     // With more padding, a full stop behind the code looks like it stands alone.
     let padding = px(2.0);
     let code = StyleRefinement::default().text_size(scaled(13.0)).line_height(scaled(20.0));
@@ -79,6 +79,7 @@ pub fn reply(text: &Entity<TextViewState>, source: &str, cx: &App) -> Div {
         .style(TextViewStyle::default().code_block(code))
         .inline_code_style(StyleRefinement::default().px(padding).rounded(px(4.0)))
         .code_block_actions(|block, _, _| CodeActions::of(block))
+        .image_source(move |address| pictures::source(address, &folder))
         // Not for every reply, because a text is parsed again when it gets this.
         .when(Diagrams::are_in(source), |text| {
             text.markdown_extensions(MarkdownExtensions::default().plugin(Diagrams::new(cx)))

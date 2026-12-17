@@ -430,7 +430,7 @@ impl Render for Home {
             .items_center()
             .w_full()
             .max_w(px(WIDTH))
-            .child(title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.035))
+            .child(title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.02))
             .child(div().mt(px(24.0)).max_w_full().child(self.folder_tabs(window, cx)))
             .child(div().mt(px(28.0)).w_full().child(self.composer.clone()))
             .child(div().mt(px(28.0)).mb(px(24.0)).w_full().child(self.cards(cx)))
