@@ -4,13 +4,14 @@ use std::path::{Path, PathBuf};
 
 use gpui_kit::{
     Anchor, AnimationExt, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, SharedString,
-    Stateful, Window, anchored, deferred, div, prelude::*, px, relative,
+    Stateful, Window, anchored, component::tooltip::Tooltip, deferred, div, prelude::*, px, relative,
 };
 
 use super::composer::Composer;
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, folder_name, group_by_folder},
+    paths::short_path,
     theme::{TextStyles, colors, motion, radius, tokens::high_shadow},
     ui::{IconName, icon},
 };
@@ -19,6 +20,9 @@ const WIDTH: f32 = 720.0;
 const MENU_WIDTH: f32 = 332.0;
 /// More folders would not fit below the pill in a small window.
 const MOST_FOLDERS: usize = 8;
+/// How many characters of a path fit, in the pill and in its menu.
+const LONGEST_PATH: usize = 44;
+const LONGEST_MENU_PATH: usize = 26;
 
 pub struct Home {
     app: Entity<AppState>,
@@ -50,8 +54,11 @@ impl Home {
         let folder = self.app.read(cx).folder();
         let name = folder.map_or_else(|| "Choose a folder".into(), folder_name);
         let path = folder.map(|folder| {
-            div().min_w_0().truncate().text_code().text_color(colors.secondary).child(path_text(folder))
+            // In a narrow window it gives way before the name.
+            let path = div().flex_shrink(100.0).min_w_0().truncate().text_code().text_color(colors.secondary);
+            path.child(short_path(folder, LONGEST_PATH))
         });
+        let full_path = folder.map(|folder| SharedString::from(folder.display().to_string()));
         let pill = div()
             .id("folder")
             .flex()
@@ -64,9 +71,12 @@ impl Home {
             .cursor_pointer()
             .hover(move |pill| pill.bg(colors.line))
             .child(icon(IconName::Folder, 14.0, colors.ink))
-            .child(div().flex_none().font_weight(FontWeight::MEDIUM).child(name))
+            .child(div().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(name))
             .children(path)
             .child(icon(IconName::ChevronDown, 12.0, colors.ink))
+            .when_some(full_path, |pill, path| {
+                pill.tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
+            })
             // A click on the pill is also a click outside the open menu, and that closes it already.
             .when(!self.is_menu_open, |pill| {
                 pill.on_click(cx.listener(|home, _, _, cx| home.show_menu(true, cx)))
@@ -84,9 +94,14 @@ impl Home {
         let app = self.app.read(cx);
         let current = app.folder().map(Path::to_path_buf);
         let folders = recent_folders(app).into_iter().enumerate().map(|(index, folder)| {
-            menu_row(("folder", index), folder_name(&folder).into(), path_text(&folder), cx)
-                .when(Some(&folder) == current.as_ref(), |row| row.bg(colors.fill))
-                .on_click(cx.listener(move |home, _, _, cx| home.use_folder(folder.clone(), cx)))
+            menu_row(
+                ("folder", index),
+                folder_name(&folder).into(),
+                short_path(&folder, LONGEST_MENU_PATH),
+                cx,
+            )
+            .when(Some(&folder) == current.as_ref(), |row| row.bg(colors.fill))
+            .on_click(cx.listener(move |home, _, _, cx| home.use_folder(folder.clone(), cx)))
         });
         let keys = shortcut_of(UserAction::OpenFolder).map(|shortcut| shortcut.keys.join(" "));
         let other = menu_row("other-folder", "Choose another folder…".into(), keys.unwrap_or_default(), cx)
@@ -152,10 +167,6 @@ fn recent_folders(app: &AppState) -> Vec<PathBuf> {
         folders.insert(0, current.into());
     }
     folders
-}
-
-fn path_text(path: &Path) -> String {
-    path.display().to_string()
 }
 
 fn menu_row(id: impl Into<ElementId>, name: SharedString, detail: String, cx: &App) -> Stateful<Div> {

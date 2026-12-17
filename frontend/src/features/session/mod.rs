@@ -4,8 +4,11 @@ mod check;
 mod command_rows;
 mod composer;
 pub mod context;
+pub mod controls;
 mod endings;
+pub mod follow_ups;
 mod home;
+pub mod recall;
 pub mod state;
 pub mod view;
 pub mod words;
@@ -32,7 +35,7 @@ impl SessionView {
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        // One composer for both, so that a text is not lost on the way.
+        // One composer for both, so that the first message of a session is not lost on the way.
         let composer = cx.new(|cx| Composer::new(app.clone(), model_picker, window, cx));
         Self {
             home: cx.new(|cx| Home::new(app.clone(), composer.clone(), cx)),
