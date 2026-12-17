@@ -9,6 +9,7 @@ Thank you for helping make Codez better. Bug reports, ideas, documentation and c
 - **Improve the docs**: the [wiki](https://github.com/GtechGovind/codez/wiki) lives in [`wiki/`](wiki) and the
   website in [`docs/`](docs), so both change through pull requests like the code.
 - **Write code**: issues labelled `good first issue` are a friendly start.
+- **Sponsor** the project with the Sponsor button on the repository.
 
 ## Set up
 
