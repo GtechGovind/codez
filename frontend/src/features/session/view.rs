@@ -301,7 +301,7 @@ impl SessionPage {
             }
             Row::Entry(entry) => match session.entries.get(entry)?.clone() {
                 Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
-                Entry::Reply(_) => reply(&chat.text(index)?).into_any_element(),
+                Entry::Reply(source) => reply(&chat.text(index)?, &source, cx).into_any_element(),
                 Entry::Command(command) => command_row(self, entry, &command, cx).into_any_element(),
                 Entry::Ending(ending) => ending_row(self, entry, &ending, cx).into_any_element(),
             },

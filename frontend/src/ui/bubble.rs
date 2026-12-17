@@ -109,9 +109,9 @@ impl Travel {
 
 /// One line from the page above the bubble, around it, and back into the page below.
 fn paint_bubble(bounds: Bounds<Pixels>, colors: &Colors, window: &mut Window) {
-    let edge = |mut path: PathBuilder| {
-        let half = px(0.5);
-        let (left, right) = (bounds.left() + half, bounds.right() - half);
+    let half = px(0.5);
+    let edge = |mut path: PathBuilder, right: Pixels| {
+        let left = bounds.left() + half;
         let (top, bottom) = (bounds.top() + half, bounds.bottom() - half);
         let (radius, width, height) = (px(RADIUS), px(CURVE_WIDTH), px(CURVE_HEIGHT));
         let start = right - width;
@@ -135,12 +135,13 @@ fn paint_bubble(bounds: Bounds<Pixels>, colors: &Colors, window: &mut Window) {
         );
         path
     };
-    let mut inside = edge(PathBuilder::fill());
+    // Up to the end, so that nothing is left of the border of the page where the bubble joins it.
+    let mut inside = edge(PathBuilder::fill(), bounds.right());
     inside.close();
     if let Ok(inside) = inside.build() {
         window.paint_path(inside, colors.sheet);
     }
-    if let Ok(line) = edge(PathBuilder::stroke(px(1.0))).build() {
+    if let Ok(line) = edge(PathBuilder::stroke(px(1.0)), bounds.right() - half).build() {
         window.paint_path(line, colors.bubble_edge);
     }
 }

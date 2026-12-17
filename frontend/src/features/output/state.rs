@@ -1,11 +1,12 @@
 //! What the side panel shows: the terminal as one long text, and the files that Codez wrote.
 
-use std::{ops::Range, path::PathBuf, time::Instant};
+use std::{collections::HashSet, ops::Range, path::PathBuf, time::Instant};
 
 use crate::{
     app::{Command, CommandResult, SessionState},
     features::session::{
         hints::{Deed, deed, seconds_text},
+        plain_words::useful_line,
         words::clock,
     },
     paths::short_path,
@@ -16,6 +17,8 @@ pub const LEFT_OUT: &str = "··· rows left out, click this command in the chat
 pub const PROMPT: &str = "❯ ";
 /// Characters of the folder in the first line.
 const LONGEST_PATH: usize = 44;
+/// Characters of a folded command. They fit beside its time when the panel is narrow.
+const LONGEST_FOLDED: usize = 28;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -30,6 +33,8 @@ pub struct Log {
     pub text: String,
     pub blocks: Vec<Block>,
     session: Option<String>,
+    /// The calls of the commands of which only one line is shown.
+    folded: HashSet<String>,
 }
 
 /// One command in the log.
@@ -39,6 +44,8 @@ pub struct Block {
     range: Range<usize>,
     /// The lines of the text, counted from 0.
     pub rows: Range<usize>,
+    /// How many of them are the command. A click there folds and unfolds the block.
+    pub head: usize,
     marks: Vec<(Range<usize>, Mark)>,
 }
 
@@ -50,16 +57,24 @@ struct Source {
     has_lost_start: bool,
     has_full_output: bool,
     is_running: bool,
+    is_folded: bool,
+}
+
+impl Block {
+    pub fn is_folded(&self) -> bool {
+        self.source.is_folded
+    }
 }
 
 impl Source {
-    fn of(command: &Command) -> Self {
+    fn of(command: &Command, is_folded: bool) -> Self {
         Self {
             call_id: command.call_id.clone(),
             bytes: command.shown_output().len(),
             has_lost_start: command.has_lost_start,
             has_full_output: command.full_output.is_some(),
             is_running: command.result.is_none(),
+            is_folded,
         }
     }
 }
@@ -84,10 +99,10 @@ impl Log {
         let is_other = self.session.as_ref() != Some(&session.info.id);
         if is_other {
             let text = short_path(&session.info.folder, LONGEST_PATH);
-            *self = Self { session: Some(session.info.id.clone()), text, blocks: Vec::new() };
+            *self = Self { session: Some(session.info.id.clone()), text, ..Self::default() };
         }
         let pairs = self.blocks.iter().zip(session.commands());
-        let same = pairs.take_while(|(block, command)| block.source == Source::of(command)).count();
+        let same = pairs.take_while(|(block, command)| block.source == self.source(command)).count();
         if !is_other && same == self.blocks.len() && same == session.commands().count() {
             return false;
         }
@@ -100,12 +115,42 @@ impl Log {
         true
     }
 
+    /// Folds these commands, or shows all of them again. [`Self::update`] puts it in the text.
+    pub fn fold(&mut self, places: Range<usize>, is_folded: bool) {
+        for block in self.blocks.get(places).unwrap_or_default() {
+            let call = &block.source.call_id;
+            match is_folded {
+                true => self.folded.insert(call.clone()),
+                false => self.folded.remove(call),
+            };
+        }
+    }
+
+    pub fn is_all_folded(&self) -> bool {
+        !self.blocks.is_empty() && self.blocks.iter().all(Block::is_folded)
+    }
+
+    /// The text with nothing folded.
+    pub fn whole_text(session: &SessionState) -> String {
+        let mut log = Self::default();
+        log.update(session);
+        log.text
+    }
+
+    fn source(&self, command: &Command) -> Source {
+        Source::of(command, self.folded.contains(&command.call_id))
+    }
+
     fn add(&mut self, command: &Command) {
+        let source = self.source(command);
         self.text.push_str(if self.blocks.is_empty() { "\n" } else { "\n\n" });
         let start = self.text.len();
         let first_row = self.blocks.last().map_or(1, |block| block.rows.end + 1);
         let mut marks = vec![(start..start + PROMPT.len(), Mark::Prompt)];
-        let (shown, left_out) = shown_command(command);
+        let (shown, left_out) = match source.is_folded {
+            true => (folded_command(command), None),
+            false => shown_command(command),
+        };
         self.text.push_str(PROMPT);
         self.text.push_str(&shown);
         marks.push((start + PROMPT.len()..self.text.len(), Mark::Command));
@@ -113,22 +158,23 @@ impl Log {
             self.text.push('\n');
             self.text.push_str(&left_out);
         }
-        let output = text_of(command);
+        let output = if source.is_folded { String::new() } else { text_of(command) };
         if !output.is_empty() {
             self.text.push('\n');
             let at = self.text.len();
             marks.extend(marks_in(&output).map(|(range, mark)| (at + range.start..at + range.end, mark)));
             self.text.push_str(&output);
         }
-        if command.result.is_none() {
+        if source.is_running && !source.is_folded {
             // The cursor stands here.
             self.text.push('\n');
         }
         let lines = self.text[start..].matches('\n').count() + 1;
         self.blocks.push(Block {
-            source: Source::of(command),
+            source,
             range: start..self.text.len(),
             rows: first_row..first_row + lines,
+            head: shown.matches('\n').count() + 1,
             marks,
         });
     }
@@ -149,6 +195,15 @@ fn shown_command(command: &Command) -> (String, Option<String>) {
             (first, Some(format!("… {}", lines_text(lines))))
         }
         _ => (text, None),
+    }
+}
+
+/// The start of what the command is about.
+fn folded_command(command: &Command) -> String {
+    let line = useful_line(&command.text).replace('\t', " ");
+    match line.char_indices().nth(LONGEST_FOLDED) {
+        Some((end, _)) => format!("{}…", line[..end].trim_end()),
+        None => line,
     }
 }
 

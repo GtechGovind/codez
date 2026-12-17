@@ -25,6 +25,8 @@
 - **AC9** The pane is resized from the whole gap beside it.
 - **AC10** The line in the chat says what a command did only when that is certain. The text of a written file is
   in the Files tab, not in the terminal.
+- **AC11** A click on a command in the terminal folds it to one line with its time, and another click opens it
+  again. One button folds or opens all. A click in the chat opens its command. "Copy all" copies what is folded too.
 
 ## Test cases
 
@@ -44,6 +46,8 @@
 | 12 | 8 | Click a cut command in the chat | Every line shows | manual |
 | 13 | 9 | Drag past the limits | Width stays within them | `the_output_pane_keeps_to_its_limits` |
 | 14 | 10 | Common and unclear commands | Plain words, or the command itself | `tests/plain_words.rs` |
+| 15 | 11 | Fold commands, finished and running | One line each, the others stay, a copy has everything | `a_folded_command_is_one_line` |
+| 16 | 11 | Click a command twice, then its output | Folds, opens, nothing | `a_click_on_a_command_folds_it` |
 
 **Code:** `frontend/src/features/output/`, `frontend/src/features/session/` (`command_rows.rs`, `plain_words.rs`, `shell.rs`)
 

@@ -51,6 +51,7 @@ Codez/
    │  ├─ theme/
    │  │  ├─ mod.rs            Theme global, light, dark, follow system                     F1
    │  │  ├─ code.rs           colours in code blocks and diffs                            F4
+   │  │  ├─ mermaid.rs        the same colours under the names of Mermaid                 F4
    │  │  ├─ tokens.rs         colours, type sizes, radii, spacing from the design system
    │  │  └─ motion.rs         4 durations, 2 curves, reduced-motion switch                 F14
    │  ├─ ui/                  our look, no app logic, reused everywhere
@@ -80,6 +81,7 @@ Codez/
    │  │  │  ├─ view.rs        header and message list (virtual)
    │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
    │  │  │  ├─ message.rs     your messages and the replies
+   │  │  │  ├─ diagram.rs     Mermaid diagrams in the replies
    │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ words.rs       texts and times

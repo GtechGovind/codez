@@ -79,6 +79,34 @@ fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
     assert!(frame < Duration::from_millis(50), "drawing must not go through every line: {frame:?}");
 }
 
+#[gpui_kit::test]
+fn a_click_on_a_command_folds_it(cx: &mut TestAppContext) {
+    let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+    let (_, pane, cx) = open(&home, &tokio, cx);
+    pane.update(cx, |pane, cx| pane.terminal.scroll_to_row(0, cx));
+    cx.run_until_parked();
+    let command = |cx: &mut VisualTestContext| {
+        pane.read_with(cx, |pane, cx| pane.terminal.area.read(cx).row_bounds(1).unwrap().center())
+    };
+    let shown = |cx: &mut VisualTestContext| pane.read_with(cx, |pane, cx| pane.terminal.shown(cx));
+    let whole = shown(cx);
+
+    let place = command(cx);
+    cx.simulate_click(place, Modifiers::default());
+    cx.run_until_parked();
+    assert!(shown(cx).ends_with("\n❯ cargo test"), "only the command is left");
+
+    let place = command(cx);
+    cx.simulate_click(place, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(shown(cx), whole);
+
+    let output = place + point(px(0.0), px(60.0));
+    cx.simulate_click(output, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(shown(cx), whole, "a click on the output folds nothing");
+}
+
 struct Log(OutputText);
 
 impl Render for Log {

@@ -37,6 +37,7 @@ beside GPUI.
 | Composer: multi-line input, pills, round Send | GPUI Kit `Input` (multi-line), buttons | Exact |
 | Streaming text with Markdown and code | GPUI Kit Markdown, updated on each text event | Exact |
 | "Ran …" command rows, collapsed groups | Flex rows that expand on click | Exact |
+| Mermaid diagrams | `merman` makes an SVG, GPUI draws it; without `layout-elk` because of its licence | Exact |
 | Output pane, resizable | Flex split or GPUI Kit resizable panel | Exact |
 | Context ring and bar | `canvas()` with `PathBuilder` arc, or segmented `div`s | Exact |
 | Context popover, model picker, menus | GPUI Kit `Popover` and `PopupMenu`, anchored to the trigger | Exact |

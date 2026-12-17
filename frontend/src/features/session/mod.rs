@@ -6,6 +6,7 @@ mod command_rows;
 mod composer;
 pub mod context;
 pub mod controls;
+mod diagram;
 mod endings;
 mod find;
 pub mod follow_ups;
