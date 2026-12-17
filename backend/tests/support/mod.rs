@@ -1,0 +1,193 @@
+//! Shared test helpers: a fake AI provider on this computer, so tests cost nothing.
+
+#![allow(dead_code)] // Each test file uses only some of these.
+
+use std::{
+    collections::VecDeque,
+    path::Path,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+};
+
+use codez_backend::domain::{Event, Settings};
+use serde_json::{Value, json};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream},
+};
+
+/// Answers each request with the next prepared reply, and remembers the requests.
+pub struct FakeAi {
+    pub url: String,
+    requests: Arc<Mutex<Vec<Value>>>,
+}
+
+pub struct FakeReply {
+    status: u16,
+    body: String,
+}
+
+impl FakeAi {
+    pub async fn start(replies: Vec<FakeReply>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let seen = requests.clone();
+        tokio::spawn(async move {
+            let mut replies = VecDeque::from(replies);
+            while let Ok((stream, _)) = listener.accept().await {
+                let reply = replies.pop_front().unwrap_or(error(404, "no more replies"));
+                answer(stream, reply, &seen).await;
+            }
+        });
+        Self { url, requests }
+    }
+
+    /// The bodies of all requests so far.
+    pub fn requests(&self) -> Vec<Value> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    pub fn settings(&self, model: &str) -> Settings {
+        Settings { model: model.into(), endpoint: Some(self.url.clone()), ..Settings::default() }
+    }
+}
+
+async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>>) {
+    // Read the headers, then as many bytes as they announce.
+    let mut request = Vec::new();
+    let body_start = loop {
+        if let Some(end) = request.windows(4).position(|bytes| bytes == b"\r\n\r\n") {
+            break end + 4;
+        }
+        assert!(stream.read_buf(&mut request).await.unwrap() > 0, "incomplete request");
+    };
+    let headers = String::from_utf8_lossy(&request[..body_start]).to_lowercase();
+    let length = headers.lines().find_map(|line| line.strip_prefix("content-length:")).unwrap();
+    let length: usize = length.trim().parse().unwrap();
+    while request.len() < body_start + length {
+        assert!(stream.read_buf(&mut request).await.unwrap() > 0, "incomplete request");
+    }
+    seen.lock().unwrap().push(serde_json::from_slice(&request[body_start..]).unwrap());
+
+    let FakeReply { status, body } = reply;
+    let kind = if status == 200 { "text/event-stream" } else { "application/json" };
+    let length = body.len();
+    let response = format!(
+        "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\n\
+         connection: close\r\n\r\n{body}"
+    );
+    stream.write_all(response.as_bytes()).await.unwrap();
+    stream.shutdown().await.ok();
+}
+
+pub fn error(status: u16, message: &str) -> FakeReply {
+    FakeReply { status, body: json!({ "error": { "message": message } }).to_string() }
+}
+
+/// A reply in Claude's format: some thinking, then text, then bash commands.
+pub fn claude(text: &str, commands: &[&str]) -> FakeReply {
+    claude_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
+}
+
+pub fn claude_cut_off(text: &str) -> FakeReply {
+    claude_reply(text, &[], "max_tokens")
+}
+
+fn claude_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
+    let mut events = vec![json!({ "type": "message_start", "message": { "usage": {
+        "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200,
+        "output_tokens": 1 } } })];
+    let mut block = |index: usize, start: Value, deltas: Vec<Value>| {
+        events.push(json!({ "type": "content_block_start", "index": index, "content_block": start }));
+        for delta in deltas {
+            events.push(json!({ "type": "content_block_delta", "index": index, "delta": delta }));
+        }
+        events.push(json!({ "type": "content_block_stop", "index": index }));
+    };
+
+    block(
+        0,
+        json!({ "type": "thinking", "thinking": "", "signature": "" }),
+        vec![json!({ "type": "signature_delta", "signature": "signed" })],
+    );
+    let (first, second) = text.split_at(text.len() / 2);
+    block(
+        1,
+        json!({ "type": "text", "text": "" }),
+        vec![json!({ "type": "text_delta", "text": first }), json!({ "type": "text_delta", "text": second })],
+    );
+    for (number, command) in commands.iter().enumerate() {
+        let input = json!({ "command": command }).to_string();
+        block(
+            number + 2,
+            json!({ "type": "tool_use", "id": new_call_id(), "name": "bash", "input": {} }),
+            vec![json!({ "type": "input_json_delta", "partial_json": input })],
+        );
+    }
+    events.push(json!({ "type": "message_delta", "delta": { "stop_reason": stop_reason },
+        "usage": { "output_tokens": 50 } }));
+    events.push(json!({ "type": "message_stop" }));
+
+    let body = events
+        .iter()
+        .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
+        .collect();
+    FakeReply { status: 200, body }
+}
+
+/// A reply in OpenAI's chat format: text, then one call of the given tool.
+pub fn openai(text: &str, tool: &str, input: &str) -> FakeReply {
+    let chunk = |delta: Value, finish: Option<&str>| {
+        json!({ "id": "1", "object": "chat.completion.chunk", "model": "test",
+            "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
+    };
+    let call = json!({ "index": 0, "id": new_call_id(), "type": "function",
+        "function": { "name": tool, "arguments": input } });
+    let events = [
+        chunk(json!({ "role": "assistant", "content": text }), None),
+        chunk(json!({ "tool_calls": [call] }), None),
+        chunk(json!({}), Some("tool_calls")),
+        json!({ "id": "1", "object": "chat.completion.chunk", "model": "test", "choices": [], "usage": {
+            "prompt_tokens": 1300, "completion_tokens": 50, "total_tokens": 1350,
+            "prompt_tokens_details": { "cached_tokens": 1000 } } }),
+    ];
+    let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
+    body.push_str("data: [DONE]\n\n");
+    FakeReply { status: 200, body }
+}
+
+/// Real providers give every call its own id.
+fn new_call_id() -> String {
+    static NEXT: AtomicUsize = AtomicUsize::new(1);
+    format!("call_{}", NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+/// Collects events, to look at them after the task.
+#[derive(Default)]
+pub struct EventLog(Mutex<Vec<Event>>);
+
+impl EventLog {
+    pub fn add(&self, event: Event) {
+        self.0.lock().unwrap().push(event);
+    }
+
+    pub fn all(&self) -> Vec<Event> {
+        self.0.lock().unwrap().clone()
+    }
+
+    pub fn text(&self) -> String {
+        let texts = self.all().into_iter().filter_map(|event| match event {
+            Event::Text { text } => Some(text),
+            _ => None,
+        });
+        texts.collect()
+    }
+}
+
+/// A path as bash wants it.
+pub fn bash_path(path: &Path) -> String {
+    codez_backend::tools::bash::bash_path(path)
+}

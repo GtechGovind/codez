@@ -1,0 +1,521 @@
+//! What the whole window knows: the sessions, the settings, and which screen is shown.
+//!
+//! Every feature reads this and calls its methods. Features never call each other.
+
+use std::{
+    collections::{HashMap, HashSet},
+    env,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
+
+use anyhow::Result;
+use codez_backend::domain::{Event, SessionInfo, Settings};
+use gpui_kit::{Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, prelude::*};
+
+pub use crate::features::session::state::{
+    Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status,
+};
+pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
+use crate::{
+    actions::{Run, UserAction},
+    bridge::{Bridge, next_events},
+    models::{self, Provider},
+    ollama,
+    preferences::Preferences,
+    theme,
+};
+
+/// Which screen is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Onboarding,
+    /// The current session, or Home if there is none.
+    Session,
+    Transcript,
+    Settings,
+    Usage,
+}
+
+/// What is open above the screen. Only one at a time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Overlay {
+    Palette,
+    ModelPicker,
+}
+
+/// Something a view has to do once.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AppEvent {
+    /// Put this text in the composer, without sending it.
+    FillComposer(String),
+    FocusComposer,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Toast {
+    pub id: usize,
+    pub text: SharedString,
+    /// Shows a check.
+    pub is_success: bool,
+    /// It stays as long as the mouse is on it.
+    pub is_hovered: bool,
+}
+
+const TOAST_TIME: Duration = Duration::from_secs(4);
+
+pub struct AppState {
+    home: PathBuf,
+    bridge: Bridge,
+    pub route: Route,
+    pub overlay: Option<Overlay>,
+    pub preferences: Preferences,
+    pub settings: Settings,
+    /// The last used first.
+    pub sessions: Vec<SessionInfo>,
+    /// The id of the session that is shown. `None` shows Home.
+    pub current: Option<String>,
+    /// Sessions that were opened since the app started.
+    open: HashMap<String, SessionState>,
+    /// Set while a session is read from disk.
+    pub loading_since: Option<Instant>,
+    /// Ids of the providers that have a key. `None` until we know.
+    pub connected: Option<HashSet<&'static str>>,
+    /// Ids of the providers that refused our key.
+    pub rejected: HashSet<&'static str>,
+    /// The models of Ollama. `None` if it is not running.
+    pub ollama_models: Option<Vec<String>>,
+    pub toasts: Vec<Toast>,
+    next_toast: usize,
+}
+
+impl EventEmitter<AppEvent> for AppState {}
+
+struct GlobalApp(Entity<AppState>);
+
+impl Global for GlobalApp {}
+
+impl AppState {
+    /// Reads everything the first screen needs.
+    pub fn new(home: PathBuf, bridge: Bridge) -> Self {
+        let preferences = Preferences::load(&home);
+        let backend = bridge.backend();
+        // A damaged file must not stop the app: it then starts with the defaults.
+        let settings = backend.settings().unwrap_or_default();
+        let sessions = backend.list_sessions().unwrap_or_default();
+        Self {
+            route: if preferences.onboarded { Route::Session } else { Route::Onboarding },
+            home,
+            bridge,
+            overlay: None,
+            preferences,
+            settings,
+            sessions,
+            current: None,
+            open: HashMap::new(),
+            loading_since: None,
+            connected: None,
+            rejected: HashSet::new(),
+            ollama_models: None,
+            toasts: Vec::new(),
+            next_toast: 0,
+        }
+    }
+
+    /// Creates the state and makes the keyboard shortcuts work.
+    pub fn start(home: PathBuf, bridge: Bridge, cx: &mut gpui_kit::App) -> Entity<Self> {
+        let app = cx.new(|cx| {
+            let app = Self::new(home, bridge);
+            app.check_providers(cx);
+            app.keep_time(cx);
+            app
+        });
+        cx.set_global(GlobalApp(app.clone()));
+        cx.on_action(|Run(action): &Run, cx| {
+            let app = cx.global::<GlobalApp>().0.clone();
+            app.update(cx, |app, cx| app.run(*action, cx));
+        });
+        app
+    }
+
+    /// Redraws once a second while something runs, for the timers on screen.
+    fn keep_time(&self, cx: &mut Context<Self>) {
+        cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor().timer(Duration::from_secs(1)).await;
+                let updated = app.update(cx, |app, cx| {
+                    if app.open.values().any(SessionState::is_working) {
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    // ---- Actions and screens ----
+
+    pub fn run(&mut self, action: UserAction, cx: &mut Context<Self>) {
+        if self.route == Route::Onboarding {
+            return;
+        }
+        match action {
+            UserAction::OpenPalette => self.toggle_overlay(Overlay::Palette, cx),
+            UserAction::SwitchModel => self.toggle_overlay(Overlay::ModelPicker, cx),
+            UserAction::NewSession => self.new_session(cx),
+            UserAction::OpenFolder => self.choose_folder(cx),
+            UserAction::ToggleOutputPane => {
+                self.save_preferences(|preferences| preferences.output_pane_open ^= true, cx);
+            }
+            UserAction::ToggleSidebar => {
+                self.save_preferences(|preferences| preferences.sidebar_open ^= true, cx);
+            }
+            UserAction::EditTranscript if self.current.is_some() => self.show(Route::Transcript, cx),
+            UserAction::EditTranscript => {}
+            UserAction::NextSession => self.step_session(1, cx),
+            UserAction::PreviousSession => self.step_session(-1, cx),
+            UserAction::OpenSettings => self.show(Route::Settings, cx),
+            UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
+            UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
+            UserAction::Stop => self.stop(),
+        }
+    }
+
+    pub fn show(&mut self, route: Route, cx: &mut Context<Self>) {
+        self.route = route;
+        self.overlay = None;
+        cx.notify();
+    }
+
+    pub fn toggle_overlay(&mut self, overlay: Overlay, cx: &mut Context<Self>) {
+        // The model picker hangs on the composer, so the composer must be on screen.
+        if overlay == Overlay::ModelPicker {
+            self.route = Route::Session;
+        }
+        self.overlay = if self.overlay == Some(overlay) { None } else { Some(overlay) };
+        cx.notify();
+    }
+
+    pub fn close_overlay(&mut self, cx: &mut Context<Self>) {
+        if self.overlay.take().is_some() {
+            cx.emit(AppEvent::FocusComposer);
+            cx.notify();
+        }
+    }
+
+    // ---- Sessions ----
+
+    /// The session on screen. `None` on Home, and while it is read from disk.
+    pub fn session(&self) -> Option<&SessionState> {
+        self.open.get(self.current.as_ref()?)
+    }
+
+    pub fn status(&self, id: &str) -> Status {
+        self.open.get(id).map_or(Status::Idle, SessionState::status)
+    }
+
+    /// The folder of the current session, or the one the next session will use.
+    pub fn folder(&self) -> Option<&Path> {
+        let current = self.current.as_ref();
+        let info = self.sessions.iter().find(|session| Some(&session.id) == current);
+        let last = || self.sessions.first().map(|session| session.folder.as_path());
+        info.map(|info| info.folder.as_path()).or(self.preferences.folder.as_deref()).or_else(last)
+    }
+
+    /// Shows Home. The session itself is created with its first message.
+    pub fn new_session(&mut self, cx: &mut Context<Self>) {
+        let folder = self.folder().map(Path::to_path_buf);
+        self.new_session_in(folder, cx);
+    }
+
+    pub fn new_session_in(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.current = None;
+        self.loading_since = None;
+        self.save_preferences(|preferences| preferences.folder = folder, cx);
+        self.show(Route::Session, cx);
+        cx.emit(AppEvent::FocusComposer);
+    }
+
+    /// Lets the user pick a folder, then shows Home for it.
+    pub fn choose_folder(&mut self, cx: &mut Context<Self>) {
+        let options = PathPromptOptions { files: false, directories: true, multiple: false, prompt: None };
+        let picked = cx.prompt_for_paths(options);
+        cx.spawn(async move |app, cx| {
+            let Ok(Ok(Some(folders))) = picked.await else { return };
+            let _ = app.update(cx, |app, cx| app.new_session_in(folders.into_iter().next(), cx));
+        })
+        .detach();
+    }
+
+    pub fn open_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.current = Some(id.into());
+        self.loading_since = None;
+        self.show(Route::Session, cx);
+        cx.emit(AppEvent::FocusComposer);
+        if !self.open.contains_key(id) {
+            self.load_session(id, cx);
+        }
+    }
+
+    /// Reads a session from disk. If it is open already, only its messages are new after that.
+    pub fn load_session(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.loading_since = Some(Instant::now());
+        cx.notify();
+        let id = id.to_owned();
+        let opened = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| backend.open_session(&id)
+        });
+        cx.spawn(async move |app, cx| {
+            let opened = opened.await;
+            let _ = app.update(cx, |app, cx| {
+                if app.current.as_ref() == Some(&id) {
+                    app.loading_since = None;
+                }
+                match opened {
+                    Ok(details) => match app.open.get_mut(&id) {
+                        Some(session) => session.messages = details.messages,
+                        None => drop(app.open.insert(id, SessionState::new(details))),
+                    },
+                    Err(error) => {
+                        if app.session().is_none() && app.current.as_ref() == Some(&id) {
+                            app.current = None;
+                        }
+                        app.toast(format!("The session could not be opened: {error:#}"), cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Opens the session `step` places further in the list.
+    fn step_session(&mut self, step: isize, cx: &mut Context<Self>) {
+        if let Some(id) = next_session(&self.sessions, self.current.as_deref(), step) {
+            let id = id.to_owned();
+            self.open_session(&id, cx);
+        }
+    }
+
+    // ---- Tasks ----
+
+    /// Sends a message to the current session, or to a new one in the current folder.
+    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text.trim().is_empty() || self.session().is_some_and(SessionState::is_working) {
+            return;
+        }
+        let Some(id) = self.current.clone().or_else(|| self.create_session(cx)) else { return };
+        let Some(session) = self.open.get_mut(&id) else { return };
+        session.start(text, Instant::now());
+        self.route = Route::Session;
+        cx.notify();
+
+        let started = self.bridge.run(cx, {
+            let (id, text) = (id.clone(), text.to_owned());
+            move |backend| backend.send(&id, &text)
+        });
+        cx.spawn(async move |app, cx| {
+            let mut events = match started.await {
+                Ok(events) => events,
+                Err(error) => {
+                    let failed = Event::Failed { message: format!("{error:#}") };
+                    let _ = app.update(cx, |app, cx| app.take_events(&id, vec![failed], cx));
+                    return;
+                }
+            };
+            while let Some(batch) = next_events(&mut events).await {
+                if app.update(cx, |app, cx| app.take_events(&id, batch, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn create_session(&mut self, cx: &mut Context<Self>) -> Option<String> {
+        let Some(folder) = self.folder().map(Path::to_path_buf) else {
+            self.toast("Choose a folder first", cx);
+            return None;
+        };
+        let backend = self.bridge.backend();
+        let created = backend.create_session(&folder).and_then(|info| backend.open_session(&info.id));
+        match created {
+            Ok(details) => {
+                let id = details.info.id.clone();
+                self.sessions.insert(0, details.info.clone());
+                self.open.insert(id.clone(), SessionState::new(details));
+                self.current = Some(id.clone());
+                Some(id)
+            }
+            Err(error) => {
+                self.toast(format!("{error:#}"), cx);
+                None
+            }
+        }
+    }
+
+    fn take_events(&mut self, id: &str, events: Vec<Event>, cx: &mut Context<Self>) {
+        let Some(session) = self.open.get_mut(id) else { return };
+        for event in events {
+            if let Event::Failed { message } = &event
+                && Failure::of(message) == Failure::KeyRejected
+                && let Some(provider) = models::provider_of(&self.settings.model)
+            {
+                self.rejected.insert(provider.id);
+            }
+            session.apply(event, Instant::now());
+        }
+        let info = session.info.clone();
+        if let Some(listed) = self.sessions.iter_mut().find(|listed| listed.id == id) {
+            *listed = info;
+        }
+        if !self.open[id].is_working() {
+            self.refresh_sessions();
+        }
+        cx.notify();
+    }
+
+    /// Reads the list again, for the new dates and order.
+    fn refresh_sessions(&mut self) {
+        if let Ok(sessions) = self.bridge.backend().list_sessions() {
+            self.sessions = sessions;
+        }
+    }
+
+    /// Stops the task of the current session. Its last event then says so.
+    pub fn stop(&self) {
+        if let Some(id) = &self.current {
+            self.bridge.backend().stop(id);
+        }
+    }
+
+    // ---- Settings and keys ----
+
+    /// Saves a change of the agent's settings. A wrong value is refused, and nothing changes.
+    pub fn save_settings(&mut self, edit: impl FnOnce(&mut Settings), cx: &mut Context<Self>) -> Result<()> {
+        let mut settings = self.settings.clone();
+        edit(&mut settings);
+        self.bridge.backend().save_settings(&settings)?;
+        self.settings = settings;
+        cx.notify();
+        Ok(())
+    }
+
+    /// Used from the next message on.
+    pub fn use_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        if let Err(error) = self.save_settings(|settings| settings.model = name.trim().into(), cx) {
+            self.toast(format!("{error:#}"), cx);
+        }
+        self.close_overlay(cx);
+    }
+
+    pub fn save_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+        let look = (self.preferences.theme, self.preferences.text_size);
+        edit(&mut self.preferences);
+        if let Err(error) = self.preferences.save(&self.home) {
+            self.toast(format!("The change could not be saved: {error:#}"), cx);
+        }
+        if look != (self.preferences.theme, self.preferences.text_size) {
+            let preferences = self.preferences.clone();
+            cx.defer(move |cx| theme::apply(&preferences, cx));
+        }
+        cx.notify();
+    }
+
+    pub fn save_key(&mut self, provider: Provider, key: &str, cx: &mut Context<Self>) -> Result<()> {
+        self.bridge.backend().set_api_key(provider.key_model, key)?;
+        self.rejected.remove(provider.id);
+        self.connected.get_or_insert_default().insert(provider.id);
+        cx.notify();
+        Ok(())
+    }
+
+    /// Where settings and sessions are.
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn is_connected(&self, provider: Provider) -> bool {
+        match provider.id {
+            id if id == models::OLLAMA.id => self.ollama_models.is_some(),
+            id => self.connected.as_ref().is_some_and(|connected| connected.contains(id)),
+        }
+    }
+
+    /// Finds out which providers have a key, and whether Ollama runs.
+    pub fn check_providers(&self, cx: &mut Context<Self>) {
+        let checked = self.bridge.run(cx, |backend| {
+            let has_key = |provider: &Provider| {
+                let saved = backend.has_api_key(provider.key_model).unwrap_or(false);
+                saved || env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty())
+            };
+            let with_key = models::providers().filter(|provider| *provider != models::OLLAMA).filter(has_key);
+            (with_key.map(|provider| provider.id).collect(), ollama::installed_models().ok())
+        });
+        cx.spawn(async move |app, cx| {
+            let (connected, ollama_models) = checked.await;
+            let _ = app.update(cx, |app, cx| {
+                app.connected = Some(connected);
+                app.ollama_models = ollama_models;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // ---- Toasts ----
+
+    pub fn toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.add_toast(text.into(), false, cx);
+    }
+
+    pub fn toast_success(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        self.add_toast(text.into(), true, cx);
+    }
+
+    fn add_toast(&mut self, text: SharedString, is_success: bool, cx: &mut Context<Self>) {
+        self.next_toast += 1;
+        let id = self.next_toast;
+        self.toasts.push(Toast { id, text, is_success, is_hovered: false });
+        cx.notify();
+        cx.spawn(async move |app, cx| {
+            loop {
+                cx.background_executor().timer(TOAST_TIME).await;
+                let is_closed = app.update(cx, |app, cx| app.close_toast(id, cx));
+                if is_closed.unwrap_or(true) {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Removes a toast, unless the mouse is on it.
+    fn close_toast(&mut self, id: usize, cx: &mut Context<Self>) -> bool {
+        self.toasts.retain(|toast| toast.id != id || toast.is_hovered);
+        cx.notify();
+        self.toasts.iter().all(|toast| toast.id != id)
+    }
+
+    pub fn hover_toast(&mut self, id: usize, is_hovered: bool) {
+        if let Some(toast) = self.toasts.iter_mut().find(|toast| toast.id == id) {
+            toast.is_hovered = is_hovered;
+        }
+    }
+}
+
+/// The session `step` places from the current one, in the order of the sidebar. From Home, the first.
+pub fn next_session<'a>(sessions: &'a [SessionInfo], current: Option<&str>, step: isize) -> Option<&'a str> {
+    let groups = group_by_folder(sessions);
+    let ids: Vec<&str> =
+        groups.iter().flat_map(|group| &group.sessions).map(|session| session.id.as_str()).collect();
+    let next = match ids.iter().position(|id| Some(*id) == current) {
+        Some(place) => place.checked_add_signed(step)?,
+        None => 0,
+    };
+    ids.get(next).copied()
+}

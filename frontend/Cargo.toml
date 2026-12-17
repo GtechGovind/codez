@@ -1,0 +1,24 @@
+[package]
+name = "codez-app"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "The Codez window: it shows what codez-backend does."
+
+[[bin]]
+name = "codez"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+codez-backend = { path = "../backend" }
+gpui-kit = "1.0.0" # also pins the gpui version
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_System_SystemServices", "Win32_System_Time"] }
+
+[dev-dependencies]
+tempfile = "3"

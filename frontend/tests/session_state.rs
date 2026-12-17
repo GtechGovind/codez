@@ -1,0 +1,268 @@
+//! Stories F4 and F6: events go in, rows and endings come out.
+
+use std::time::{Duration, Instant};
+
+use codez_app::{
+    app::{Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status},
+    features::session::words,
+};
+use codez_backend::domain::{AssistantMessage, Event, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+use serde_json::json;
+
+fn opened(messages: Vec<Message>) -> SessionState {
+    let info = SessionInfo {
+        id: "1".into(),
+        folder: "F:/AI/Codez".into(),
+        title: String::new(),
+        created_at: 0,
+        updated_at: 0,
+        usage: Usage::default(),
+    };
+    SessionState::new(SessionDetails { info, messages })
+}
+
+/// A new session where the user just sent a message.
+fn started(now: Instant) -> SessionState {
+    let mut session = opened(Vec::new());
+    session.start("Add retry to the client", now);
+    session
+}
+
+fn call(id: &str, command: &str) -> ToolCall {
+    ToolCall {
+        id: id.into(),
+        tool: "bash".into(),
+        input: json!({ "command": command }),
+        signatures: Vec::new(),
+    }
+}
+
+fn text(text: &str) -> Event {
+    Event::Text { text: text.into() }
+}
+
+fn run(id: &str, command: &str, output: &str) -> [Event; 2] {
+    let finished = Event::ToolFinished { call_id: id.into(), output: output.into() };
+    [Event::ToolStarted { call: call(id, command) }, finished]
+}
+
+fn usage(turns: u64, cost_usd: f64) -> Event {
+    let usage = Usage { turns, input_tokens: 1_000 * turns, cost_usd: Some(cost_usd), ..Usage::default() };
+    Event::UsageUpdated { usage }
+}
+
+fn done() -> Event {
+    Event::Done { text: String::new() }
+}
+
+fn apply(session: &mut SessionState, events: impl IntoIterator<Item = Event>, now: Instant) {
+    events.into_iter().for_each(|event| session.apply(event, now));
+}
+
+#[test]
+fn a_message_shows_at_once() {
+    let session = started(Instant::now());
+
+    assert_eq!(session.entries, [Entry::User("Add retry to the client".into())]);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Thinking]);
+    assert_eq!(session.info.title, "Add retry to the client");
+    assert!(session.is_working());
+}
+
+#[test]
+fn events_render_in_order() {
+    let now = Instant::now();
+    let mut session = started(now);
+
+    apply(&mut session, [text("I'll look "), text("first.")], now);
+    assert_eq!(session.entries[1], Entry::Reply("I'll look first.".into()));
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1)]);
+
+    apply(&mut session, [Event::ToolStarted { call: call("a", "ls") }], now);
+    assert_eq!(session.running_command().map(|command| command.text.as_str()), Some("ls"));
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2)]);
+
+    let finished = Event::ToolFinished { call_id: "a".into(), output: "src\n[exit 0, 0.1s]".into() };
+    apply(&mut session, [finished], now + Duration::from_secs(3));
+    let task = session.task.as_ref().expect("the task still runs");
+    assert_eq!(task.waiting_since, now + Duration::from_secs(3), "it thinks since the command ended");
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2), Row::Thinking]);
+
+    apply(&mut session, run("b", "cat src", "[exit 1, 0.3s]"), now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Commands(2..4), Row::Thinking]);
+    let commands: Vec<&Command> = session.commands().collect();
+    assert_eq!(words::failed_count(&commands).as_deref(), Some("1 failed"));
+
+    apply(&mut session, [text("Done.")], now);
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Commands(2..4), Row::Entry(4)]);
+}
+
+#[test]
+fn esc_stops_the_task() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, [Event::ToolStarted { call: call("a", "cargo test") }], now);
+
+    // What the backend sends after Esc.
+    apply(&mut session, [Event::Stopped], now + Duration::from_secs(41));
+
+    let Entry::Command(command) = &session.entries[1] else { panic!("the command is gone") };
+    assert_eq!(command.result, Some(CommandResult::Stopped));
+    assert_eq!(session.entries[2], Entry::Ending(Ending::Stopped { seconds: 41.0 }));
+    assert_eq!(words::stopped_line(41.0, true), "You stopped it at 0:41. The running command was ended.");
+    assert!(!session.is_working(), "the composer can send again");
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2)]);
+}
+
+#[test]
+fn done_pill_shows_the_summary() {
+    let now = Instant::now();
+    let mut session = opened(Vec::new());
+    session.info.usage.cost_usd = Some(0.10);
+    session.start("Go", now);
+    apply(&mut session, run("a", "ls", "[exit 0, 0.1s]"), now);
+    apply(&mut session, run("b", "ls", "[exit 0, 0.1s]"), now);
+    apply(&mut session, [usage(1, 0.30), text("All good."), usage(2, 0.44)], now);
+    apply(&mut session, [done()], now + Duration::from_secs(134));
+
+    let last = session.entries.len() - 1;
+    let Entry::Ending(Ending::Done { seconds, commands, tokens, cost_usd }) = &session.entries[last] else {
+        panic!("no Done ending")
+    };
+    assert_eq!(*tokens, 2_000);
+    // Only what this task cost, not the whole session.
+    assert_eq!(words::done_summary(*seconds, *commands, *cost_usd), "in 2m 14s · 2 commands · $0.34");
+    assert_eq!(session.status(), Status::Done);
+    assert_eq!(session.reply_before(last), Some("All good."), "this is what the copy button copies");
+
+    assert_eq!(words::done_summary(4.2, 0, None), "in 4s", "an unknown cost is left out");
+    assert_eq!(words::done_summary(60.0, 1, Some(0.001)), "in 1m 0s · 1 command · <$0.01");
+}
+
+#[test]
+fn an_error_offers_a_way_out() {
+    let now = Instant::now();
+    let mut session = started(now);
+    let message = r#"HTTP 401 Unauthorized: {"error": {"message": "invalid x-api-key"}}"#;
+    apply(&mut session, [Event::Failed { message: message.into() }], now);
+
+    assert_eq!(session.entries[1], Entry::Ending(Ending::Failed { message: message.into() }));
+    assert_eq!(session.status(), Status::Failed);
+    assert_eq!(Failure::of(message), Failure::KeyRejected);
+    let title = words::failure_title(Failure::KeyRejected, Some("OpenAI"));
+    assert_eq!(title, "OpenAI rejected the API key");
+    assert_eq!(words::failure_reason(message), "Error 401: invalid x-api-key.");
+
+    // "Try again" sends this message.
+    session.start(words::CONTINUE, now);
+    assert!(session.is_working());
+    assert_eq!(session.entries[2], Entry::User("Continue".into()));
+}
+
+#[test]
+fn every_error_has_a_readable_reason() {
+    assert_eq!(words::failure_reason("HTTP 503 Service Unavailable: <html>"), "Error 503.");
+    assert_eq!(words::failure_reason("connection problem: timed out"), "connection problem: timed out.");
+    let title = words::failure_title(Failure::of("connection problem: timed out"), None);
+    assert_eq!(title, "The AI provider does not answer");
+}
+
+#[test]
+fn a_chip_fills_the_composer() {
+    let now = Instant::now();
+    let mut session = started(now);
+    assert!(session.follow_ups().is_empty(), "no chips while it works");
+
+    apply(&mut session, [text("Done."), usage(1, 0.1), done()], now);
+    let chips = session.follow_ups();
+    assert_eq!(chips, ["Commit with a good message", "Add a test for this", "Explain the change"]);
+
+    // The text is only put in the composer. It is gone once something was sent.
+    session.start(chips[0], now);
+    assert!(session.follow_ups().is_empty());
+    apply(&mut session, [Event::Stopped], now);
+    assert!(session.follow_ups().is_empty(), "no chips after a stopped task");
+}
+
+#[test]
+fn time_limit_row() {
+    let now = Instant::now();
+    let mut session = started(now);
+    apply(&mut session, run("a", "ls", "[exit 0, 0.1s]"), now);
+    apply(&mut session, run("b", "npm run dev", "ready\n[killed after 120.0s timeout]"), now);
+
+    // It does not disappear in a folded group.
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2), Row::Thinking]);
+    let Entry::Command(command) = &session.entries[2] else { panic!("no command") };
+    let result = command.result.as_ref().expect("the command is finished");
+    assert_eq!(*result, CommandResult::TimedOut { seconds: 120.0 });
+    assert_eq!(words::verb(result), "Stopped");
+    assert_eq!(words::time_note(result).as_deref(), Some("after 2 min. The agent was told."));
+    assert_eq!(command.output, "ready");
+}
+
+#[test]
+fn a_saved_transcript_opens_without_the_notes_for_the_ai() {
+    let status = "[codez] turn 1 | context 900 tokens | total in 800 (cached 0) out 100 | $0.01 | 0.1 min";
+    let reply = |text: &str, tool_calls| {
+        Message::Assistant(AssistantMessage { text: text.into(), tool_calls, ..AssistantMessage::default() })
+    };
+    let session = opened(vec![
+        Message::User { text: "Run the tests".into() },
+        reply("", vec![call("a", "cargo test"), call("b", "ls")]),
+        Message::Output { call_id: "a".into(), text: "1 failed\n[exit 1, 0.3s]".into() },
+        Message::Output { call_id: "b".into(), text: format!("[stopped before it finished]\n{status}") },
+        reply("One test fails.", Vec::new()),
+        Message::User { text: status.into() },
+    ]);
+
+    assert_eq!(session.entries.len(), 4, "a message with only a note is hidden");
+    assert_eq!(session.entries[0], Entry::User("Run the tests".into()));
+    assert_eq!(session.entries[3], Entry::Reply("One test fails.".into()));
+    let commands: Vec<&Command> = session.commands().collect();
+    assert_eq!(commands[0].output, "1 failed");
+    assert_eq!(commands[0].result, Some(CommandResult::Exit { code: 1, seconds: 0.3 }));
+    assert_eq!(commands[1].output, "");
+    assert_eq!(commands[1].result, Some(CommandResult::Stopped));
+    assert_eq!(session.rows(), [Row::Entry(0), Row::Commands(1..3), Row::Entry(3)]);
+    assert_eq!(session.status(), Status::Idle);
+
+    let result = commands[0].result.as_ref().expect("a saved command is finished");
+    assert_eq!(words::exit_note(result).as_deref(), Some("failed with exit code 1"));
+}
+
+#[test]
+fn a_retry_discards_the_text_of_the_turn() {
+    let now = Instant::now();
+    let mut session = started(now);
+    // The first turn ends with text only, because the reply was cut off.
+    apply(&mut session, [text("The first half"), usage(1, 0.1), text("The sec")], now);
+
+    apply(&mut session, [Event::Retrying { reason: "HTTP 529 : busy".into(), wait_s: 5 }], now);
+    assert_eq!(session.entries.len(), 2);
+    assert_eq!(session.entries[1], Entry::Reply("The first half".into()), "the turn before is kept");
+    let retry = session.task.as_ref().and_then(|task| task.retry.as_ref()).expect("a retry is shown");
+    assert_eq!(retry.at, now + Duration::from_secs(5));
+    assert_eq!(session.rows().last(), Some(&Row::Thinking), "the line with the retry");
+
+    apply(&mut session, [text("The second half")], now);
+    assert_eq!(session.entries[2], Entry::Reply("The second half".into()));
+    assert!(session.task.as_ref().is_some_and(|task| task.retry.is_none()));
+}
+
+#[test]
+fn long_texts_are_cut_for_the_rows() {
+    assert_eq!(words::last_lines("a\nb\nc\nd", 2), ("c\nd", 4));
+    assert_eq!(words::last_lines("a\nb\n", 2), ("a\nb\n", 2));
+    assert_eq!(words::last_lines("", 2), ("", 0));
+    assert_eq!(words::first_line("cd src\nls"), "cd src …");
+    assert_eq!(words::first_line("ls "), "ls");
+}
+
+#[test]
+fn times_are_short() {
+    assert_eq!([words::clock(41.9), words::clock(3723.0)], ["0:41", "1:02:03"]);
+    assert_eq!([words::command_time(9.82), words::command_time(134.0)], ["9.8 s", "2m 14s"]);
+    let limited = CommandResult::TimedOut { seconds: 90.0 };
+    assert_eq!(words::time_note(&limited).as_deref(), Some("after 90 s. The agent was told."));
+}

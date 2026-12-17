@@ -1,0 +1,13 @@
+[workspace]
+members = ["backend", "frontend"]
+resolver = "3"
+
+# Drawing a window is slow without these being optimized, also while developing.
+[profile.dev.package]
+gpui = { opt-level = 3 }
+gpui-base = { opt-level = 3 }
+gpui-component = { opt-level = 3 }
+gpui_platform_windows = { opt-level = 3 }
+gpui_renderer_d3d11 = { opt-level = 3 }
+resvg = { opt-level = 3 }
+taffy = { opt-level = 3 }
