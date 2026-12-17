@@ -12,12 +12,13 @@ use gpui_kit::{
 
 use super::{
     chat::Chat,
-    command_rows::{command_row, group_row, thinking_row},
+    command_rows::{command_row, group_row},
     composer::Composer,
     endings::ending_row,
     find::Find,
     message::{reply, user_bubble},
     state::{Entry, Row},
+    thinking::thinking_row,
 };
 use crate::{
     actions::{ScrollChat, UserAction},

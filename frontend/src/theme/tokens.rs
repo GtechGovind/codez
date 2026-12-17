@@ -77,7 +77,7 @@ pub struct Colors {
     pub stop: Hsla,
     pub stop_text: Hsla,
     pub stop_fill: Hsla,
-    /// Only for the logo and today's bar.
+    /// Only for the logo, today's bar and the star of the AI that thinks.
     pub ember: Hsla,
     /// A switch that is off, and past days in charts.
     pub off: Hsla,

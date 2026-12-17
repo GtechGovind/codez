@@ -1,20 +1,14 @@
-//! The lines about commands, and the one that says the AI is thinking. The commands themselves and what
-//! they printed are in the side panel: a click on a line shows them there.
+//! The lines about commands. The commands themselves and what they printed are in the side panel: a click
+//! on a line shows them there.
 
-use std::{
-    ops::Range,
-    time::{Duration, Instant},
-};
+use std::{ops::Range, time::Duration};
 
-use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, HighlightStyle, Hsla, Stateful,
-    StyledText, div, prelude::*, px,
-};
+use gpui_kit::{Animation, AnyElement, App, Context, Div, Stateful, div, prelude::*, px};
 
 use super::{
     check::drawn_check,
     hints::{self, Line, deed},
-    state::{Command, CommandResult, Entry, NOTICE_TIME, RunningTask},
+    state::{Command, CommandResult, Entry, NOTICE_TIME},
     view::SessionPage,
     words,
 };
@@ -194,42 +188,4 @@ fn just_finished_well(command: &Command) -> bool {
         }
         _ => false,
     }
-}
-
-/// Shows that we wait for the AI, that it writes a command, or when a failed request is sent again.
-pub fn thinking_row(task: &RunningTask, now: Instant, cx: &App) -> Div {
-    let secondary = colors(cx).secondary;
-    let row = div().flex().items_center().gap(px(6.0)).h(px(25.0)).text_body().text_color(secondary);
-    if let Some(retry) = &task.retry {
-        let seconds = retry.at.saturating_duration_since(now).as_secs_f64().ceil();
-        let reason = div().min_w_0().truncate().child(words::failure_reason(&retry.reason));
-        return row.child(reason).child(div().flex_none().child(format!("Trying again in {seconds} s")));
-    }
-    let shimmer = Animation::new(motion::SHIMMER).repeat_synced();
-    let words = div().font_weight(FontWeight::MEDIUM);
-    if task.command_characters > 0 {
-        let text = words::writing_command(task.command_characters);
-        // The text changes all the time, so the animation must not depend on it.
-        return row.child(words.with_animation("writing", shimmer, move |words, t| {
-            words.child(shimmering(&text, t, secondary))
-        }));
-    }
-    let word = words
-        .with_animation("thinking", shimmer, move |word, t| word.child(shimmering("Thinking", t, secondary)));
-    let seconds = now.saturating_duration_since(task.waiting_since).as_secs();
-    row.child(word).when(seconds > 0, |row| row.child(format!("· {seconds} s")))
-}
-
-/// A lighter band goes across the letters. At the start of the loop it is still outside.
-fn shimmering(text: &str, t: f32, color: Hsla) -> StyledText {
-    const BAND: f32 = 0.3;
-    let middle = t * (1.0 + 2.0 * BAND) - BAND;
-    let length = text.len();
-    let letters = (0..length).map(move |letter| {
-        let distance = ((letter as f32 + 0.5) / length as f32 - middle).abs();
-        let strength = (1.0 - distance / BAND).max(0.0);
-        let color = Some(color.opacity(1.0 - 0.65 * strength));
-        (letter..letter + 1, HighlightStyle { color, ..HighlightStyle::default() })
-    });
-    StyledText::new(text.to_owned()).with_highlights(letters)
 }
