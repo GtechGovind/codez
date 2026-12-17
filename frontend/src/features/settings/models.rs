@@ -17,7 +17,7 @@ impl SettingsView {
         let per_session = detail("For new sessions. Each session remembers its own model.", cx);
         let model = div().flex_none().w(px(170.0)).child(Select::new(&self.model).h(px(32.0)).text_ui());
         let rows = vec![
-            self.row(DEFAULT_MODEL, Some(per_session), model, cx).into_any_element(),
+            self.row(DEFAULT_MODEL, Some(per_session), model).into_any_element(),
             self.field_row(Field::Endpoint, cx),
         ];
         let about_prices = "Dollars per million tokens. Used only for the cost estimates you see. \
@@ -29,7 +29,7 @@ impl SettingsView {
             .text_body()
             .child(div().font_weight(FontWeight::MEDIUM).child(PRICES.title))
             .child(detail(about_prices, cx));
-        div().child(ui::group(rows, cx)).child(self.highlight(PRICES, prices, cx)).child(price_table(cx))
+        div().child(ui::group(rows, cx)).child(self.highlight(PRICES, prices)).child(price_table(cx))
     }
 }
 

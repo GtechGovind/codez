@@ -8,8 +8,11 @@ mod nav;
 mod providers;
 pub mod state;
 
+use std::time::Instant;
+
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window,
+    AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, Focusable, FontWeight, IntoElement,
+    Pixels, ScrollHandle, SharedString, Window,
     component::{
         IndexPath,
         input::{Input, InputEvent, InputState},
@@ -29,7 +32,7 @@ use crate::{
     app::{AppState, Route},
     models::{MAIN_PROVIDERS, MODELS, OTHER_PROVIDERS, label},
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, motion, radius,
         tokens::{scaled, text_size},
     },
     title_bar::WindowTop,
@@ -44,8 +47,12 @@ pub struct SettingsView {
     app: Entity<AppState>,
     is_shown: bool,
     scroll: ScrollHandle,
+    /// On its way to a page that was clicked in the sidebar.
+    slide: Option<Slide>,
     search: Search,
     search_input: Entity<InputState>,
+    /// How far the ring around the search field shows, from 0 to 1.
+    search_focus: f32,
     /// One per [`Field`], in the same order.
     fields: [FieldInput; Field::ALL.len()],
     model: Choices,
@@ -54,8 +61,20 @@ pub struct SettingsView {
     /// The "Add a provider" sheet.
     new_key: Entity<KeyForm>,
     new_provider: Choices,
+    /// How far the sheet is open. `None` when it is closed.
+    sheet_shown: Option<f32>,
     /// `None` until it is read.
     storage: Option<Storage>,
+}
+
+/// The sheet of pages scrolls by itself to a page.
+struct Slide {
+    page: Page,
+    from: Pixels,
+    to: Pixels,
+    started: Instant,
+    /// Where it put the sheet last. If the sheet is somewhere else, the user scrolled.
+    last: Pixels,
 }
 
 struct FieldInput {
@@ -130,12 +149,15 @@ impl SettingsView {
             app,
             is_shown: false,
             scroll: ScrollHandle::new(),
+            slide: None,
             search: Search::default(),
             search_input,
+            search_focus: 0.0,
             model,
             key_forms,
             new_key,
             new_provider,
+            sheet_shown: None,
             storage: None,
         }
     }
@@ -160,7 +182,7 @@ impl SettingsView {
     /// Looks again at what can change elsewhere, and forgets what was typed but not saved.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         for form in self.key_forms.iter().chain([&self.new_key]) {
-            form.update(cx, |form, cx| form.close(window, cx));
+            form.update(cx, |form, cx| form.reset(window, cx));
         }
         for field in Field::ALL {
             self.show_saved(field, window, cx);
@@ -221,39 +243,76 @@ impl SettingsView {
             None => text_field(input).w(px(280.0)),
         };
         let error = error.clone().map(|error| {
-            div().px(px(16.0)).pb(px(10.0)).text_caption().text_color(colors.stop_text).child(error)
+            let line = div().px(px(16.0)).pb(px(10.0)).text_caption().text_color(colors.stop_text);
+            line.child(error).with_animation(("error", field as usize), motion::standard(), motion::rise)
         });
         let about = field.about(&self.app.read(cx).settings).map(|about| detail(about, cx));
-        div().child(self.row(field.row(), about, control.flex_none(), cx)).children(error).into_any_element()
+        div().child(self.row(field.row(), about, control.flex_none())).children(error).into_any_element()
     }
 
     /// `detail` is the smaller line below the title.
-    fn row(&self, row: Row, detail: Option<Div>, control: impl IntoElement, cx: &Context<Self>) -> Div {
+    fn row(&self, row: Row, detail: Option<Div>, control: impl IntoElement) -> Div {
         let text = div().flex().flex_col().min_w_0().gap(px(2.0)).child(row.title).children(detail);
-        self.highlight(row, ui::row(text, control), cx)
+        self.highlight(row, ui::row(text, control))
     }
 
     /// Colours a row that the search finds.
-    fn highlight(&self, row: Row, drawn: Div, cx: &Context<Self>) -> Div {
-        let is_found = self.search.finds(&row);
-        drawn.rounded(radius::GROUP).when(is_found, |drawn| drawn.bg(colors(cx).accent.opacity(0.12)))
+    fn highlight(&self, row: Row, drawn: Div) -> Div {
+        let tint = Tint { title: row.title, is_found: self.search.finds(&row) };
+        div().relative().child(tint).child(drawn)
     }
 
     // ---- Pages ----
 
-    /// The page at the top of the sheet.
+    /// The page at the top of the sheet, or the one it scrolls to.
     fn page_in_view(&self, pages: &[Page]) -> Option<Page> {
-        pages.get(self.scroll.top_item()).copied()
+        let target = self.slide.as_ref().map(|slide| slide.page);
+        target.or_else(|| pages.get(self.scroll.top_item()).copied())
     }
 
-    fn jump_to(&self, page: Page, cx: &mut Context<Self>) {
+    fn jump_to(&mut self, page: Page, cx: &mut Context<Self>) {
         let place = self.search.pages().iter().position(|shown| *shown == page);
         if let Some(bounds) = place.and_then(|place| self.scroll.bounds_for_item(place)) {
             // One pixel further, so that the end of the page before it is not in view.
             let down = bounds.top() - self.scroll.bounds().top() + px(1.0);
-            self.scroll.set_offset(point(px(0.0), -down));
+            let (from, to) = (self.scroll.offset().y, (-down).max(-self.scroll.max_offset().y));
+            let started = cx.background_executor().now();
+            self.slide = Some(Slide { page, from, to, started, last: from });
             cx.notify();
         }
+    }
+
+    /// Moves the sheet a step closer to the page that was clicked. It stops when the user scrolls.
+    fn keep_sliding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(slide) = &mut self.slide else { return };
+        if self.scroll.offset().y != slide.last {
+            self.slide = None;
+            return;
+        }
+        let passed = cx.background_executor().now() - slide.started;
+        let is_there = passed >= motion::GENTLE || cx.reduce_motion();
+        let t = motion::ease(passed.as_secs_f32() / motion::GENTLE.as_secs_f32());
+        slide.last = if is_there { slide.to } else { slide.from + (slide.to - slide.from) * t };
+        self.scroll.set_offset(point(px(0.0), slide.last));
+        match is_there {
+            true => self.slide = None,
+            false => window.request_animation_frame(),
+        }
+    }
+
+    /// Asks in every frame how far the things are that open, close or light up.
+    fn sample_motion(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let has_focus = self.search_input.read(cx).focus_handle(cx).is_focused(window);
+        let focus = if has_focus { 1.0 } else { 0.0 };
+        self.search_focus = motion::glide("search-focus", focus, motion::QUICK, window, cx);
+        for form in &self.key_forms {
+            let open = if form.read(cx).is_wanted(cx) { 1.0 } else { 0.0 };
+            let id = ElementId::from(("key-form", form.entity_id()));
+            let shown = motion::glide(id, open, motion::STANDARD, window, cx);
+            form.update(cx, |form, _| form.shown = shown);
+        }
+        let is_adding = self.new_key.read(cx).is_open;
+        self.sheet_shown = motion::presence("add-provider", is_adding, motion::GENTLE, window, cx);
     }
 
     fn page(&self, page: Page, is_first: bool, is_last: bool, cx: &Context<Self>) -> Div {
@@ -330,6 +389,21 @@ impl FieldInput {
     }
 }
 
+/// Behind a row that the search finds.
+#[derive(IntoElement)]
+struct Tint {
+    title: &'static str,
+    is_found: bool,
+}
+
+impl RenderOnce for Tint {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let strength = if self.is_found { 0.12 } else { 0.0 };
+        let strength = motion::glide((self.title, "tint"), strength, motion::STANDARD, window, cx);
+        div().absolute().inset_0().rounded(radius::GROUP).bg(colors(cx).accent.opacity(strength))
+    }
+}
+
 /// The models the app knows, and the current one if it is another.
 fn model_choices(current: &str) -> Vec<Choice> {
     let known = MODELS.iter().map(|model| model.name);
@@ -349,10 +423,11 @@ fn text_field(input: &Entity<InputState>) -> Input {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.keep_sliding(window, cx);
+        self.sample_motion(window, cx);
         let is_compact = window.viewport_size().width < px(COMPACT_WIDTH);
         let top = WindowTop::of(window);
         let pages = self.search.pages();
-        let is_adding = self.new_key.read(cx).is_open;
         div()
             .relative()
             .flex()
@@ -366,6 +441,96 @@ impl Render for SettingsView {
                 false => screen.child(self.nav(&pages, top, cx)),
             })
             .child(self.pages(&pages, cx))
-            .when(is_adding, |screen| screen.child(self.add_provider_sheet(cx)))
+            .children(self.sheet_shown.map(|t| self.add_provider_sheet(t, cx)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use codez_backend::{Backend, keys::Keys};
+    use gpui_kit::{TestAppContext, VisualTestContext, size};
+    use tempfile::{TempDir, tempdir};
+    use tokio::runtime::Runtime;
+
+    use super::*;
+    use crate::{bridge::Bridge, preferences::Preferences, theme};
+
+    /// Without the route to the settings, so that no key is read.
+    fn open<'a>(
+        home: &TempDir,
+        tokio: &Runtime,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<SettingsView>, &'a mut VisualTestContext) {
+        let backend = Backend::new(home.path(), Keys::new("codez-test-settings-view"));
+        let bridge = Bridge::new(backend, tokio.handle().clone());
+        cx.update(gpui_kit::init);
+        cx.update(|cx| theme::apply(&Preferences::default(), cx));
+        let app = cx.new(|_| AppState::new(home.path().into(), bridge));
+        let (view, cx) = cx.add_window_view(|window, cx| SettingsView::new(app, window, cx));
+        cx.simulate_resize(size(px(1000.0), px(600.0)));
+        cx.run_until_parked();
+        (view, cx)
+    }
+
+    fn wait(time: Duration, cx: &mut VisualTestContext) {
+        cx.executor().advance_clock(time);
+        cx.update(|window, cx| window.simulate_next_frame(cx));
+        cx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn the_sheet_fades_away_without_the_keyboard(cx: &mut TestAppContext) {
+        let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+        let (view, cx) = open(&home, &tokio, cx);
+        let shown = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.sheet_shown);
+        assert_eq!(shown(cx), None);
+
+        let form = view.read_with(cx, |view, _| view.new_key.clone());
+        cx.update(|window, cx| form.update(cx, |form, cx| form.open(window, cx)));
+        wait(motion::QUICK, cx);
+        assert!(shown(cx).is_some_and(|t| t > 0.0 && t < 1.0));
+        wait(motion::GENTLE, cx);
+        assert_eq!(shown(cx), Some(1.0));
+        assert!(cx.update(|window, cx| window.focused(cx).is_some()));
+
+        cx.update(|window, cx| form.update(cx, |form, cx| form.close(window, cx)));
+        cx.run_until_parked();
+        assert!(shown(cx).is_some(), "it is on its way out");
+        assert!(cx.update(|window, cx| window.focused(cx).is_none()));
+        wait(motion::GENTLE, cx);
+        assert_eq!(shown(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_jump_scrolls_there_unless_the_user_scrolls(cx: &mut TestAppContext) {
+        let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+        let (view, cx) = open(&home, &tokio, cx);
+        let down = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| -view.scroll.offset().y);
+        let in_view =
+            |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.page_in_view(&Page::ALL));
+        let jump = |page: Page, cx: &mut VisualTestContext| {
+            view.update(cx, |view, cx| view.jump_to(page, cx));
+            cx.run_until_parked();
+        };
+
+        jump(Page::Shortcuts, cx);
+        wait(motion::QUICK / 2, cx);
+        let halfway = down(cx);
+        assert_eq!(in_view(cx), Some(Page::Shortcuts), "the sidebar does not wait");
+        wait(motion::GENTLE, cx);
+        let there = down(cx);
+        assert!(halfway > px(0.0) && halfway < there);
+        assert_eq!(in_view(cx), Some(Page::Shortcuts));
+
+        jump(Page::Providers, cx);
+        wait(motion::QUICK / 2, cx);
+        view.update(cx, |view, cx| {
+            view.scroll.set_offset(point(px(0.0), px(-50.0)));
+            cx.notify();
+        });
+        wait(motion::GENTLE, cx);
+        assert_eq!(down(cx), px(50.0), "it stays where the user scrolled to");
     }
 }

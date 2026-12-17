@@ -13,7 +13,7 @@ impl SettingsView {
         // Not a switch: the backend cannot ask first.
         let stop = detail("Stop is always one click or Esc away", cx);
         let rows = vec![
-            self.row(RUN_WITHOUT_ASKING, Some(stop), div(), cx).into_any_element(),
+            self.row(RUN_WITHOUT_ASKING, Some(stop), div()).into_any_element(),
             self.field_row(Field::Shell, cx),
             self.field_row(Field::CommandTimeout, cx),
             self.field_row(Field::OutputLimit, cx),

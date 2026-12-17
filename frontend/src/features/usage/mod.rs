@@ -5,7 +5,7 @@ pub mod state;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{
-    App, Context, Div, Entity, FontWeight, SharedString, Window, component::tooltip::Tooltip, div,
+    AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, SharedString, Window, div,
     prelude::*, px, relative,
 };
 
@@ -15,7 +15,7 @@ use crate::{
     numbers::thousands,
     platform::utc_offset_s,
     theme::{
-        TextStyles, colors, radius,
+        TextStyles, colors, mix, motion, radius,
         tokens::{scaled, text_size},
     },
     ui,
@@ -29,12 +29,14 @@ const BAR_WIDTH: f32 = 118.0;
 pub struct UsageView {
     app: Entity<AppState>,
     range: Range,
+    /// The user chose another range. Until then nothing has to fade in.
+    has_changed: bool,
 }
 
 impl UsageView {
     pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, range: Range::Week }
+        Self { app, range: Range::Week, has_changed: false }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -51,12 +53,23 @@ impl UsageView {
         let select = move |index: usize, _: &mut Window, cx: &mut App| {
             view.update(cx, |view, cx| {
                 view.range = Range::EACH[index];
+                view.has_changed = true;
                 cx.notify();
             });
         };
         let labels = Range::EACH.map(|range| range.label().into()).to_vec();
         let ranges = ui::segmented("usage-range", labels, self.range as usize, select, cx);
         div().flex().items_end().gap(px(16.0)).child(title).child(ranges)
+    }
+
+    /// Fades in the numbers of a range that was just chosen.
+    fn fade_in(&self, id: &'static str, numbers: impl IntoElement) -> AnyElement {
+        let numbers = div().child(numbers);
+        if !self.has_changed {
+            return numbers.into_any_element();
+        }
+        let id = (id, self.range as usize);
+        numbers.with_animation(id, motion::standard(), |numbers, t| numbers.opacity(t)).into_any_element()
     }
 }
 
@@ -96,7 +109,7 @@ fn tile(label: &'static str, value: impl Into<SharedString>, beside: Option<Div>
         .child(value)
 }
 
-fn chart(summary: &Summary, range: Range, cx: &App) -> impl IntoElement {
+fn chart(summary: &Summary, range: Range, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let title = match range {
         Range::All => "Cost per day, last 30 days",
         _ => "Cost per day",
@@ -105,7 +118,8 @@ fn chart(summary: &Summary, range: Range, cx: &App) -> impl IntoElement {
     // Thin bars have room for one label per week. The tooltips have the others.
     let has_label = |day: &Day| !is_dense || day.days_ago % 7 == 0;
     let highest = summary.highest_day_usd();
-    let bars = summary.days.iter().map(|day| bar(day, highest, has_label(day), cx));
+    let bars = summary.days.iter().map(|day| bar(day, highest, has_label(day), window, cx));
+    let bars: Vec<_> = bars.collect();
     let dates = summary.days.iter().map(|day| date(day, has_label(day), cx));
     let row = || div().flex().gap(px(if is_dense { 4.0 } else { 16.0 }));
     div()
@@ -116,22 +130,44 @@ fn chart(summary: &Summary, range: Range, cx: &App) -> impl IntoElement {
         .child(row().mt(px(14.0)).children(dates))
 }
 
-fn bar(day: &Day, highest_usd: f64, has_label: bool, cx: &App) -> impl IntoElement {
-    let colors = colors(cx);
-    let color = if day.days_ago == 0 { colors.ink } else { colors.off };
+/// It grows from the line when its day comes into view, and then glides when the highest day changes.
+fn bar(
+    day: &Day,
+    highest_usd: f64,
+    has_label: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
     let height = match day.cost_usd {
         0.0 => 0.0,
         cost => (BAR_HEIGHT * (cost / highest_usd) as f32).max(2.0),
     };
+    let place = day.days_ago as usize;
+    let (growth, size) = (ElementId::from(("bar-growth", place)), ElementId::from(("bar-height", place)));
+    let grown = motion::presence(growth, true, motion::GENTLE, window, cx).unwrap_or(1.0);
+    let height = grown * motion::glide(size, height, motion::GENTLE, window, cx);
+    let colors = colors(cx);
+    let color = if day.days_ago == 0 { colors.ink } else { colors.off };
+    let hovered = mix(color, colors.secondary, 0.35);
+    let group = SharedString::from(format!("usage-day-{place}"));
     let detail = SharedString::from(format!("{} · {}", day.label, dollars(day.cost_usd)));
     cell(day, cx)
-        .id(("usage-day", day.days_ago as usize))
+        .id(("usage-day", place))
+        .group(group.clone())
         .justify_end()
         .h(px(BAR_HEIGHT + 30.0))
         .gap(px(8.0))
         .when(has_label, |cell| cell.child(dollars(day.cost_usd)))
-        .child(div().flex_none().w_full().h(px(height)).rounded_t(px(6.0)).bg(color))
-        .tooltip(move |window, cx| Tooltip::new(detail.clone()).build(window, cx))
+        .child(
+            div()
+                .flex_none()
+                .w_full()
+                .h(px(height))
+                .rounded_t(px(6.0))
+                .bg(color)
+                .group_hover(group, move |bar| bar.bg(hovered)),
+        )
+        .tooltip(ui::tooltip(detail))
 }
 
 fn date(day: &Day, has_label: bool, cx: &App) -> Div {
@@ -156,7 +192,7 @@ fn cell(day: &Day, cx: &App) -> Div {
 }
 
 /// Nothing if no session has the numbers.
-fn models(summary: &Summary, cx: &App) -> Option<impl IntoElement> {
+fn models(summary: &Summary, cx: &App) -> Option<impl IntoElement + use<>> {
     if summary.models.is_empty() {
         return None;
     }
@@ -196,9 +232,10 @@ fn now_ms() -> u64 {
 }
 
 impl Render for UsageView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = Summary::new(&self.app.read(cx).sessions, self.range, now_ms(), utc_offset_s());
         let note = div().text_size(scaled(13.0)).text_color(colors(cx).secondary).child(summary.note());
+        let table = models(&summary, cx);
         let page = div()
             .flex()
             .flex_col()
@@ -206,10 +243,10 @@ impl Render for UsageView {
             .max_w(px(WIDTH))
             .mx_auto()
             .child(self.header(cx))
-            .child(div().mt(px(24.0)).mb(px(14.0)).child(tiles(&summary, cx)))
+            .child(div().mt(px(24.0)).mb(px(14.0)).child(self.fade_in("tiles", tiles(&summary, cx))))
             .child(note)
-            .child(div().mt(px(28.0)).child(chart(&summary, self.range, cx)))
-            .children(models(&summary, cx).map(|models| div().mt(px(34.0)).child(models)));
+            .child(div().mt(px(28.0)).child(chart(&summary, self.range, window, cx)))
+            .children(table.map(|table| div().mt(px(34.0)).child(self.fade_in("models", table))));
         let screen = div().id("usage").size_full().overflow_y_scroll();
         screen.px(px(24.0)).pt(px(36.0)).pb(px(32.0)).child(page)
     }

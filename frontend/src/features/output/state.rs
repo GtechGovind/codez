@@ -152,6 +152,10 @@ impl Log {
         self.cards.len()
     }
 
+    pub fn is_folded(&self, place: usize) -> bool {
+        self.cards.get(place).is_some_and(|card| card.source.is_folded)
+    }
+
     pub fn is_all_folded(&self) -> bool {
         !self.cards.is_empty() && self.cards.iter().all(|card| card.source.is_folded)
     }

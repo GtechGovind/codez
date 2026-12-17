@@ -1,11 +1,11 @@
 //! The terminal: one card for every command, with its output below it.
 
+use std::f32::consts::TAU;
+
 use gpui_kit::{
-    AnyElement, ClickEvent, Context, Div, HighlightStyle, MouseButton, SharedString, Window,
-    component::{scroll::ScrollableElement, tooltip::Tooltip},
-    div, list,
-    prelude::*,
-    px,
+    Animation, AnimationExt, AnyElement, App, ClickEvent, Context, Div, ElementId, HighlightStyle,
+    MouseButton, SharedString, Svg, Transformation, Window, component::scroll::ScrollableElement, div, list,
+    percentage, prelude::*, px,
 };
 
 use super::{
@@ -16,10 +16,10 @@ use super::{
 use crate::{
     app::{Command, CommandResult},
     theme::{
-        TextStyles,
+        TextStyles, mix, motion,
         tokens::{hex, scaled, terminal},
     },
-    ui::{IconName, icon, take_press},
+    ui::{self, IconName, icon, take_press},
 };
 
 const CORNER: f32 = 10.0;
@@ -36,53 +36,89 @@ impl OutputPane {
         div().relative().flex_1().min_h_0().child(rows).vertical_scrollbar(&self.list)
     }
 
-    fn row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some(row) = self.log.rows.get(index).cloned() else { return div().into_any_element() };
+        let (added, shown) = self.arrival(&row, cx);
         let row = match row {
             Row::Folder(folder) => {
                 let folder = div().px(px(INSET)).pt(px(8.0)).pb(px(4.0)).text_code().child(folder);
                 folder.text_color(hex(terminal::QUIET))
             }
-            Row::Head { card, command, is_open } => self.head(card, command, is_open, cx),
-            Row::More { card, label } => self.part(card).pb(px(4.0)).child(self.more(card, label, cx)),
+            Row::Head { card, command, is_open } => {
+                let turned = if is_open == Some(true) { 1.0 } else { 0.0 };
+                let id = ElementId::from(("chevron", card));
+                let turned = motion::glide(id, turned, motion::STANDARD, window, cx);
+                self.head(card, command, is_open, turned, cx)
+            }
+            Row::More { card, label } => self.part(card, cx).pb(px(4.0)).child(self.more(card, label, cx)),
             Row::Lines { card, place, lines: Chunk { text, marks } } => {
                 let marks = marks.into_iter().map(|(range, mark)| (range, mark_style(mark)));
                 let lines = chunk_text(("lines", card << 32 | place), text, marks, self.wraps);
-                self.part(card).text_color(hex(terminal::QUIET)).child(lines)
+                self.part(card, cx).text_color(hex(terminal::QUIET)).child(lines)
             }
             Row::Cursor { card } => {
                 let cursor = div().w(px(8.0)).h(scaled(16.0)).bg(hex(terminal::TEXT));
-                self.part(card).py(px(2.0)).child(cursor)
+                // It starts visible, and stays so when motion is reduced.
+                let blink = Animation::new(motion::BREATHE).repeat_synced().with_max_fps(20.0);
+                let cursor = cursor.with_animation(("cursor", card), blink, |cursor, t| {
+                    cursor.opacity(0.6 + 0.4 * (t * TAU).cos())
+                });
+                self.part(card, cx).py(px(2.0)).child(cursor)
             }
             Row::Foot { card } => {
                 // Round corners need more height than there is, so the upper half is cut off.
-                let edge = self.part(card).absolute().bottom_0().h(px(2.0 * CORNER));
+                let edge = self.part(card, cx).absolute().bottom_0().h(px(2.0 * CORNER));
                 let edge = edge.border_b_1().rounded_b(px(CORNER));
                 div().relative().h(px(SPACE)).overflow_hidden().child(edge)
             }
         };
-        div().w_full().px(px(12.0)).child(row).into_any_element()
+        motion::rise(div().w_full().px(px(12.0)), added).opacity(shown).child(row).into_any_element()
+    }
+
+    /// How far a new card has risen, and how far the row has faded in. Only the rows below the command
+    /// fade in when a card is unfolded.
+    fn arrival(&self, row: &Row, cx: &App) -> (f32, f32) {
+        match *row {
+            Row::Folder(_) => (1.0, 1.0),
+            Row::Head { card, .. } => {
+                let added = self.added.progress(card, cx);
+                (added, added)
+            }
+            Row::More { card, .. } | Row::Lines { card, .. } | Row::Cursor { card } | Row::Foot { card } => {
+                let added = self.added.progress(card, cx);
+                (added, added.min(self.opened.progress(card, cx)))
+            }
+        }
     }
 
     /// A slice of a card, from its left edge to its right edge.
-    fn part(&self, card: usize) -> Div {
-        let edge = if self.shown.contains(&card) { terminal::SHOWN_EDGE } else { terminal::CARD_EDGE };
-        div().w_full().px(px(INSET)).bg(hex(terminal::CARD)).border_l_1().border_r_1().border_color(hex(edge))
+    fn part(&self, card: usize, cx: &App) -> Div {
+        let (quiet, shown) = (hex(terminal::CARD_EDGE), hex(terminal::SHOWN_EDGE));
+        let edge = match self.shown.cards.contains(&card) {
+            true => mix(quiet, shown, self.shown.progress(card, cx)),
+            false => quiet,
+        };
+        div().w_full().px(px(INSET)).bg(hex(terminal::CARD)).border_l_1().border_r_1().border_color(edge)
     }
 
-    /// The command and how it went. A click folds the output.
-    fn head(&self, card: usize, command: SharedString, is_open: Option<bool>, cx: &Context<Self>) -> Div {
+    /// The command and how it went. A click folds the output. `turned` is how far the chevron points down.
+    fn head(
+        &self,
+        card: usize,
+        command: SharedString,
+        is_open: Option<bool>,
+        turned: f32,
+        cx: &Context<Self>,
+    ) -> Div {
         let session = self.app.read(cx).session();
         let Some(about) = session.and_then(|session| session.commands().nth(card)) else { return div() };
         let has_failed = !matches!(about.result, None | Some(CommandResult::Exit { code: 0, .. }));
         let sign = if has_failed { terminal::ERROR } else { terminal::PROMPT };
         let result = if has_failed { terminal::ERROR } else { terminal::QUIET };
-        let chevron = is_open.map(|is_open| match is_open {
-            true => IconName::ChevronDown,
-            false => IconName::ChevronRight,
-        });
         let time = (!about.is_quick()).then(|| result_text(about));
         let name = format!("card-{card}");
+        let lit = hex(terminal::COMMAND);
+        let chevron = is_open.map(|_| chevron(turned).group_hover(name.clone(), |icon| icon.text_color(lit)));
         let title = div()
             .flex_1()
             .min_w_0()
@@ -109,14 +145,18 @@ impl OutputPane {
                     .w(px(18.0))
                     .h(scaled(20.0))
                     .justify_end()
-                    .children(chevron.map(|name| icon(name, 12.0, hex(terminal::QUIET)))),
+                    .children(chevron),
             )
             .when_some(is_open, |head, is_open| {
-                head.cursor_pointer().on_mouse_down(MouseButton::Left, take_press).on_click(
-                    cx.listener(move |pane, _: &ClickEvent, _, cx| pane.fold(card..card + 1, is_open, cx)),
-                )
+                head.cursor_pointer()
+                    .active(|head| head.opacity(0.7))
+                    .on_mouse_down(MouseButton::Left, take_press)
+                    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                        pane.fold(card..card + 1, is_open, cx);
+                    }))
             });
-        let part = self.part(card).pt(px(SPACE)).pb(px(6.0)).border_t_1().rounded_t(px(CORNER)).child(head);
+        let part =
+            self.part(card, cx).pt(px(SPACE)).pb(px(6.0)).border_t_1().rounded_t(px(CORNER)).child(head);
         // The margin of a row is not a part of its height.
         div().pt(px(10.0)).child(match is_open {
             Some(true) => part,
@@ -134,10 +174,21 @@ impl OutputPane {
             .text_color(hex(terminal::PATH))
             .cursor_pointer()
             .hover(|label| label.text_color(hex(terminal::COMMAND)))
+            .active(|label| label.opacity(0.7))
             .on_mouse_down(MouseButton::Left, take_press)
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.show_all(card, cx)))
             .child(label)
     }
+}
+
+/// It points right at 0 and down at 1.
+fn chevron(turned: f32) -> Svg {
+    let quiet = hex(terminal::QUIET);
+    if turned == 1.0 {
+        return icon(IconName::ChevronDown, 12.0, quiet);
+    }
+    icon(IconName::ChevronRight, 12.0, quiet)
+        .with_transformation(Transformation::rotate(percentage(turned / 4.0)))
 }
 
 /// Shows while the mouse is on the command.
@@ -168,10 +219,11 @@ fn copy_button(
         .opacity(0.0)
         .group_hover(group, |button| button.opacity(1.0))
         .hover(|button| button.bg(hex(terminal::RAISED)))
+        .active(|button| button.bg(hex(terminal::BUTTON_EDGE)))
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, take_press)
         .on_click(copy)
-        .tooltip(|window, cx| Tooltip::new("Copy the command and its output").build(window, cx))
+        .tooltip(ui::tooltip("Copy the command and its output"))
         .child(icon(IconName::Copy, 12.0, hex(terminal::QUIET)))
 }
 
