@@ -1,0 +1,21 @@
+name: Feature request
+description: An idea to make Codez better.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you want to do
+      description: The task or problem, in your own words. "As a … I want … so that …" works well.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How it could work
+      description: What you would see and do in Codez.
+  - type: textarea
+    id: other
+    attributes:
+      label: Anything else
+      description: Other ways you thought of, or apps that do it well.

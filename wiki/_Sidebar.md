@@ -1,0 +1,16 @@
+**[Home](Home)**
+
+**Use**
+- [Install](Install)
+- [Getting started](Getting-Started)
+- [Models and providers](Models-and-Providers)
+- [Sessions and the transcript](Sessions-and-Transcript)
+- [Keyboard shortcuts](Keyboard-Shortcuts)
+- [Settings](Settings)
+- [Your data](Your-Data)
+- [FAQ](FAQ)
+
+**Develop**
+- [How it works](How-It-Works)
+- [Build from source](Build-From-Source)
+- [Contributing](Contributing)
