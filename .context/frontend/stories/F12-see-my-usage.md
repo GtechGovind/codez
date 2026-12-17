@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to see what I spent by day and by model, **so that** I can choose cheaper models where they do the job.
 
-**Design:** canvas boards "Usage"
+**Design:** [usage](../design/usage.png)
 
 **GPUI:** Stat tiles, bars as `div`s, GPUI Kit `Table`.
 

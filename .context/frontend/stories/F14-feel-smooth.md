@@ -2,7 +2,7 @@
 
 **As a** user, **I want** motion that explains what changed and never slows me down, **so that** the app feels calm and quick.
 
-**Design:** canvas boards "Motion"
+**Design:** the board "Motion" of the design canvas
 
 **GPUI:** `with_animation` with our two curves. No `div` scale in GPUI: press, Done pop and menu open use fade and a small rise instead (see `gpui-fit.md`).
 

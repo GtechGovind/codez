@@ -2,7 +2,7 @@
 
 **As a** user, **I want** to see how full the context is and what this session costs, **so that** I can trim or start fresh before the AI runs out of room.
 
-**Design:** canvas boards "Command running (context popover open)", "Context nearly full"
+**Design:** [running](../design/running.png)
 
 **GPUI:** `canvas()` arc for the ring; segmented `div`s for the bar in the details; GPUI Kit `Popover` for the details.
 

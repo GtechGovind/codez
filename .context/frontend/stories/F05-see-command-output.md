@@ -2,7 +2,7 @@
 
 **As a** user, **I want** a side panel like a terminal, with every command and its live output, and the files that Codez wrote, **so that** I can follow long builds without leaving the chat.
 
-**Design:** canvas boards "Command running, output pane"
+**Design:** [running](../design/running.png), [running dark](../design/running-dark.png)
 
 **GPUI:** A `list` of rows, with text that can be selected but has no cursor. It draws only the rows on screen. The Files tab is made of the same text.
 

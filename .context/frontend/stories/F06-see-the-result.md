@@ -2,7 +2,7 @@
 
 **As a** user, **I want** a short, clear ending to every task, **so that** I know at a glance whether it worked and what it cost.
 
-**Design:** canvas boards "Task done", "Error and stop endings"
+**Design:** [done](../design/done.png), [error](../design/error.png), [stopped](../design/stopped.png)
 
 **GPUI:** One quiet line with a check drawn by `PathBuilder`; the follow-ups are text buttons that fill the composer.
 

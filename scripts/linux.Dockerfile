@@ -15,7 +15,7 @@ RUN if [ "$(dpkg --print-architecture)" != amd64 ]; then \
         libx11-xcb-dev:amd64 libssl-dev:amd64
 RUN curl -sSf https://sh.rustup.rs | RUSTUP_HOME=/rust CARGO_HOME=/rust sh -s -- -y --profile minimal \
     --default-toolchain 1.100.1 --component clippy --component rustfmt --target x86_64-unknown-linux-gnu
-ENV RUSTUP_HOME=/rust PATH=/rust/bin:$PATH \
+ENV RUSTUP_HOME=/rust PATH=/rust/bin:$PATH CARGO_PROFILE_DEV_DEBUG=false \
     CARGO_BUILD_TARGET=x86_64-unknown-linux-gnu \
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=x86_64-linux-gnu-gcc \
     PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_LIBDIR=/usr/lib/x86_64-linux-gnu/pkgconfig:/usr/share/pkgconfig

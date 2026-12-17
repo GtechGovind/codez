@@ -2,7 +2,7 @@
 
 **As a** user, **I want** my sessions grouped by folder in a sidebar, with their status, **so that** I can jump back into any task.
 
-**Design:** canvas boards "Home"
+**Design:** [home](../design/home.png), [home many projects](../design/home-many-projects.png)
 
 **GPUI:** Flex rows, status dots, folding folder rows. The cost card bars are plain `div`s.
 

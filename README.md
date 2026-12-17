@@ -9,16 +9,22 @@
 Native Rust. GPU-rendered. One tool. Any model. **908 tokens of overhead.**
 
 [![Release](https://img.shields.io/github/v/release/GtechGovind/codez)](https://github.com/GtechGovind/codez/releases/latest)
+[![macOS](https://github.com/GtechGovind/codez/actions/workflows/macos.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/macos.yml)
 [![Windows](https://github.com/GtechGovind/codez/actions/workflows/windows.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/windows.yml)
+[![Linux](https://github.com/GtechGovind/codez/actions/workflows/linux.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/linux.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**[Download for macOS, Windows and Linux](https://github.com/GtechGovind/codez/releases/latest)**
+```bash
+curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash
+```
+
+**macOS and Linux in one line, or [download the installer](https://github.com/GtechGovind/codez/releases/latest) for macOS, Windows or Linux**
 
 [Why Codez](#why-codez) · [Numbers](#the-numbers) · [How it works](#how-it-works) · [Build it](#build-it-yourself)
 
 </div>
 
-![A session in Codez: the chat on the left, the terminal with its commands on the right](docs/images/session.png)
+![Codez gets the task to run the tests, runs them in its terminal, and explains the result](docs/images/demo.gif)
 
 **Describe the task. Watch it ship.** Codez explores your code, writes the change, runs your build and your tests, reads
 the errors and fixes them, in one autonomous loop. Every command streams live into a terminal beside the chat, so you
@@ -37,6 +43,8 @@ always see exactly what happens.
 | **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 40 KB that matter, and the full log is one click away. |
 
 **And it can be free.** Point Codez at a local model with Ollama, and your code never leaves your computer.
+
+![Codez in its dark theme: the chat on the left, the terminal on the right](docs/images/session.png)
 
 ## The numbers
 
@@ -92,16 +100,22 @@ macOS reports for the running app.
 
 ## Install
 
-Get the installer from the [latest release](https://github.com/GtechGovind/codez/releases/latest).
+On a Mac or on Linux, one line does it:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/install.sh | bash
+```
+
+Or get the installer from the [latest release](https://github.com/GtechGovind/codez/releases/latest).
 
 | System | File | Needs |
 |---|---|---|
 | macOS | `Codez-…-macos-arm64.dmg` | macOS 12 or newer, Apple silicon |
 | Windows | `Codez-…-windows-x86_64-Setup.exe` | [Git for Windows](https://git-scm.com/download/win) |
-| Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 22.04, Debian 12 or newer, Vulkan |
-| Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, Vulkan |
+| Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 24.04, Debian 13 or newer, Vulkan |
+| Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, a current Vulkan driver |
 
-The first start takes one extra click:
+The first start of a downloaded installer takes one extra click:
 
 - **macOS:** open Codez once, then choose **Open Anyway** in System Settings, under Privacy & Security.
 - **Windows:** choose **More info**, then **Run anyway**.
@@ -160,6 +174,8 @@ cargo test --workspace               # needs no key and costs nothing
 | Linux, on any computer with Docker | `scripts/linux-app.sh` |
 | Windows | [`windows.yml`](.github/workflows/windows.yml) shows the steps |
 
+GitHub builds and tests all three for every pull request, and puts the installers on the release of a tag.
+
 There is also a small chat for the terminal. It takes the key from a variable such as `OPENAI_API_KEY`:
 
 ```bash
@@ -186,6 +202,7 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 | [`frontend/`](frontend) | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
 | [`.context/`](.context/README.md) | The domain model, the architecture, and a story with its tests for every feature |
 | [`scripts/`](scripts) | The installers |
+| [`.github/workflows/`](.github/workflows) | Tests and builds for macOS, Linux and Windows |
 
 Start with the [architecture](.context/frontend/architecture.md). Before a pull request, run
 `cargo fmt`, `cargo clippy --workspace --all-targets -- -D warnings` and `cargo test --workspace`.
