@@ -361,13 +361,11 @@ impl Render for SettingsView {
             .px(px(8.0))
             .pt(top.sheet_gap())
             .pb(px(8.0))
-            // The bubble of the selected page lies on the border of the sheet, so the list is drawn last.
             .map(|screen| match is_compact {
-                true => screen.flex_col().child(self.compact_nav(top, cx)).child(self.pages(&pages, cx)),
-                false => {
-                    screen.flex_row_reverse().child(self.pages(&pages, cx)).child(self.nav(&pages, top, cx))
-                }
+                true => screen.flex_col().child(self.compact_nav(top, cx)),
+                false => screen.child(self.nav(&pages, top, cx)),
             })
+            .child(self.pages(&pages, cx))
             .when(is_adding, |screen| screen.child(self.add_provider_sheet(cx)))
     }
 }

@@ -8,12 +8,16 @@ use gpui_kit::{
     prelude::*, px,
 };
 
-use super::{CHAT_HEIGHT, REACH, Sidebar, clock::Clock, quiet_text};
+use super::{CHAT_HEIGHT, Sidebar, clock::Clock, quiet_text};
 use crate::{
     app::{Route, SessionPopup, Status},
     theme::{Colors, TextStyles, colors, motion, radius},
     ui::{self, IconName},
 };
+
+/// The dot is below the middle of the tile of the folder, and the title below the name.
+pub(super) const DOT_LEFT: f32 = 14.0;
+pub(super) const DOT_GAP: f32 = 15.0;
 
 /// `None` is a small grey dot: nothing runs.
 pub fn dot_color(status: Status, colors: &Colors) -> Option<Hsla> {
@@ -32,28 +36,33 @@ pub fn timer(elapsed: Duration) -> String {
 }
 
 impl Sidebar {
-    pub(super) fn session_row(&self, session: &SessionInfo, clock: Clock, cx: &Context<Self>) -> AnyElement {
-        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.id == session.id) {
-            return self.name_field(rename, cx).into_any_element();
-        }
+    /// `color` is that of its folder.
+    pub(super) fn session_row(
+        &self,
+        session: &SessionInfo,
+        color: Hsla,
+        clock: Clock,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let app = self.app.read(cx);
         let colors = colors(cx);
         let status = app.status(&session.id);
         let is_shown = matches!(app.route, Route::Session | Route::Transcript);
         let is_selected = is_shown && app.current.as_ref() == Some(&session.id);
 
-        let dot = match status {
-            Status::Working { .. } => ui::working_dot("dot", cx).into_any_element(),
-            _ => ui::dot(dot_color(status, colors), cx).into_any_element(),
-        };
+        let dot = line_dot(status, is_selected.then(|| (session.id.clone().into(), color)), cx);
+        if let Some(rename) = self.rename.as_ref().filter(|rename| rename.id == session.id) {
+            return self.name_field(rename, dot, cx).into_any_element();
+        }
         let title = if session.title.is_empty() { "New session" } else { &session.title };
         let time = match status {
-            Status::Working { since } => timer(since.elapsed()),
-            _ => clock.age(session.updated_at),
+            Status::Working { since } => {
+                quiet_text(timer(since.elapsed()), cx).text_color(colors.working_text)
+            }
+            _ => quiet_text(clock.age(session.updated_at), cx),
         };
-        let time = quiet_text(time, cx);
 
-        let hovered = colors.on_shell;
+        let hovered = colors.ink;
         let id = session.id.clone();
         let menu_app = self.app.clone();
         let menu_id = id.clone();
@@ -69,22 +78,18 @@ impl Sidebar {
         let row = div()
             .id(session.id.clone())
             .group("row")
-            .relative()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.0))
+            .gap(px(DOT_GAP))
             .h(px(CHAT_HEIGHT))
-            .pl(px(19.0))
+            .pl(px(DOT_LEFT))
             .pr(px(10.0))
-            .rounded(radius::ROW)
             .text_caption()
             .cursor_pointer()
             .map(|row| match is_selected {
-                true => {
-                    row.child(ui::bubble_place(session.id.clone(), REACH)).font_weight(FontWeight::SEMIBOLD)
-                }
-                false => row.hover(move |row| row.bg(hovered)),
+                true => row.font_weight(FontWeight::SEMIBOLD),
+                false => row.text_color(colors.quiet).hover(move |row| row.text_color(hovered)),
             })
             .on_click(cx.listener(move |sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.open_session(&id, cx));
@@ -99,6 +104,19 @@ impl Sidebar {
             false => row.into_any_element(),
         }
     }
+}
+
+/// What the session does, as a dot on the line of its folder. `open`: there is a ring around it.
+fn line_dot(status: Status, open: Option<ui::Open>, cx: &App) -> Div {
+    let color = dot_color(status, colors(cx));
+    let dot = match (status, color) {
+        // The ring is hollow, or filled with the colour.
+        _ if open.is_some() => color.map(|color| ui::dot(Some(color), cx).size(px(6.0)).into_any_element()),
+        (Status::Working { .. }, _) => Some(ui::working_dot("dot", cx).into_any_element()),
+        _ => Some(ui::dot(color, cx).into_any_element()),
+    };
+    let place = div().relative().flex().flex_none().items_center().justify_center().size(px(8.0));
+    place.child(ui::thread_stop(open)).children(dot)
 }
 
 /// The end of a row: a text, and a button in its place while the mouse is on the row.

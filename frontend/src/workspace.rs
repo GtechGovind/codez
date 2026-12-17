@@ -280,15 +280,22 @@ impl Workspace {
 
         div()
             .relative()
-            // From the right to the left, so that the sidebar is drawn last: the bubble of the open chat
-            // lies on the border of the sheet.
             .flex()
-            .flex_row_reverse()
             .size_full()
             .gap(px(GAP))
             .px(px(GAP))
             .pt(top.sheet_gap())
             .pb(px(GAP))
+            .when(place == SidebarPlace::Beside, |screen| {
+                let sidebar = div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap());
+                screen.child(sidebar.child(self.sidebar.clone()))
+            })
+            .child(
+                sheet(cx)
+                    .flex_1()
+                    .when(is_usage && place != SidebarPlace::Beside, |sheet| sheet.pt(top.scroll_gap()))
+                    .child(page),
+            )
             .when_some(output_width, |screen, width| {
                 let pane = div().relative().flex_none().h_full();
                 let pane = pane.child(self.output.clone());
@@ -299,16 +306,6 @@ impl Workspace {
                         pane.w(px(width * t))
                     }),
                 )
-            })
-            .child(
-                sheet(cx)
-                    .flex_1()
-                    .when(is_usage && place != SidebarPlace::Beside, |sheet| sheet.pt(top.scroll_gap()))
-                    .child(page),
-            )
-            .when(place == SidebarPlace::Beside, |screen| {
-                let sidebar = div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap());
-                screen.child(sidebar.child(self.sidebar.clone()))
             })
             .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(top, cx)))
             .into_any_element()
