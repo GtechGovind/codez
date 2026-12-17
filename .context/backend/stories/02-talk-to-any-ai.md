@@ -19,9 +19,9 @@ company.
 
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
-| 1 | 1, 2, 3, 4 | Claude format: reply with text and a command | Text streams, command and tokens are read | `reads_a_claude_reply` |
+| 1 | 1, 2, 3, 4 | Anthropic format: reply with text and a command | Text streams, command and tokens are read | `reads_an_anthropic_reply` |
 | 2 | 1, 2, 3, 4 | OpenAI format: the same | The same result | `reads_an_openai_reply` |
-| 3 | 4 | Send a transcript that has a command and its output | Claude gets them, and its own reasoning, back | `sends_the_whole_transcript_back` |
+| 3 | 4 | Send a transcript that has a command and its output | Anthropic gets them, and its own reasoning, back | `sends_the_whole_transcript_back` |
 | 4 | 5 | Server answers 529, then works | One retry, then the reply | `retries_when_the_server_is_busy` |
 | 5 | 5 | Server answers 401 | Error at once, one request only | `does_not_retry_a_wrong_key` |
 | 6 | 6 | Price known, unknown and long-context models | Right cost, or none | tests in `pricing.rs` |
@@ -30,7 +30,7 @@ company.
 | 9 | 7 | A 404 that names no model | The provider's own message | `another_404_keeps_its_own_message` |
 | 10 | 8 | Each listed model with each ending | Plain name and the level are sent | `the_ending_of_a_model_name_sets_the_effort` |
 | 11 | 8 | Change only the level | The AI keeps its earlier reasoning | `reasoning_is_kept_when_only_the_effort_changes` |
-| 12 | 9 | Reply with a command | Its length is reported | `reads_a_claude_reply` |
+| 12 | 9 | Reply with a command | Its length is reported | `reads_an_anthropic_reply` |
 
 ## Levels of thinking
 
@@ -43,6 +43,6 @@ company.
 
 **Code:** `backend/src/llm/`
 
-**Result (17 Dec 2026, Windows 11):** all test cases pass. TC7 was checked by Govind.
+**Status:** Done
 
-**Result (17 Dec 2026, macOS):** all automatic test cases pass.
+**Checked (17 Dec 2026):** all automatic test cases pass on macOS and Windows 11. Govind did TC7.

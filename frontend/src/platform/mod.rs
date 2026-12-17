@@ -23,9 +23,21 @@ pub const MAIN_KEY: &str = if IS_MAC { "⌘" } else { "Ctrl" };
 /// The key that deletes. A Mac has the key that other keyboards call Backspace.
 pub const DELETE_KEY: &str = if IS_MAC { "⌫" } else { "Del" };
 /// The app that shows folders.
-pub const FILE_MANAGER: &str = if IS_MAC { "Finder" } else { "Explorer" };
+pub const FILE_MANAGER: &str = if IS_MAC {
+    "Finder"
+} else if cfg!(windows) {
+    "Explorer"
+} else {
+    "Files"
+};
 /// Where `codez_backend::keys` keeps the API keys.
-pub const KEY_STORE: &str = if IS_MAC { "the macOS Keychain" } else { "Windows Credential Manager" };
+pub const KEY_STORE: &str = if IS_MAC {
+    "the macOS Keychain"
+} else if cfg!(windows) {
+    "Windows Credential Manager"
+} else {
+    "your system keyring"
+};
 /// The bash that is used if the user sets no other.
 pub const SHELL_HINT: &str =
     if cfg!(windows) { "Git Bash, found automatically" } else { "bash, found automatically" };

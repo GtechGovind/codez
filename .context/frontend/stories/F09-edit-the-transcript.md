@@ -2,16 +2,13 @@
 
 **As a** user, **I want** to fix, trim or remove what the AI sees, even in very long sessions, **so that** the AI works from the right context.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Edit transcript"
-
-![Edit transcript](../design/14-Transcript.png)
+**Design:** canvas boards "Edit transcript"
 
 **GPUI:** Variable-height virtual `list()`: only rows on screen are drawn, so 3,000 messages stay smooth.
 
 **Backend:** reads the transcript, and takes in the changes of its file before each turn (story 5).
 
-**Not in the window:** editing. The design draws Edit, Trim, Delete, Save and "Summarize into one note".
-The page is for reading, and "Edit file" opens the transcript file in your editor instead.
+**Not in the window:** editing. The page is for reading, and "Edit file" opens the transcript file in your editor.
 
 ## Acceptance criteria
 
@@ -36,4 +33,4 @@ The page is for reading, and "Edit file" opens the transcript file in your edito
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, macOS):** TC2 to TC5 pass. TC1 and TC6 are manual and left for Govind.
+**Checked (17 Dec 2026):** all automatic tests pass. TC1 and TC6 are left for Govind.

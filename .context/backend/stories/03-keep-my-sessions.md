@@ -30,6 +30,6 @@
 
 **Code:** `backend/src/session/store.rs`, `backend/src/session/transcript.rs`
 
-**Result (17 Dec 2026, Windows 11):** all test cases pass.
+**Status:** Done
 
-**Result (17 Dec 2026, macOS):** all automatic test cases pass.
+**Checked (17 Dec 2026):** all automatic test cases pass on macOS and Windows 11.

@@ -1,5 +1,6 @@
 #!/bin/bash
 # Builds target/release/Codez.app. Arguments go to cargo, such as --offline.
+# With DMG=1 it also makes target/release/Codez-<version>-macos-<processor>.dmg, to give to others.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -21,3 +22,13 @@ plutil -lint -s "$app/Contents/Info.plist"
 codesign --force --sign "${CODEZ_SIGN_IDENTITY:--}" --identifier io.github.gtechgovind.codez "$app"
 codesign --verify --strict "$app"
 echo "$app"
+
+if [ -n "${DMG:-}" ]; then
+    folder=$(mktemp -d)
+    trap 'rm -rf "$folder"' EXIT
+    cp -R "$app" "$folder"
+    ln -s /Applications "$folder/Applications"
+    dmg="$target/release/Codez-$version-macos-$(uname -m).dmg"
+    hdiutil create -quiet -ov -fs HFS+ -format UDZO -volname Codez -srcfolder "$folder" "$dmg"
+    echo "$dmg"
+fi

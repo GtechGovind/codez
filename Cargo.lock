@@ -1191,11 +1191,12 @@ dependencies = [
 
 [[package]]
 name = "codez-app"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "codez-backend",
  "data-url",
+ "embed-resource",
  "futures",
  "gpui-kit",
  "libc",
@@ -1211,7 +1212,7 @@ dependencies = [
 
 [[package]]
 name = "codez-backend"
-version = "0.1.0"
+version = "0.0.1"
 dependencies = [
  "anyhow",
  "futures",

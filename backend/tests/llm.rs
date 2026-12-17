@@ -7,9 +7,9 @@ use codez_backend::{
     llm::{AiClient, AiError, ErrorKind, Reply},
 };
 use serde_json::json;
-use support::{EventLog, FakeAi, claude, error, error_body, openai};
+use support::{EventLog, FakeAi, anthropic, error, error_body, openai};
 
-const CLAUDE: &str = "claude-opus-5-5";
+const ANTHROPIC: &str = "claude-opus-5-5";
 const OPENAI: &str = "openai::my-model";
 
 async fn send(ai: &FakeAi, model: &str, messages: &[Message], log: &EventLog) -> Result<Reply, AiError> {
@@ -22,10 +22,10 @@ fn hello() -> Vec<Message> {
 }
 
 #[tokio::test]
-async fn reads_a_claude_reply() {
-    let ai = FakeAi::start(vec![claude("I will look.", &["ls -la"])]).await;
+async fn reads_an_anthropic_reply() {
+    let ai = FakeAi::start(vec![anthropic("I will look.", &["ls -la"])]).await;
     let log = EventLog::default();
-    let reply = send(&ai, CLAUDE, &hello(), &log).await.unwrap();
+    let reply = send(&ai, ANTHROPIC, &hello(), &log).await.unwrap();
 
     assert_eq!(log.text(), "I will look.");
     assert!(log.all().len() > 1, "the text should arrive in pieces");
@@ -37,7 +37,7 @@ async fn reads_a_claude_reply() {
     assert_eq!(reply.tokens, Tokens { input: 1300, cached: 1000, cache_write: 200, output: 50 });
 
     let request = &ai.requests()[0];
-    assert_eq!(request["model"], CLAUDE);
+    assert_eq!(request["model"], ANTHROPIC);
     assert_eq!(request["tools"][0]["name"], "bash");
     assert!(request["system"].to_string().contains("the prompt"));
     assert!(request["messages"].to_string().contains("cache_control"));
@@ -58,14 +58,16 @@ async fn reads_an_openai_reply() {
 
 #[tokio::test]
 async fn sends_the_whole_transcript_back() {
-    let ai = FakeAi::start(vec![claude("Looking.", &["ls"]), claude("Done.", &[]), claude("Hi.", &[])]).await;
+    let ai =
+        FakeAi::start(vec![anthropic("Looking.", &["ls"]), anthropic("Done.", &[]), anthropic("Hi.", &[])])
+            .await;
     let log = EventLog::default();
     let mut messages = hello();
-    let first = send(&ai, CLAUDE, &messages, &log).await.unwrap().message;
+    let first = send(&ai, ANTHROPIC, &messages, &log).await.unwrap().message;
     let call_id = first.tool_calls[0].id.clone();
     messages.push(Message::Assistant(first));
     messages.push(Message::Output { call_id: call_id.clone(), text: "a.txt".into() });
-    send(&ai, CLAUDE, &messages, &log).await.unwrap();
+    send(&ai, ANTHROPIC, &messages, &log).await.unwrap();
 
     let sent = &ai.requests()[1]["messages"];
     let reply = &sent[1]["content"];
@@ -82,9 +84,9 @@ async fn sends_the_whole_transcript_back() {
 
 #[tokio::test]
 async fn retries_when_the_server_is_busy() {
-    let ai = FakeAi::start(vec![error(529, "overloaded"), claude("Hi.", &[])]).await;
+    let ai = FakeAi::start(vec![error(529, "overloaded"), anthropic("Hi.", &[])]).await;
     let log = EventLog::default();
-    let reply = send(&ai, CLAUDE, &hello(), &log).await.unwrap();
+    let reply = send(&ai, ANTHROPIC, &hello(), &log).await.unwrap();
 
     assert_eq!(reply.message.text, "Hi.");
     assert!(matches!(&log.all()[0], Event::Retrying { reason, wait_s: 1 } if reason.contains("overloaded")));
@@ -94,7 +96,7 @@ async fn retries_when_the_server_is_busy() {
 #[tokio::test]
 async fn does_not_retry_a_wrong_key() {
     let ai = FakeAi::start(vec![error(401, "invalid x-api-key")]).await;
-    let Err(problem) = send(&ai, CLAUDE, &hello(), &EventLog::default()).await else {
+    let Err(problem) = send(&ai, ANTHROPIC, &hello(), &EventLog::default()).await else {
         panic!("a wrong key must fail");
     };
     assert_eq!(problem.kind, ErrorKind::Permanent);
@@ -130,7 +132,7 @@ async fn an_unknown_model_is_explained() {
 #[tokio::test]
 async fn another_404_keeps_its_own_message() {
     let ai = FakeAi::start(vec![error(404, "Not Found")]).await;
-    let problem = send(&ai, CLAUDE, &hello(), &EventLog::default()).await.err().unwrap();
+    let problem = send(&ai, ANTHROPIC, &hello(), &EventLog::default()).await.err().unwrap();
     assert!(problem.to_string().starts_with("HTTP 404"), "{problem}");
 }
 
@@ -166,10 +168,10 @@ async fn the_ending_of_a_model_name_sets_the_effort() {
 
 #[tokio::test]
 async fn reasoning_is_kept_when_only_the_effort_changes() {
-    let ai = FakeAi::start(vec![claude("Looking.", &["ls"]), claude("Hi.", &[])]).await;
+    let ai = FakeAi::start(vec![anthropic("Looking.", &["ls"]), anthropic("Hi.", &[])]).await;
     let log = EventLog::default();
     let mut messages = hello();
-    let first = send(&ai, CLAUDE, &messages, &log).await.unwrap().message;
+    let first = send(&ai, ANTHROPIC, &messages, &log).await.unwrap().message;
     let call_id = first.tool_calls[0].id.clone();
     messages.extend([Message::Assistant(first), Message::Output { call_id, text: "a.txt".into() }]);
     send(&ai, "claude-opus-5-5-high", &messages, &log).await.unwrap();

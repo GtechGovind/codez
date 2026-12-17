@@ -2,11 +2,7 @@
 
 **As a** user, **I want** to type a task and watch the agent think, write and run commands live, **so that** I always know what it is doing.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Home", "Thinking and streaming", "Command running"
-
-![Home](../design/07-Main.png)
-![Thinking and streaming](../design/08-Streaming.png)
-![Command running](../design/09-Agent.png)
+**Design:** canvas boards "Home", "Thinking and streaming", "Command running"
 
 **GPUI:** GPUI Kit multi-line `Input`; GPUI Kit Markdown for replies; backend events reach the view through `cx.spawn`, never blocking the UI thread.
 
@@ -72,17 +68,12 @@
 | 24 | 18 | Show a picture before the file is there | Its name, then the picture with its room | `a_picture_gets_its_room_once_it_is_loaded` |
 | 25 | 18 | A picture from the web | It is loaded | `a_picture_comes_from_the_web` |
 
-**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `diagram.rs`, `hints.rs`, `thinking.rs`, `home.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/theme/mermaid.rs`, `frontend/src/bridge.rs`
+**Code:** `frontend/src/features/session/`, `frontend/src/theme/code.rs`, `frontend/src/theme/mermaid.rs`, `frontend/src/bridge.rs`
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, Windows 11):** TC1 to TC3 pass on the state, with a list of events. TC4 and
-TC5 are manual and left for Govind. Queuing a follow-up is not possible yet, so Enter does nothing
-while a task runs.
+**Checked (17 Dec 2026):** all automatic tests pass. TC8, TC16 and TC17 were checked without a window on screen. TC4
+and TC5 are left for Govind.
 
-**Result (17 Dec 2026, macOS):** TC7 and TC9 to TC11 pass. TC8 was seen in a picture of the window.
-Attaching files is hidden. Effort is in [F8](F08-pick-a-model.md).
-
-**Result (17 Dec 2026, macOS):** TC6 and TC12 to TC15 and TC18 pass. TC16 and TC17 were checked off screen in the real
-workspace. In nested lists, the first item is 4 px closer to its parent than the others are to each
-other: GPUI Kit has no setting for this.
+**Good to know:** in nested lists the first item is 4 px closer to its parent than the others are to each other. GPUI
+Kit has no setting for this.

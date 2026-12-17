@@ -103,6 +103,8 @@ pub fn open_window(app: Entity<AppState>, cx: &mut App) {
     let options = WindowOptions {
         window_bounds: Some(window_bounds(app.read(cx).preferences.window, cx)),
         window_min_size: Some(size(px(480.0), px(400.0))),
+        // Linux finds the icon with it: the name of the .desktop file.
+        app_id: Some("codez".into()),
         ..title_bar::window_options()
     };
     let opened = gpui_kit::open_window(options, cx, move |window, cx| {

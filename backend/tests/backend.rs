@@ -12,7 +12,7 @@ use codez_backend::{
     Backend,
     domain::{Event, Message, SessionInfo, Settings, TaskEnd},
 };
-use support::{FakeAi, FakeReply, claude, error, test_keys};
+use support::{FakeAi, FakeReply, anthropic, error, test_keys};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -65,7 +65,7 @@ async fn wait_for_command(events: &mut UnboundedReceiver<Event>) {
 
 #[tokio::test]
 async fn a_task_runs_through_the_backend() {
-    let setup = Setup::new("task", vec![claude("Looking.", &["ls"]), claude("All good.", &[])]).await;
+    let setup = Setup::new("task", vec![anthropic("Looking.", &["ls"]), anthropic("All good.", &[])]).await;
     let id = setup.new_session();
     let events = setup.backend.send(&id, "Check the folder").unwrap();
     assert_eq!(last_event(events).await, Event::Done { text: "All good.".into() });
@@ -78,7 +78,7 @@ async fn a_task_runs_through_the_backend() {
 
 #[tokio::test]
 async fn stop_kills_the_command_and_keeps_the_session() {
-    let replies = vec![claude("Waiting.", &["sleep 4; echo alive > late.txt"]), claude("Hello.", &[])];
+    let replies = vec![anthropic("Waiting.", &["sleep 4; echo alive > late.txt"]), anthropic("Hello.", &[])];
     let setup = Setup::new("stop", replies).await;
     let id = setup.new_session();
     let mut events = setup.backend.send(&id, "Wait").unwrap();
@@ -98,7 +98,7 @@ async fn stop_kills_the_command_and_keeps_the_session() {
 
 #[tokio::test]
 async fn one_task_per_session() {
-    let replies = vec![claude("Waiting.", &["sleep 20"]), claude("Hello.", &[])];
+    let replies = vec![anthropic("Waiting.", &["sleep 20"]), anthropic("Hello.", &[])];
     let setup = Setup::new("parallel", replies).await;
     let (busy, other) = (setup.new_session(), setup.new_session());
     let mut events = setup.backend.send(&busy, "Wait").unwrap();
@@ -141,7 +141,7 @@ fn wrong_settings_are_refused() {
 
 #[tokio::test]
 async fn keys_live_in_the_credential_store() {
-    let setup = Setup::new("keys", vec![claude("Hi.", &[])]).await;
+    let setup = Setup::new("keys", vec![anthropic("Hi.", &[])]).await;
     setup.backend.set_api_key(MODEL, "very-secret-key").unwrap();
     assert!(setup.backend.has_api_key("claude-sonnet-5-5").unwrap(), "same provider, same key");
 
@@ -163,7 +163,7 @@ fn files_in(folder: &Path) -> Vec<PathBuf> {
 
 #[tokio::test]
 async fn a_stopped_command_keeps_its_output() {
-    let replies = vec![claude("Working.", &["echo hello; sleep 20", "echo never"]), claude("Ok.", &[])];
+    let replies = vec![anthropic("Working.", &["echo hello; sleep 20", "echo never"]), anthropic("Ok.", &[])];
     let setup = Setup::new("stopped-output", replies).await;
     let id = setup.new_session();
     let mut events = setup.backend.send(&id, "Go").unwrap();
@@ -197,9 +197,9 @@ async fn a_task_that_waits_for_the_ai_can_be_stopped() {
 #[tokio::test]
 async fn the_end_of_the_last_task_is_kept() {
     let replies = vec![
-        claude("One.", &[]),
-        claude("Looking.", &["sleep 1", "echo a"]),
-        claude("Two.", &[]),
+        anthropic("One.", &[]),
+        anthropic("Looking.", &["sleep 1", "echo a"]),
+        anthropic("Two.", &[]),
         error(401, "wrong key"),
     ];
     let setup = Setup::new("last-task", replies).await;
@@ -229,7 +229,7 @@ async fn the_end_of_the_last_task_is_kept() {
 
 #[tokio::test]
 async fn each_session_keeps_its_model() {
-    let setup = Setup::new("models", vec![claude("Hi.", &[]), claude("Hi.", &[])]).await;
+    let setup = Setup::new("models", vec![anthropic("Hi.", &[]), anthropic("Hi.", &[])]).await;
     let (first, second) = (setup.new_session(), setup.new_session());
     let settings = Settings { model: "gpt-6-sol".into(), ..setup.backend.settings().unwrap() };
     setup.backend.save_settings(&settings).unwrap();
@@ -248,7 +248,8 @@ async fn each_session_keeps_its_model() {
 
 #[tokio::test]
 async fn a_change_during_a_task_is_not_lost() {
-    let replies = vec![claude("Waiting.", &["sleep 1"]), claude("Again.", &["true"]), claude("Done.", &[])];
+    let replies =
+        vec![anthropic("Waiting.", &["sleep 1"]), anthropic("Again.", &["true"]), anthropic("Done.", &[])];
     let setup = Setup::new("change", replies).await;
     let id = setup.new_session();
     let mut events = setup.backend.send(&id, "First words").unwrap();
@@ -283,10 +284,10 @@ async fn marks_do_not_move_a_session() {
 #[tokio::test]
 async fn a_copy_stands_alone() {
     let replies = vec![
-        claude("Counting.", &["seq 1 5000"]),
-        claude("Done.", &[]),
-        claude("Counting.", &["seq 5000 9999"]),
-        claude("Done.", &[]),
+        anthropic("Counting.", &["seq 1 5000"]),
+        anthropic("Done.", &[]),
+        anthropic("Counting.", &["seq 5000 9999"]),
+        anthropic("Done.", &[]),
     ];
     let setup = Setup::new("copy", replies).await;
     let settings = Settings { output_limit: 100, ..setup.backend.settings().unwrap() };
@@ -315,7 +316,7 @@ async fn a_copy_stands_alone() {
 
 #[tokio::test]
 async fn a_session_is_deleted_for_good() {
-    let setup = Setup::new("delete", vec![claude("Waiting.", &["sleep 20"])]).await;
+    let setup = Setup::new("delete", vec![anthropic("Waiting.", &["sleep 20"])]).await;
     let (id, other) = (setup.new_session(), setup.new_session());
     let mut events = setup.backend.send(&id, "Wait").unwrap();
     wait_for_command(&mut events).await;
@@ -356,7 +357,7 @@ async fn a_wrong_id_never_leaves_the_sessions_folder() {
 
 #[tokio::test]
 async fn sessions_are_found_by_title_and_messages() {
-    let replies = vec![claude("The Parser is broken.", &["echo secret-output"]), claude("Fixed.", &[])];
+    let replies = vec![anthropic("The Parser is broken.", &["echo secret-output"]), anthropic("Fixed.", &[])];
     let setup = Setup::new("search", replies).await;
     let (first, second) = (setup.new_session(), setup.new_session());
     setup.run(&first, "Look at this").await;
@@ -376,7 +377,7 @@ async fn sessions_are_found_by_title_and_messages() {
 #[tokio::test]
 async fn a_conversation_is_written_as_markdown() {
     let setup =
-        Setup::new("markdown", vec![claude("Looking.", &["echo hi"]), claude("All good.", &[])]).await;
+        Setup::new("markdown", vec![anthropic("Looking.", &["echo hi"]), anthropic("All good.", &[])]).await;
     let id = setup.new_session();
     setup.run(&id, "Check it").await;
     let text = setup.backend.session_as_markdown(&id).unwrap();

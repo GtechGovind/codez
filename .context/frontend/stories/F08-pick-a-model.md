@@ -2,9 +2,7 @@
 
 **As a** user, **I want** to switch model from the composer in two clicks, **so that** I can use the right model for each task.
 
-**Design:** [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u), boards: "Model picker"
-
-![Model picker](../design/13-NewSession.png)
+**Design:** canvas boards "Model picker"
 
 **GPUI:** GPUI Kit `Popover` with an `Input` filter and a list; Ctrl M opens it.
 
@@ -38,10 +36,7 @@
 
 **Status:** Done, manual checks left
 
-**Result (17 Dec 2026, Windows 11):** TC1 to TC3 pass. TC4 is manual and left for Govind. The
-backend has one model for all sessions, so a switch counts for the next message anywhere.
+**Checked (17 Dec 2026):** all automatic tests pass. TC4 is left for Govind.
 
-**Result (17 Dec 2026, macOS):** TC1 to TC3 and TC5 to TC7 pass. The effort is the end of the model name
-(`claude-opus-5-5-high`). Anthropic has Low to Max, OpenAI Low to Extra high, Gemini Low to High. In a low
-window the levels are only in the pill. The highlighted row is grey, not blue as in the design: the blue
-was too bright in dark.
+**Good to know:** the effort is the end of the model name, such as `claude-opus-5-5-high`. Anthropic has Low to Max,
+OpenAI Low to Extra high, Gemini Low to High.

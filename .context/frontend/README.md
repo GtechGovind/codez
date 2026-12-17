@@ -5,15 +5,10 @@ The window for Codez, built with GPUI. The backend stories live in [../backend](
 - [gpui-fit.md](gpui-fit.md): can we build the design in GPUI? Yes. It says what matches exactly and
   what changes slightly.
 - [architecture.md](architecture.md): folder structure, modules and how data flows
-- Design: the [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u). Govind approved the
-  new design there on 17 Dec 2026, and the app follows it in every size and colour.
-- [design/](design/): one PNG per artboard of the first design. Where a PNG and the
-  canvas differ, the canvas is right.
-- `stories/`: one file per story. Each one links its design.
+- Design: Govind's design canvas. The app follows it in every size and colour.
+- `stories/`: one file per story. Each one names its boards on the canvas.
 
 ## Stories
-
-Suggested order: F1 to F4 make a usable app. F5 to F15 complete it.
 
 | # | Story | Status |
 |---|---|---|
@@ -35,8 +30,7 @@ Suggested order: F1 to F4 make a usable app. F5 to F15 complete it.
 
 ## Rules for every story
 
-- Match the canvas, not the older PNG. Where GPUI cannot, follow [gpui-fit.md](gpui-fit.md).
-- What Codez cannot do yet is built or hidden. It is never drawn greyed, with "Coming soon" or with a
-  LATER badge, also where an older PNG shows one. The story says what is left out.
+- Match the canvas. Where GPUI cannot, follow [gpui-fit.md](gpui-fit.md).
+- What Codez cannot do is hidden. It is never drawn greyed or with "Coming soon".
 - The window only calls `Backend` and shows its events. No agent logic in the frontend.
-- Tests check the state of a screen without a window. Manual TCs are run on Windows 11.
+- Tests check the state of a screen without a window. Manual TCs need the app on screen.
