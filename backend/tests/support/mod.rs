@@ -200,7 +200,7 @@ pub fn test_keys(name: &str) -> Keys {
     IN_MEMORY.call_once(|| {
         // The first use sets the real store. Replace it after that.
         let _ = keyring::Entry::store_status();
-        keyring_core::set_default_store(keyring_core::mock::Store::new().unwrap());
+        keyring_core::set_default_store(keyring_core::sample::Store::new().unwrap());
     });
     Keys::new(&format!("codez-test-{name}"))
 }

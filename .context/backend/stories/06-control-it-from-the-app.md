@@ -11,7 +11,8 @@ call functions and show events.
   What the command printed is kept, and the AI knows which commands were stopped or did not run.
 - **AC4** A session runs one task at a time. Different sessions can run together.
 - **AC5** Settings are saved and used by the next task. Wrong values are refused.
-- **AC6** API keys go in the operating system's credential store, never in a file.
+- **AC6** API keys go in the operating system's credential store, never in a file. Whether one is saved is known without
+  reading it, and a key is read once per start, so that a Mac asks for the password as rarely as it can.
 
 ## Test cases
 
