@@ -21,6 +21,7 @@ use crate::{
     app::AppState,
     models::{MAIN_PROVIDERS, Provider},
     ollama,
+    platform::KEY_STORE,
     theme::{TextStyles, colors, radius, tokens::high_shadow},
     ui::{self, Button, ButtonStyle, IconName, coming_soon, icon},
 };
@@ -119,8 +120,9 @@ impl Render for KeyForm {
 
 impl SettingsView {
     pub(super) fn providers(&self, cx: &Context<Self>) -> Div {
-        let about = "Keys live in Windows Credential Manager, never in a file. \
-                     Codez picks the provider from the model name.";
+        let about = format!(
+            "Keys live in {KEY_STORE}, never in a file. Codez picks the provider from the model name."
+        );
         let mut rows: Vec<_> = self.key_forms.iter().filter_map(|form| self.provider_row(form, cx)).collect();
         rows.push(self.other_provider_row(cx));
         div()

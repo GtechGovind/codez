@@ -17,6 +17,7 @@ use super::{
 };
 use crate::{
     actions::SHORTCUTS,
+    platform::FILE_MANAGER,
     theme::{TextStyles, colors},
     ui::{self, Button, ButtonStyle, coming_soon},
 };
@@ -58,7 +59,8 @@ impl SettingsView {
             // It is created with the first session.
             cx.open_with_system(if sessions.is_dir() { &sessions } else { home });
         });
-        let show = Button::new("show-sessions", "Show in Explorer", ButtonStyle::Link).on_click(show);
+        let show =
+            Button::new("show-sessions", format!("Show in {FILE_MANAGER}"), ButtonStyle::Link).on_click(show);
         let rows = [
             self.row(SESSIONS_FOLDER, Some(place), show, cx),
             self.row(EXPORT, None, soon_link("export", "Export…"), cx),

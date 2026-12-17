@@ -20,6 +20,7 @@ use super::{
 use crate::{
     actions::UserAction,
     app::AppState,
+    platform::MAIN_KEY,
     theme::{
         TextStyles, colors,
         tokens::{scaled, text_size},
@@ -158,7 +159,7 @@ impl SessionPage {
         let is_open = self.app.read(cx).preferences.output_pane_open;
         round_button("output-pane", IconName::PanelRight, cx)
             .when(is_open, |button| button.bg(fill))
-            .tooltip(|window, cx| Tooltip::new("Output (Ctrl J)").build(window, cx))
+            .tooltip(|window, cx| Tooltip::new(format!("Output ({MAIN_KEY} J)")).build(window, cx))
             .on_click(cx.listener(|page, _, _, cx| {
                 page.app.update(cx, |app, cx| app.run(UserAction::ToggleOutputPane, cx));
             }))

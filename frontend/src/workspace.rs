@@ -6,6 +6,7 @@ use gpui_kit::{
 };
 
 use crate::{
+    actions::Quit,
     app::{AppState, Overlay, Route},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
@@ -66,7 +67,7 @@ pub fn open_window(app: Entity<AppState>, cx: &mut App) {
     gpui_kit::open_window(options, cx, move |window, cx| {
         window.set_window_title("Codez");
         remember_place(&app, window, cx);
-        follow_windows_theme(&app, window, cx);
+        follow_system_theme(&app, window, cx);
         cx.new(|cx| Workspace::new(app, window, cx))
     })
     .detach_and_log_err(cx);
@@ -89,29 +90,42 @@ fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
     }
 }
 
-/// Saves the size and position when the window closes.
+/// Saves the size and position when the window closes, or when the app quits.
 fn remember_place(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
-    let app = app.clone();
+    let on_close = app.clone();
     window.on_window_should_close(cx, move |window, cx| {
-        let shown = window.window_bounds();
-        let bounds = shown.get_bounds();
-        let place = WindowPlace {
-            x: bounds.origin.x.into(),
-            y: bounds.origin.y.into(),
-            width: bounds.size.width.into(),
-            height: bounds.size.height.into(),
-            maximized: matches!(shown, WindowBounds::Maximized(_)),
-        };
-        app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.window = Some(place), cx));
+        save_place(&on_close, window, cx);
         true
+    });
+    let (on_quit, handle) = (app.clone(), window.window_handle());
+    cx.on_action(move |_: &Quit, cx| {
+        let app = on_quit.clone();
+        // Later, because the window cannot be read while it handles this action.
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| save_place(&app, window, cx));
+            cx.quit();
+        });
     });
 }
 
-fn follow_windows_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App) {
+fn save_place(app: &Entity<AppState>, window: &Window, cx: &mut App) {
+    let shown = window.window_bounds();
+    let bounds = shown.get_bounds();
+    let place = WindowPlace {
+        x: bounds.origin.x.into(),
+        y: bounds.origin.y.into(),
+        width: bounds.size.width.into(),
+        height: bounds.size.height.into(),
+        maximized: matches!(shown, WindowBounds::Maximized(_)),
+    };
+    app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.window = Some(place), cx));
+}
+
+fn follow_system_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App) {
     let app = app.clone();
     window
         .observe_window_appearance(move |_, cx| {
-            // Also if Codez has its own theme: GPUI Kit's follows Windows by itself.
+            // Also if Codez has its own theme: GPUI Kit's follows the system by itself.
             let preferences = app.read(cx).preferences.clone();
             cx.defer(move |cx| theme::apply(&preferences, cx));
         })

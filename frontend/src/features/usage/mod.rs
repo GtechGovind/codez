@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use crate::{
     app::AppState,
-    platform::windows::utc_offset_s,
+    platform::utc_offset_s,
     theme::{TextStyles, colors, radius, tokens::scaled},
     ui,
 };

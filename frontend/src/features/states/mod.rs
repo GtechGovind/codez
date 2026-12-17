@@ -34,7 +34,7 @@ impl StateView {
             cx.notify();
         })
         .detach();
-        // The user may have moved the folder in Explorer, or back.
+        // The user may have moved the folder elsewhere, or back.
         cx.observe_window_activation(window, |view, _, cx| view.redraw_window(cx)).detach();
         Self { app, is_checking: false }
     }
@@ -65,7 +65,7 @@ impl StateView {
         let add_key = Button::new("add-key", "Add a key", ButtonStyle::Primary)
             .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Settings, cx)));
         let tile = tile(IconName::Key, colors(cx).working_text, colors(cx).working_fill);
-        let text = "Add a key for Claude, GPT or Gemini, or use Ollama for free on this PC.";
+        let text = "Add a key for Claude, GPT or Gemini, or use Ollama for free on this computer.";
         card(tile, "Connect a model to begin", text, vec![add_key.into_any_element()])
     }
 

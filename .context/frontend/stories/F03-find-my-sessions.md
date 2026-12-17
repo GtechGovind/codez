@@ -25,7 +25,7 @@
 | 1 | 1 | Open with 3 folders and 9 sessions | Grouped, counted, newest first | `sidebar_groups_sessions_by_folder` |
 | 2 | 2 | A task runs, then finishes | Dot goes amber, then green | `status_dot_follows_the_task` |
 | 3 | 3 | Click a session, then press Ctrl Down | The next session opens | manual |
-| 4 | 4 | Press Ctrl N | A new session in the same folder | `ctrl_n_starts_a_session` |
+| 4 | 4 | Press Ctrl N | A new session in the same folder | `main_key_n_starts_a_session` |
 | 5 | 5 | Sessions with usage today and earlier | Card totals match the sessions' usage | `cost_card_sums_today` |
 
 **Code:** `frontend/src/features/sidebar/`

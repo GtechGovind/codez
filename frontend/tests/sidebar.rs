@@ -63,7 +63,7 @@ fn sidebar_groups_sessions_by_folder() {
     let ids =
         |group: usize| groups[group].sessions.iter().map(|session| session.id.as_str()).collect::<String>();
     assert_eq!([ids(0), ids(1), ids(2)], ["138", "24579", "6"], "newest first");
-    assert_eq!(next_session(&sessions, Some("8"), 1), Some("2"), "Ctrl Down follows the same order");
+    assert_eq!(next_session(&sessions, Some("8"), 1), Some("2"), "the next session follows the same order");
 }
 
 #[test]
@@ -87,8 +87,8 @@ fn status_dot_follows_the_task() {
 }
 
 #[test]
-fn ctrl_n_starts_a_session() {
-    assert_eq!(shortcut_of(UserAction::NewSession).map(|shortcut| shortcut.binding), Some("ctrl-n"));
+fn main_key_n_starts_a_session() {
+    assert_eq!(shortcut_of(UserAction::NewSession).map(|shortcut| shortcut.binding), Some("secondary-n"));
 
     let (home, tokio) = (tempfile::tempdir().unwrap(), Runtime::new().unwrap());
     let backend = Backend::new(home.path(), Keys::new("codez-test-sidebar"));

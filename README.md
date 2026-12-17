@@ -11,8 +11,9 @@ The backend and the window are built. What each part must do is in
 
 ## Try it
 
-You need [Rust](https://rustup.rs) and, on Windows, [Git for Windows](https://git-scm.com/download/win).
-`rust-toolchain.toml` makes cargo use Rust 1.100.1, which GPUI Kit needs.
+It runs on Windows and macOS. You need [Rust](https://rustup.rs) and, on Windows,
+[Git for Windows](https://git-scm.com/download/win). `rust-toolchain.toml` makes rustup use Rust 1.100.1,
+which GPUI Kit needs. Without rustup, for example with `brew install rust`, use 1.100.1 or newer.
 
 ```
 cargo run --release -p codez-app            # the window; the first build takes a while

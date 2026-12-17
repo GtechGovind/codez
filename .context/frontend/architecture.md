@@ -29,7 +29,7 @@ add a feature without touching the others.
 Codez/
 ├─ Cargo.toml                 workspace: members = ["backend", "frontend"]
 ├─ backend/                   codez-backend (done, stories 1 to 6)
-└─ frontend/                  codez-app, the Windows app
+└─ frontend/                  codez-app, the Windows and macOS app
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
    │  ├─ fonts/               Inter, JetBrains Mono
@@ -78,7 +78,8 @@ Codez/
    │  │  ├─ usage/                                                                         F12
    │  │  └─ states/           empty, offline, Ollama down, folder moved, dialogs           F13
    │  └─ platform/
-   │     └─ windows.rs        the time zone; notifications (later)
+   │     ├─ mod.rs            names that differ: Ctrl or ⌘, Explorer or Finder
+   │     └─ windows.rs, unix.rs   the time zone; notifications (later)
    └─ tests/                  one file per feature: events in, state out, no window needed
 ```
 

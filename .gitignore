@@ -1,6 +1,7 @@
 /target
 
-# Editor
+# Editor and system
+.DS_Store
 /.idea
 /.vscode
 

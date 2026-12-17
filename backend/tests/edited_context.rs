@@ -46,9 +46,10 @@ impl Setup {
         self.session.transcript.file().into()
     }
 
-    /// A command with which the AI shortens the first message.
+    /// A command with which the AI shortens the first message. The `sed` of macOS needs a suffix after
+    /// `-i`.
     fn shorten(&self) -> String {
-        format!("sed -i 's/{LONG}/short/' '{}' && echo edited", bash_path(&self.file()))
+        format!("sed -i.old 's/{LONG}/short/' '{}' && echo edited", bash_path(&self.file()))
     }
 }
 

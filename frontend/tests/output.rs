@@ -37,8 +37,8 @@ fn finish(session: &mut SessionState, id: &str, output: &str) {
 }
 
 #[test]
-fn ctrl_j_toggles_the_pane() {
-    let shortcut = SHORTCUTS.iter().find(|shortcut| shortcut.binding == "ctrl-j").unwrap();
+fn main_key_j_toggles_the_pane() {
+    let shortcut = SHORTCUTS.iter().find(|shortcut| shortcut.binding == "secondary-j").unwrap();
     assert_eq!(shortcut.action, UserAction::ToggleOutputPane);
 
     // What `AppState::run` does for this action needs a window, so this is only its effect.

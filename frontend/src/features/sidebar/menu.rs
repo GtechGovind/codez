@@ -3,13 +3,14 @@
 use std::path::{Path, PathBuf};
 
 use gpui_kit::{
-    AnimationExt, App, Context, Div, FocusHandle, Hsla, MouseButton, Pixels, Point, Window, anchored,
-    deferred, div, prelude::*, px,
+    AnimationExt, App, Context, Div, FocusHandle, Hsla, MouseButton, Pixels, Point, SharedString, Window,
+    anchored, deferred, div, prelude::*, px,
 };
 
 use super::{ROW_HEIGHT, Sidebar};
 use crate::{
     actions::{Run, UserAction},
+    platform::FILE_MANAGER,
     theme::{TextStyles, colors, motion, radius, tokens::high_shadow},
     ui,
 };
@@ -61,7 +62,7 @@ impl Sidebar {
         let colors = colors(cx);
         let ink = colors.ink;
         let hovered = colors.fill;
-        let open_folder = item("Open folder in Explorer", ink)
+        let open_folder = item(format!("Open folder in {FILE_MANAGER}"), ink)
             .id("open-folder")
             .cursor_pointer()
             .hover(move |item| item.bg(hovered))
@@ -105,7 +106,7 @@ impl Sidebar {
     }
 }
 
-fn item(label: &'static str, color: Hsla) -> Div {
+fn item(label: impl Into<SharedString>, color: Hsla) -> Div {
     div()
         .flex()
         .items_center()
@@ -114,7 +115,7 @@ fn item(label: &'static str, color: Hsla) -> Div {
         .rounded(radius::ROW)
         .text_ui()
         .text_color(color)
-        .child(div().flex_1().child(label))
+        .child(div().flex_1().child(label.into()))
 }
 
 /// Something the backend cannot do yet.

@@ -78,7 +78,7 @@ pub fn choices(
         found.extend(offered.map(|model| choice(model.name, model.label, Some(provider), model.note)));
     }
     for model in ollama_models {
-        found.push(choice(&format!("ollama::{model}"), model, Some(OLLAMA), "runs on this PC, free"));
+        found.push(choice(&format!("ollama::{model}"), model, Some(OLLAMA), "runs on this computer, free"));
     }
     if !found.iter().any(|choice| choice.is_current) {
         found.insert(0, choice(current, models::label(current), models::provider_of(current), ""));

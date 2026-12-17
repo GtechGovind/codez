@@ -8,6 +8,7 @@ use codez_backend::domain::Settings;
 use crate::{
     actions::SHORTCUTS,
     models::{MAIN_PROVIDERS, Provider},
+    platform,
     preferences::Preferences,
 };
 
@@ -123,7 +124,7 @@ pub const TASK_FAILED: Row = row("When a task stops with an error", "failed");
 pub const SOUND: Row = row("Play a sound", "");
 pub const TASKBAR_BADGE: Row = row("Show a badge on the taskbar icon while working", "");
 
-pub const SESSIONS_FOLDER: Row = row("Sessions are saved in", "folder files size explorer");
+pub const SESSIONS_FOLDER: Row = row("Sessions are saved in", "folder files size explorer finder");
 pub const EXPORT: Row = later("Export all sessions as Markdown", "");
 pub const AUTO_DELETE: Row = later("Delete archived sessions older than 30 days", "");
 
@@ -228,7 +229,7 @@ impl Field {
     /// What an empty field means.
     pub fn placeholder(self) -> &'static str {
         match self {
-            Field::Shell => "Git Bash, found automatically",
+            Field::Shell => platform::SHELL_HINT,
             Field::Endpoint => "None",
             Field::CommandTimeout | Field::OutputLimit | Field::TextSize => "",
         }

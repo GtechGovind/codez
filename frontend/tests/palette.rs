@@ -3,6 +3,7 @@
 use codez_app::{
     actions::{Shortcut, UserAction},
     features::palette::state::{Item, PaletteState},
+    platform::MAIN_KEY,
 };
 
 fn shortcut(item: &Item) -> Option<&'static Shortcut> {
@@ -37,14 +38,14 @@ fn palette_lists_actions() {
     let shortcuts = palette.items().iter().filter_map(shortcut);
     let actions: Vec<_> = shortcuts.map(|shortcut| (shortcut.label, shortcut.keys.join(" "))).collect();
     let expected = [
-        ("New session", "Ctrl N"),
-        ("Switch model", "Ctrl M"),
-        ("Open a folder", "Ctrl O"),
-        ("Show or hide output pane", "Ctrl J"),
-        ("Edit transcript", "Ctrl E"),
-        ("Settings", "Ctrl ,"),
+        ("New session", "N"),
+        ("Switch model", "M"),
+        ("Open a folder", "O"),
+        ("Show or hide output pane", "J"),
+        ("Edit transcript", "E"),
+        ("Settings", ","),
     ];
-    assert_eq!(actions, expected.map(|(label, keys)| (label, keys.to_string())));
+    assert_eq!(actions, expected.map(|(label, keys)| (label, format!("{MAIN_KEY} {keys}"))));
     assert!(!palette.is_searching());
 }
 
