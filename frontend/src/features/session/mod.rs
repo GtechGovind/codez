@@ -13,6 +13,7 @@ pub mod follow_ups;
 pub mod hints;
 pub mod home;
 mod message;
+mod pictures;
 pub mod plain_words;
 pub mod recall;
 mod shell;

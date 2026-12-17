@@ -13,7 +13,7 @@ use gpui_kit::{
 };
 
 use super::{
-    message,
+    message, pictures,
     state::{Ending, Entry, Row, SessionState},
     view::SessionPage,
 };
@@ -28,6 +28,7 @@ struct Text {
     view: Entity<TextViewState>,
     /// Of the text in the session. A reply only grows, so this tells if it changed.
     length: usize,
+    has_pictures: bool,
 }
 
 /// One for each row, `None` if the row is not a text. They are kept for the whole session, because the
@@ -51,6 +52,8 @@ pub struct Chat {
     pub shown_news: Option<&'static str>,
     /// What there was the last time the user was at the end.
     seen: Progress,
+    /// How many pictures were loaded when the rows were measured.
+    pictures: usize,
 }
 
 /// How far a session got, to know what came since.
@@ -119,6 +122,7 @@ impl Chat {
             thinking_since: None,
             shown_news: None,
             seen: Progress::default(),
+            pictures: 0,
         }
     }
 
@@ -202,6 +206,7 @@ impl Chat {
         // Keeps what is parsed already, and lets only the new words fade in.
         if let (Some(Some(known)), Some((markdown, length))) = (texts.get_mut(row), &text) {
             known.length = *length;
+            known.has_pictures = pictures::are_in(markdown);
             known.view.update(cx, |view, cx| view.set_text(markdown, cx));
             self.list.remeasure_items(row..row + 1);
             return;
@@ -209,11 +214,24 @@ impl Chat {
         let text = text.map(|(markdown, length)| {
             let view = cx.new(|cx| TextViewState::markdown(&markdown, cx));
             cx.observe(&view, SessionPage::on_text_change).detach();
-            Text { view, length }
+            Text { view, length, has_pictures: pictures::are_in(&markdown) }
         });
         match texts.get_mut(row) {
             Some(known) => *known = text,
             None => texts.push(text),
+        }
+    }
+
+    /// A picture has its size only once it is loaded.
+    pub fn measure_pictures(&mut self) {
+        let loaded = pictures::loaded();
+        if mem::replace(&mut self.pictures, loaded) == loaded {
+            return;
+        }
+        for (row, text) in self.texts.borrow().iter().enumerate() {
+            if text.as_ref().is_some_and(|text| text.has_pictures) {
+                self.list.remeasure_items(row..row + 1);
+            }
         }
     }
 

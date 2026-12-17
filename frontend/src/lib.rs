@@ -18,4 +18,5 @@ pub mod preferences;
 pub mod theme;
 pub mod title_bar;
 pub mod ui;
+pub mod web;
 pub mod workspace;

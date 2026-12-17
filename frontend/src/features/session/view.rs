@@ -126,6 +126,7 @@ impl SessionPage {
             find.is_stale |= !changes.is_empty();
         }
         chat.take(changes, was_shown, cx);
+        chat.measure_pictures();
         self.renew_matches(cx);
     }
 
@@ -347,7 +348,10 @@ impl SessionPage {
                 let moves = !matches!(shown, Entry::Reply(_) | Entry::Ending(Ending::Done { .. }));
                 let content = match shown {
                     Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
-                    Entry::Reply(source) => reply(&chat.text(index)?, &source, cx).into_any_element(),
+                    Entry::Reply(source) => {
+                        let folder = session.info.folder.clone();
+                        reply(&chat.text(index)?, &source, folder, cx).into_any_element()
+                    }
                     Entry::Command(command) => {
                         command_row(self, entry, &command, window, cx).into_any_element()
                     }

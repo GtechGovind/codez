@@ -326,7 +326,7 @@ impl SettingsView {
             Page::About => self.about(cx),
         };
         let title = match is_first {
-            true => ui::title(page.title(), text_size::TITLE, FontWeight::BOLD, -0.02).into_any_element(),
+            true => ui::title(page.title(), text_size::TITLE, FontWeight::BOLD, -0.01).into_any_element(),
             false => div().text_heading().child(page.title()).into_any_element(),
         };
         div()

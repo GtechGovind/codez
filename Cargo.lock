@@ -1190,9 +1190,13 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "codez-backend",
+ "data-url",
+ "futures",
  "gpui-kit",
  "libc",
  "merman",
+ "percent-encoding",
+ "reqwest 0.13.5",
  "serde",
  "serde_json",
  "tempfile",

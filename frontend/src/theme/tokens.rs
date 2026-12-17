@@ -2,7 +2,7 @@
 
 use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, Rems, Styled, hsla, point, px, rems, rgb};
 
-pub const FONT: &str = "Inter";
+pub const FONT: &str = "Schibsted Grotesk";
 pub const CODE_FONT: &str = "JetBrains Mono";
 /// The text size setting that shows the sizes below as they are.
 pub const NORMAL_TEXT_SIZE: f32 = 14.0;
