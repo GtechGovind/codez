@@ -1,5 +1,9 @@
 //! What differs per operating system: what GPUI does not offer, and what things are called.
 
+#[cfg(target_os = "macos")]
+pub mod login_path;
+#[cfg(target_os = "macos")]
+pub mod mac_menu;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -10,7 +14,7 @@ pub use unix::utc_offset_s;
 #[cfg(windows)]
 pub use windows::utc_offset_s;
 
-const IS_MAC: bool = cfg!(target_os = "macos");
+pub const IS_MAC: bool = cfg!(target_os = "macos");
 
 /// The key of most shortcuts, as the user reads it. GPUI calls it `secondary`.
 pub const MAIN_KEY: &str = if IS_MAC { "⌘" } else { "Ctrl" };

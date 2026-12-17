@@ -1,8 +1,8 @@
 use std::rc::Rc;
 
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement, SharedString,
-    Stateful, Window, div, prelude::*, px, transparent_black, white,
+    AnyElement, App, ClickEvent, Div, ElementId, FocusHandle, FontWeight, IntoElement, MouseButton,
+    MouseDownEvent, SharedString, Stateful, Window, div, prelude::*, px, transparent_black, white,
 };
 
 use super::{IconName, icon};
@@ -138,10 +138,17 @@ impl RenderOnce for Button {
                     .cursor_pointer()
                     .hover(move |button| button.bg(hovered))
                     .active(move |button| button.bg(pressed))
+                    .on_mouse_down(MouseButton::Left, take_press)
                     .on_click(move |event, window, cx| on_click(event, window, cx)),
                 None => button,
             })
     }
+}
+
+/// For what can be clicked near the top of the window: a press on it does not move the window, and a
+/// double click does not zoom it. See [`crate::title_bar::drag_area`].
+pub fn take_press(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
+    window.prevent_default();
 }
 
 /// A button with only an icon. Add `on_click` and a tooltip to it.
@@ -157,5 +164,6 @@ pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> State
         .rounded(radius::ROW)
         .cursor_pointer()
         .hover(move |button| button.bg(hovered))
+        .on_mouse_down(MouseButton::Left, take_press)
         .child(icon(name, 16.0, colors(cx).ink))
 }

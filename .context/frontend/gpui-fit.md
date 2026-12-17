@@ -31,6 +31,9 @@ beside GPUI.
 | Inter and JetBrains Mono | Embed the fonts with the text system | Exact |
 | Coral logo, gradient settings icons | `svg()` plus `linear_gradient` backgrounds | Exact |
 | Sidebar: folders, sessions, status dots, cost card with bars | Flex rows, plain `div` bars | Exact |
+| Title bar on Windows | GPUI Kit `TitleBar` in the colour of the shell | **Close**: a strip above the sheet |
+| No title bar on a Mac | A transparent title bar, `traffic_light_position`, and our own drag area behind the page (`start_window_move`, `titlebar_double_click`) | Exact, plus the room for the window buttons |
+| Menus of a Mac app | `cx.set_menus`. GPUI has no standard About panel | **Close**: About is a system alert |
 | Composer: multi-line input, pills, round Send | GPUI Kit `Input` (multi-line), buttons | Exact |
 | Streaming text with Markdown and code | GPUI Kit Markdown, updated on each text event | Exact |
 | "Ran …" command rows, collapsed groups | Flex rows that expand on click | Exact |
@@ -71,9 +74,20 @@ scale or rotate on a `div`**. SVGs can be rotated and scaled with `with_transfor
 | Loading skeleton shimmer | Animate a gradient's stop positions | Exact |
 | Reduced motion | Read the Windows "Show animations" setting; use 120 ms fades | **Extra** (`windows` crate) |
 
+## Coming to the front on a Mac
+
+`cx.open_window` makes the window later, in a task. GPUI then calls `makeKeyAndOrderFront`, which makes it
+the key window only within Codez. An app started from a terminal is not the active app, so its window
+stayed behind. `workspace::come_to_front` waits for the window, then calls `cx.activate(true)`
+(`activateIgnoringOtherApps`) and `window.activate_window()` (`makeKeyAndOrderFront` again). By then GPUI
+has made it a regular app with a Dock icon, which it does before it calls our code. From the Finder, macOS
+activates the app by itself.
+
 ## Risks to check in the first story
 
 1. GPUI Kit pins its own GPUI version. Use that version, not the newest `gpui` on crates.io.
 2. GPUI moves fast and has few docs. Copy patterns from GPUI Kit's examples and from Zed's code.
-3. The backend's events arrive on a channel. They must reach the window through GPUI's executor
+3. An element gets a press also if a button in front of it took the press. So what can be clicked near the
+   top of the window must call `ui::take_press`, else a drag on it moves the window on a Mac.
+4. The backend's events arrive on a channel. They must reach the window through GPUI's executor
    (`cx.spawn`), never by blocking the UI thread.

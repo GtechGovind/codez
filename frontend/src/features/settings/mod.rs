@@ -29,6 +29,7 @@ use crate::{
     app::{AppState, Route},
     models::{MAIN_PROVIDERS, MODELS, OTHER_PROVIDERS, label},
     theme::{TextStyles, colors, radius},
+    title_bar::WindowTop,
     ui,
     workspace::{COMPACT_WIDTH, sheet},
 };
@@ -342,6 +343,7 @@ fn text_field(input: &Entity<InputState>) -> Input {
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_compact = window.viewport_size().width < px(COMPACT_WIDTH);
+        let top = WindowTop::of(window);
         let pages = self.search.pages();
         let is_adding = self.new_key.read(cx).is_open;
         div()
@@ -350,10 +352,11 @@ impl Render for SettingsView {
             .size_full()
             .gap(px(8.0))
             .px(px(8.0))
+            .pt(top.sheet_gap())
             .pb(px(8.0))
             .map(|screen| match is_compact {
-                true => screen.flex_col().child(self.compact_nav(cx)),
-                false => screen.child(self.nav(&pages, cx)),
+                true => screen.flex_col().child(self.compact_nav(top, cx)),
+                false => screen.child(self.nav(&pages, top, cx)),
             })
             .child(self.pages(&pages, cx))
             .when(is_adding, |screen| screen.child(self.add_provider_sheet(cx)))

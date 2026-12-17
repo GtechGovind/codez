@@ -1,7 +1,8 @@
 use std::rc::Rc;
 
-use gpui_kit::{App, ElementId, FontWeight, SharedString, Window, div, prelude::*, px};
+use gpui_kit::{App, ElementId, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 
+use super::take_press;
 use crate::theme::{TextStyles, colors, radius, tokens::low_shadow};
 
 /// A few choices side by side, one of them selected.
@@ -28,6 +29,7 @@ pub fn segmented(
             .text_caption()
             .whitespace_nowrap()
             .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, take_press)
             .on_click(move |_, window, cx| on_select(index, window, cx))
             .child(label);
         match index == selected {

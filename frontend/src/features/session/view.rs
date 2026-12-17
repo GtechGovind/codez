@@ -29,6 +29,7 @@ use crate::{
         TextStyles, colors,
         tokens::{scaled, text_size},
     },
+    title_bar,
     ui::{self, IconName, round_button},
 };
 
@@ -164,7 +165,7 @@ impl SessionPage {
         cx.notify();
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
         let title = app.session().map(|session| session.info.title.clone());
         let folder = app.folder().map(|folder| {
@@ -188,6 +189,7 @@ impl SessionPage {
             })
             .tooltip(|window, cx| Tooltip::new("Rename, pin, archive and more").build(window, cx))
         });
+        let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
         let title = div()
             .min_w_0()
             .truncate()
@@ -200,7 +202,9 @@ impl SessionPage {
             .items_center()
             .gap(px(10.0))
             .h(px(56.0))
-            .pl(px(20.0))
+            .pl(px(20.0) + inset)
+            // In line with the window buttons beside it.
+            .when(inset > px(0.0), |header| header.pb(px(12.0)))
             .pr(px(16.0))
             .child(title)
             // The folder gives way before the title.
@@ -302,14 +306,14 @@ fn reply(markdown: &Entity<TextViewState>) -> Div {
 }
 
 impl Render for SessionPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_session(cx);
         let composer = div().w_full().max_w(px(WIDTH)).child(self.composer.clone());
         div()
             .flex()
             .flex_col()
             .size_full()
-            .child(self.header(cx))
+            .child(self.header(window, cx))
             .child(self.messages(cx))
             .child(div().flex().flex_none().justify_center().px(px(16.0)).pt(px(8.0)).child(composer))
     }

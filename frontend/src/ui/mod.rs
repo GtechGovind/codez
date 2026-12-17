@@ -12,7 +12,7 @@ mod skeleton;
 mod toast;
 
 pub use badge::{count, dot, later_badge, working_dot};
-pub use button::{Button, ButtonStyle, round_button};
+pub use button::{Button, ButtonStyle, round_button, take_press};
 pub use coming_soon::coming_soon;
 pub use context_ring::{Part, context_bar, context_ring};
 pub use grouped_list::{group, row, row_text};

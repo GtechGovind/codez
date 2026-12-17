@@ -3,7 +3,7 @@
 
 use std::rc::Rc;
 
-use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, Menu, MenuItem, actions};
+use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 
 use crate::platform::MAIN_KEY;
 
@@ -28,6 +28,7 @@ pub enum UserAction {
 #[action(namespace = codez, no_json)]
 pub struct Run(pub UserAction);
 
+// On a Mac it is in the menu, see `platform::mac_menu`.
 actions!(codez, [Quit]);
 
 pub struct Shortcut {
@@ -81,10 +82,4 @@ pub fn bind_keys(cx: &mut App) {
         }
     }
     cx.bind_keys(bindings);
-}
-
-/// A Mac app quits with Cmd Q, from the menu at the top of the screen.
-pub fn add_mac_menu(cx: &mut App) {
-    cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
-    cx.set_menus([Menu::new("Codez").items([MenuItem::action("Quit Codez", Quit)])]);
 }

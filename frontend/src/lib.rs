@@ -16,5 +16,6 @@ pub mod paths;
 pub mod platform;
 pub mod preferences;
 pub mod theme;
+pub mod title_bar;
 pub mod ui;
 pub mod workspace;
