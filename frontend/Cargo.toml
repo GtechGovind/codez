@@ -56,7 +56,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemServices", "Win32_System_Time"] }
+windows-sys = { version = "0.101", features = ["Win32_System_SystemServices", "Win32_System_Time"] }
 
 # Puts the icon into the Windows program.
 [target.'cfg(windows)'.build-dependencies]
