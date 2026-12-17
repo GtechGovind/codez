@@ -33,7 +33,7 @@ Codez/
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
    │  ├─ fonts/               Inter, JetBrains Mono
-   │  └─ icons/               logo.svg, plus Lucide from GPUI Kit; the icon of the Mac app
+   │  └─ icons/               the icon of the Mac app; the other icons are drawn in ui/icon.rs
    ├─ src/
    │  ├─ main.rs              start tokio, start GPUI, load fonts and theme, open the window
    │  ├─ lib.rs               list of modules, so that the tests can use them
@@ -56,12 +56,17 @@ Codez/
    │  ├─ ui/                  our look, no app logic, reused everywhere
    │  │  ├─ button.rs         primary, secondary, pill, icon, round Send/Stop
    │  │  ├─ badge.rs          status dot, count
+   │  │  ├─ bubble.rs         the open session, which grows out of the sheet
    │  │  ├─ context_ring.rs   ring and bar
    │  │  ├─ grouped_list.rs   Apple-style grouped rows for settings
-   │  │  ├─ icon.rs
+   │  │  ├─ icon.rs           every icon of the design
+   │  │  ├─ letter_tile.rs    the coloured letter of a folder
    │  │  ├─ menu_button.rs    the … button, which says where its menu goes
    │  │  ├─ segmented.rs
    │  │  ├─ skeleton.rs
+   │  │  ├─ slider.rs         the effort slider
+   │  │  ├─ table.rs          rows with columns, for usage and prices
+   │  │  ├─ title.rs          large titles, whose letters stand closer
    │  │  └─ toast.rs
    │  ├─ workspace.rs         the window layout: sidebar | sheet | output pane; compact     F1
    │  ├─ title_bar.rs         the top of the window on a Mac: room for its buttons, dragging F1
@@ -71,7 +76,7 @@ Codez/
    │  │  ├─ session_menu/     the menu of a session, and the question before deleting it   F15
    │  │  ├─ session/          the heart of the app                                         F4, F6, F7
    │  │  │  ├─ state.rs       SessionState::apply(&Event): text, commands, ending, usage
-   │  │  │  ├─ home.rs        Home: the heading, the folder, the three cards
+   │  │  │  ├─ home.rs        Home: the heading, the folder tabs, the three cards
    │  │  │  ├─ view.rs        header and message list (virtual)
    │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
    │  │  │  ├─ message.rs     your messages and the replies
@@ -81,9 +86,10 @@ Codez/
    │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
    │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
    │  │  │  ├─ follow_ups.rs, recall.rs   what to send next, earlier messages
+   │  │  │  ├─ hints.rs       the short line about a command
    │  │  │  ├─ plain_words.rs, shell.rs   what a command did, read from the command
    │  │  │  └─ context/       ring, details popover, warning
-   │  │  ├─ output/           output pane and All commands                                 F5
+   │  │  ├─ output/           the side panel: state.rs (the terminal), text.rs, files.rs   F5
    │  │  ├─ model_picker/                                                                  F8
    │  │  ├─ transcript/       for reading: list, search, filters. The file is edited in an editor   F9
    │  │  ├─ palette/          Ctrl K                                                       F10

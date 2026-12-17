@@ -6,7 +6,10 @@ use gpui_kit::{AnimationExt, Context, Div, MouseButton, black, div, prelude::*, 
 use super::SessionMenu;
 use crate::{
     actions::{Run, UserAction},
-    theme::{TextStyles, colors, motion, radius, tokens::high_shadow},
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{high_shadow, scaled},
+    },
     ui::{Button, ButtonStyle},
 };
 
@@ -31,14 +34,14 @@ impl SessionMenu {
             .relative()
             .flex()
             .flex_col()
-            .gap(px(8.0))
-            .w(px(424.0))
+            .gap(px(10.0))
+            .w(px(382.0))
             .max_w_full()
             .p(px(22.0))
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .text_color(colors.ink)
             .shadow(high_shadow())
             .occlude()
@@ -50,9 +53,15 @@ impl SessionMenu {
                     menu.close(cx);
                 }
             }))
-            .child(div().text_heading().line_clamp(2).child(format!("Delete \"{title}\"?")))
-            .child(div().text_ui().child(text))
-            .child(div().flex().justify_end().gap(px(8.0)).pt(px(10.0)).child(cancel).child(delete))
+            .child(
+                div()
+                    .text_heading()
+                    .line_height(scaled(21.0))
+                    .line_clamp(2)
+                    .child(format!("Delete \"{title}\"?")),
+            )
+            .child(div().text_body().line_height(scaled(21.0)).text_color(colors.soft).child(text))
+            .child(div().flex().justify_end().gap(px(8.0)).pt(px(8.0)).child(cancel).child(delete))
             .with_animation("delete-dialog", motion::standard(), |card, t| {
                 card.opacity(t).top(px(4.0 * (1.0 - t)))
             });
@@ -62,7 +71,7 @@ impl SessionMenu {
             .justify_center()
             .size_full()
             .p(px(16.0))
-            .bg(black().opacity(0.26))
+            .bg(black().opacity(0.28))
             .child(card)
     }
 }

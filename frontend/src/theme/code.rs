@@ -14,7 +14,7 @@ use serde_json::json;
 
 use super::Colors;
 
-type Highlights = Vec<(Range<usize>, HighlightStyle)>;
+pub type Highlights = Vec<(Range<usize>, HighlightStyle)>;
 
 /// Colours every code block in the app. Call it after each change of the theme.
 pub fn install(colors: &Colors, is_dark: bool, cx: &mut App) {
@@ -30,6 +30,11 @@ pub fn install(colors: &Colors, is_dark: bool, cx: &mut App) {
             }
         })
         .install(cx);
+}
+
+/// The colours of a file. `language` is the ending of its name.
+pub fn highlights(language: &str, code: &str, colors: &Colors, is_dark: bool) -> Highlights {
+    syntax_highlights(language, code, &syntax_theme(colors, is_dark))
 }
 
 /// GPUI Kit takes these colours only in the form of a theme file.

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::{
     app::{folder_name, group_by_folder},
-    theme::{TextStyles, colors, radius, tokens::scaled},
+    theme::{TextStyles, colors, tokens::scaled},
     ui::{self, Button, ButtonStyle, IconName},
 };
 
@@ -59,21 +59,20 @@ impl Onboarding {
             .rounded(px(12.0))
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
-            .child(ui::icon(IconName::Folder, 18.0, colors.ink));
+            .bg(colors.card)
+            .child(ui::icon(IconName::Folder, 20.0, colors.ink));
         let words = div()
             .flex_1()
             .min_w_0()
-            .child(div().text_size(scaled(15.5)).font_weight(FontWeight::SEMIBOLD).truncate().child(name))
+            .child(div().text_body().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
             .child(div().text_code().text_color(colors.secondary).truncate().child(detail));
         div()
             .flex()
             .items_center()
             .gap(px(14.0))
             .mt(px(24.0))
-            .min_h(px(90.0))
-            .px(px(21.0))
-            .rounded(radius::GROUP)
+            .p(px(22.0))
+            .rounded(px(16.0))
             .border_1()
             .border_dashed()
             .border_color(colors.off)
@@ -131,7 +130,7 @@ impl Onboarding {
             .cursor_pointer()
             .on_click(choose)
             .child(text)
-            .child(div().text_caption().text_color(colors.secondary).child(note))
+            .child(div().text_size(scaled(12.0)).text_color(colors.secondary).child(note))
     }
 
     fn browse(&self, cx: &mut Context<Self>) {

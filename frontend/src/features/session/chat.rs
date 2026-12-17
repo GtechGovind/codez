@@ -1,7 +1,7 @@
 //! What the window keeps of one session while the app runs: its rows, its parsed texts, and the place
 //! where the user reads. So a session looks the same when the user comes back to it.
 
-use std::{cell::RefCell, collections::HashSet, mem, rc::Rc};
+use std::{cell::RefCell, mem, rc::Rc};
 
 use gpui_kit::{
     Context, Entity, FollowMode, ListAlignment, ListState, component::text::TextViewState, prelude::*, px,
@@ -10,7 +10,7 @@ use gpui_kit::{
 use super::{
     message,
     state::{Ending, Entry, Row, SessionState},
-    view::{Fold, SessionPage},
+    view::SessionPage,
 };
 
 /// Rows this far outside the screen are measured already, so that scrolling is smooth.
@@ -32,7 +32,8 @@ pub struct Chat {
     /// The rows the list knows.
     pub rows: Vec<Row>,
     texts: Texts,
-    pub open: HashSet<Fold>,
+    /// The first entry of the commands that the user clicked, to see them in the side panel.
+    pub shown: Option<usize>,
     is_working: bool,
     /// The entry of an ending that happened while the user was looking.
     pub new_ending: Option<usize>,
@@ -100,7 +101,7 @@ impl Chat {
             list: empty_list(&texts),
             rows: Vec::new(),
             texts,
-            open: HashSet::new(),
+            shown: None,
             is_working: false,
             new_ending: None,
             seen: Progress::default(),
@@ -152,7 +153,10 @@ impl Chat {
         }
         match (mem::replace(&mut self.is_working, is_working), is_working) {
             // The user sent a message and wants to see the answer, also after scrolling up.
-            (false, true) => self.go_to_end(),
+            (false, true) => {
+                self.shown = None;
+                self.go_to_end();
+            }
             (true, false) if was_shown => self.new_ending = last_entry,
             _ => {}
         }

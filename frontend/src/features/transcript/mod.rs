@@ -169,7 +169,7 @@ impl TranscriptView {
             true => "Codez is working. New messages show here when it is done",
             false => "The AI sees exactly this on its next turn. Changes you save in the file show here.",
         };
-        let close = ui::round_button("close-transcript", IconName::X, cx)
+        let close = ui::round_button("close-transcript", IconName::Close, cx)
             .tooltip(|window, cx| Tooltip::new("Back to the session (Esc)").build(window, cx))
             .on_click(cx.listener(|view, _: &ClickEvent, _, cx| {
                 view.app.update(cx, |app, cx| app.show(Route::Session, cx));
@@ -188,7 +188,7 @@ impl TranscriptView {
             .items_center()
             .gap(px(12.0))
             .min_h(px(60.0))
-            .px(px(16.0))
+            .pr(px(14.0))
             .pl(px(20.0) + inset)
             .border_b_1()
             .border_color(colors(cx).line)
@@ -210,7 +210,7 @@ impl TranscriptView {
             .flex_1()
             .min_w(px(200.0))
             .items_center()
-            .h(px(34.0))
+            .h(px(33.0))
             .pl(px(12.0))
             .rounded(radius::PILL)
             .bg(colors(cx).fill)
@@ -276,12 +276,17 @@ impl TranscriptView {
             Speaker::Codez => "Codez",
             Speaker::Command => "Command",
         };
-        let speaker = caption(speaker, cx).flex_none().w(px(74.0)).font_weight(FontWeight::MEDIUM);
+        let speaker = caption(speaker, cx)
+            .flex_none()
+            .text_size(scaled(13.0))
+            .line_height(scaled(22.0))
+            .w(px(72.0))
+            .font_weight(FontWeight::MEDIUM);
         div()
             .id(("message", index))
             .flex()
             .items_start()
-            .gap(px(12.0))
+            .gap(px(14.0))
             .p(px(14.0))
             .bg(colors(cx).group)
             .cursor_pointer()
@@ -303,7 +308,9 @@ fn text_of(item: &Item, is_expanded: bool, cx: &App) -> Div {
     let output = item.output.as_ref().filter(|_| is_expanded).map(|output| {
         div().mt(px(8.0)).text_code().text_color(colors(cx).secondary).child(output.text.clone())
     });
-    text.child(body(&item.text, is_expanded).text_code()).child(caption(summary, cx)).children(output)
+    text.child(body(&item.text, is_expanded).text_code().text_size(scaled(13.0)).line_height(scaled(20.0)))
+        .child(caption(summary, cx))
+        .children(output)
 }
 
 /// The whole text, or its first two lines.

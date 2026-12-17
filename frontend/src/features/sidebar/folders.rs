@@ -27,6 +27,20 @@ pub fn group_by_folder(sessions: &[SessionInfo]) -> Vec<FolderGroup<'_>> {
     groups
 }
 
+/// Every folder, the one with the oldest session first. A new folder does not change the place of the
+/// others, so the place gives each folder its colour.
+pub fn folders_by_age(sessions: &[SessionInfo]) -> Vec<&Path> {
+    let mut by_age: Vec<&SessionInfo> = sessions.iter().collect();
+    by_age.sort_by_key(|session| session.created_at);
+    let mut folders: Vec<&Path> = Vec::new();
+    for session in by_age {
+        if !folders.contains(&session.folder.as_path()) {
+            folders.push(&session.folder);
+        }
+    }
+    folders
+}
+
 /// The sessions that were put away, the last used first.
 pub fn archived(sessions: &[SessionInfo]) -> Vec<&SessionInfo> {
     sessions.iter().filter(|session| session.is_archived).collect()

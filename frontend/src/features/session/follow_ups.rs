@@ -78,11 +78,11 @@ fn went_well(command: &Command) -> bool {
     matches!(command.result, Some(CommandResult::Exit { code: 0, .. })) && !command.output.contains("FAILED")
 }
 
-fn runs_tests(command: &str) -> bool {
+pub fn runs_tests(command: &str) -> bool {
     TEST_RUNNERS.iter().any(|runner| command.contains(runner))
 }
 
-fn commits(command: &str) -> bool {
+pub fn commits(command: &str) -> bool {
     command.contains("git commit")
 }
 

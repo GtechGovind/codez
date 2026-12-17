@@ -4,8 +4,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, IntoElement, MouseButton, Pixels, TitlebarOptions, Window, WindowOptions, component::TitleBar, div,
-    point, prelude::*, px,
+    App, IntoElement, MouseButton, Pixels, Point, TitlebarOptions, Window, WindowOptions,
+    component::TitleBar, div, point, prelude::*, px,
 };
 
 use crate::{
@@ -14,10 +14,14 @@ use crate::{
     workspace::{COMPACT_WIDTH, GAP},
 };
 
-/// The middle of the window buttons and of the menu button, from the top of the window.
-const MIDDLE: f32 = 30.0;
+/// The middle of the header of a page, from the top of the window. The menu button stands there.
+const MIDDLE: f32 = GAP + HEADER_HEIGHT / 2.0;
+/// The middle of the window buttons above a sidebar. Without one, they stand beside the header.
+const MIDDLE_ABOVE_SIDEBAR: f32 = 26.0;
 const BUTTON_HEIGHT: f32 = 14.0;
-const BUTTONS_LEFT: f32 = 20.0;
+const BUTTONS_LEFT: f32 = 22.0;
+/// The header of a session, and the top of the side panel beside it.
+pub const HEADER_HEIGHT: f32 = 48.0;
 /// Where a text or a button can start beside the window buttons.
 const BUTTONS_END: f32 = 90.0;
 pub const MENU_SIZE: f32 = 28.0;
@@ -51,8 +55,8 @@ impl WindowTop {
     pub fn sidebar_gap(self) -> Pixels {
         px(match self {
             Self::Bar => 0.0,
-            Self::Buttons => 42.0,
-            Self::Nothing => 13.0,
+            Self::Buttons => 38.0,
+            Self::Nothing => 10.0,
         })
     }
 
@@ -91,11 +95,22 @@ pub fn is_compact(window: &Window) -> bool {
     window.viewport_size().width < px(COMPACT_WIDTH)
 }
 
+/// Moves the window buttons to their place above the sidebar, or beside the header of the page.
+pub fn place_buttons(has_sidebar: bool, window: &Window) {
+    if WindowTop::of(window) == WindowTop::Buttons {
+        window.set_traffic_light_position(buttons_place(has_sidebar));
+    }
+}
+
+fn buttons_place(has_sidebar: bool) -> Point<Pixels> {
+    let middle = if has_sidebar { MIDDLE_ABOVE_SIDEBAR } else { MIDDLE };
+    point(px(BUTTONS_LEFT), px(middle - BUTTON_HEIGHT / 2.0))
+}
+
 pub fn window_options() -> WindowOptions {
-    let buttons = point(px(BUTTONS_LEFT), px(MIDDLE - BUTTON_HEIGHT / 2.0));
     WindowOptions {
         titlebar: Some(TitlebarOptions {
-            traffic_light_position: Some(buttons),
+            traffic_light_position: Some(buttons_place(true)),
             ..TitleBar::title_bar_options()
         }),
         ..TitleBar::window_options()
@@ -107,7 +122,7 @@ pub fn window_options() -> WindowOptions {
 /// [`crate::ui::take_press`].
 pub fn drag_area(route: Route, window: &mut Window, cx: &mut App) -> impl IntoElement + use<> {
     // The rows of the settings scroll up to the top, and they have controls. Elsewhere it is the header.
-    let height = if route == Route::Settings { 36.0 } else { 64.0 };
+    let height = if route == Route::Settings { 36.0 } else { GAP + HEADER_HEIGHT };
     let clicks: Rc<Cell<usize>> = window.use_state(cx, |_, _| Rc::new(Cell::new(0))).read(cx).clone();
     let (moved, released, left) = (clicks.clone(), clicks.clone(), clicks.clone());
     div()

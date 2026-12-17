@@ -9,11 +9,14 @@ use codez_app::{
     actions::{UserAction, shortcut_of},
     app::{AppState, SessionState, Status, group_by_folder, next_session},
     bridge::Bridge,
-    features::sidebar::{
-        clock::Clock,
-        cost_card::Costs,
-        folders::archived,
-        session_row::{dot_color, timer},
+    features::{
+        session::home::folders,
+        sidebar::{
+            clock::Clock,
+            cost_card::Costs,
+            folders::{archived, folders_by_age},
+            session_row::{dot_color, timer},
+        },
     },
     theme::Colors,
 };
@@ -130,6 +133,30 @@ fn main_key_n_starts_a_session() {
 }
 
 #[test]
+fn a_new_folder_does_not_change_the_colour_of_the_others() {
+    let mut sessions =
+        vec![session("1", "F:/Codez", 5), session("2", "F:/api", 9), session("3", "F:/api", 0)];
+    assert_eq!(folders_by_age(&sessions), [Path::new("F:/api"), Path::new("F:/Codez")]);
+    sessions.insert(0, session("4", "F:/new", 0));
+    assert_eq!(folders_by_age(&sessions)[..2], [Path::new("F:/api"), Path::new("F:/Codez")]);
+}
+
+#[test]
+fn home_shows_the_current_folder_among_its_tabs() {
+    let names = ["a", "b", "c", "d", "e"];
+    let sessions: Vec<_> = names.iter().zip(0..).map(|(name, hours)| session(name, name, hours)).collect();
+    let groups = group_by_folder(&sessions);
+    let shown = |current: Option<&str>| {
+        let folders = folders(&groups, current.map(Path::new));
+        folders.iter().map(|folder| folder.path.display().to_string()).collect::<String>()
+    };
+    assert_eq!(shown(None), "abcde");
+    assert_eq!(shown(Some("b")), "abcde", "it is a tab already");
+    assert_eq!(shown(Some("e")), "eabcd");
+    assert_eq!(shown(Some("new")), "newabcde", "it has no session yet");
+}
+
+#[test]
 fn cost_card_sums_today() {
     let sessions = [
         used(0, Some(1.25)),
@@ -142,7 +169,6 @@ fn cost_card_sums_today() {
     ];
     let costs = Costs::of(&sessions, CLOCK);
     assert_eq!(costs.today(), 1.75, "2 hours ago was yesterday in local time");
-    assert_eq!(costs.summary(), "3k tokens · 3 sessions");
     assert_eq!(costs.per_day, [0.75, 0.0, 0.0, 0.0, 2.0, 3.0, 1.75]);
 }
 

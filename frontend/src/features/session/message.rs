@@ -72,9 +72,11 @@ pub fn user_bubble(text: &Entity<TextViewState>, cx: &App) -> Div {
 pub fn reply(text: &Entity<TextViewState>) -> Div {
     // With more padding, a full stop behind the code looks like it stands alone.
     let padding = px(2.0);
+    let code = StyleRefinement::default().text_size(scaled(13.0)).line_height(scaled(20.0));
     let text = TextView::new(text)
         .selectable(true)
         .stream_fade(true)
+        .style(TextViewStyle::default().code_block(code))
         .inline_code_style(StyleRefinement::default().px(padding).rounded(px(4.0)))
         .code_block_actions(|block, _, _| CodeActions::of(block));
     div().group(REPLY).w_full().text_reading().child(text)

@@ -1,9 +1,6 @@
 //! How a task ended: the green pill, the red card, or the stopped row.
 
-use gpui_kit::{
-    AnimationExt, AnyElement, ClickEvent, ClipboardItem, Context, Div, FontWeight,
-    component::tooltip::Tooltip, div, prelude::*, px,
-};
+use gpui_kit::{AnimationExt, AnyElement, ClickEvent, Context, Div, FontWeight, div, prelude::*, px};
 
 use super::{
     check::drawn_check,
@@ -14,8 +11,8 @@ use super::{
 use crate::{
     app::{AppState, Overlay, Route},
     models,
-    theme::{colors, motion, radius, tokens::scaled},
-    ui::{Button, ButtonStyle, IconName, icon, round_button},
+    theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    ui::{Button, ButtonStyle, IconName, icon},
 };
 
 pub fn ending_row(
@@ -43,24 +40,26 @@ fn done_pill(page: &SessionPage, entry: usize, summary: String, cx: &mut Context
         true => drawn_check(("done-check", entry), 14.0, colors.done, motion::payoff()).into_any_element(),
         false => icon(IconName::Check, 14.0, colors.done).into_any_element(),
     };
-    let copy = round_button(("copy", entry), IconName::Copy, cx)
-        .size(px(28.0))
-        .rounded_full()
-        .tooltip(|window, cx| Tooltip::new("Copy the reply").build(window, cx))
-        .on_click(cx.listener(move |page, _, _, cx| copy_reply(page, entry, cx)));
     let pill = div()
         .relative()
         .flex()
         .items_center()
-        .h(px(38.0))
-        .pl(px(11.0))
-        .pr(px(5.0))
+        .gap(px(9.0))
+        .h(px(34.0))
+        .pl(px(12.0))
+        .pr(px(15.0))
         .rounded(radius::PILL)
         .bg(colors.done_fill)
         .child(check)
-        .child(div().ml(px(8.0)).font_weight(FontWeight::SEMIBOLD).child("Done"))
-        .child(div().ml(px(4.0)).mr(px(10.0)).text_color(colors.done_text).child(summary))
-        .child(copy);
+        .text_body()
+        .text_color(colors.done_text)
+        .child(
+            div()
+                .flex()
+                .gap(px(4.0))
+                .child(div().font_weight(FontWeight::SEMIBOLD).text_color(colors.ink).child("Done"))
+                .child(summary),
+        );
     let row = div().flex().w_full();
     if !is_new {
         return row.child(pill).into_any_element();
@@ -69,13 +68,6 @@ fn done_pill(page: &SessionPage, entry: usize, summary: String, cx: &mut Context
         pill.opacity(t.min(1.0)).top(px(6.0 * (1.0 - t)))
     });
     row.child(pop).into_any_element()
-}
-
-fn copy_reply(page: &SessionPage, entry: usize, cx: &mut Context<SessionPage>) {
-    let session = page.app.read(cx).session();
-    let Some(reply) = session.and_then(|session| session.reply_before(entry)) else { return };
-    cx.write_to_clipboard(ClipboardItem::new_string(reply.to_owned()));
-    page.app.update(cx, |app, cx| app.toast_success("Copied", cx));
 }
 
 fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Context<SessionPage>) -> Div {
@@ -88,8 +80,8 @@ fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Contex
         .flex_col()
         .flex_1()
         .min_w_0()
-        .gap(px(4.0))
-        .text_size(scaled(14.0))
+        .text_body()
+        .line_height(scaled(22.0))
         .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
         .child(detail)
         .when(is_last, |text| text.child(ways_out(failure, cx)));
@@ -100,7 +92,7 @@ fn failed_card(page: &SessionPage, message: &str, is_last: bool, cx: &mut Contex
         .p(px(16.0))
         .rounded(radius::GROUP)
         .bg(colors.stop_fill)
-        .child(icon(IconName::CircleAlert, 18.0, colors.stop_text))
+        .child(div().pt(px(2.0)).child(icon(IconName::CircleAlert, 18.0, colors.stop_text)))
         .child(text)
 }
 
@@ -154,8 +146,8 @@ fn stopped_row(
         .py(px(10.0))
         .rounded(radius::GROUP)
         .bg(colors.group)
-        .child(div().flex_none().size(px(10.0)).rounded(px(2.0)).bg(colors.secondary))
-        .child(div().flex_1().min_w_0().text_size(scaled(14.0)).child(text))
+        .child(div().flex_none().size(px(10.0)).rounded(px(2.5)).bg(colors.secondary))
+        .child(div().flex_1().min_w_0().text_body().child(text))
         .when(is_last, |row| row.child(continue_button("Continue", ButtonStyle::Secondary, cx)))
 }
 

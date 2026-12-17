@@ -23,11 +23,11 @@ use crate::{
 
 /// A narrower window folds the sidebar away.
 pub const COMPACT_WIDTH: f32 = 900.0;
-const SIDEBAR_WIDTH: f32 = 254.0;
+pub const SIDEBAR_WIDTH: f32 = 255.0;
 pub const GAP: f32 = 8.0;
 /// The least width of a session and of the output pane beside it.
 const SESSION_WIDTH: f32 = 420.0;
-const OUTPUT_WIDTH: f32 = 250.0;
+const OUTPUT_WIDTH: f32 = 320.0;
 /// The output pane takes at most this much of the window.
 const OUTPUT_SHARE: f32 = 0.6;
 /// Inside the output pane, its edge can still be dragged.
@@ -275,31 +275,23 @@ impl Workspace {
             _ => self.session.clone().into_any_element(),
         };
         let output_width = self.output_width(place, window, app);
+        let is_usage = app.route == Route::Usage;
         let top = WindowTop::of(window);
 
         div()
             .relative()
+            // From the right to the left, so that the sidebar is drawn last: the bubble of the open chat
+            // lies on the border of the sheet.
             .flex()
+            .flex_row_reverse()
             .size_full()
             .gap(px(GAP))
             .px(px(GAP))
             .pt(top.sheet_gap())
             .pb(px(GAP))
-            .when(place == SidebarPlace::Beside, |screen| {
-                let sidebar = div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap());
-                screen.child(sidebar.child(self.sidebar.clone()))
-            })
-            .child(
-                sheet(cx)
-                    .flex_1()
-                    .when(app.route == Route::Usage && place != SidebarPlace::Beside, |sheet| {
-                        sheet.pt(top.scroll_gap())
-                    })
-                    .child(page),
-            )
             .when_some(output_width, |screen, width| {
                 let pane = div().relative().flex_none().h_full();
-                let pane = pane.child(sheet(cx).size_full().child(self.output.clone()));
+                let pane = pane.child(self.output.clone());
                 let pane = pane.child(self.output_edge(width, cx));
                 // The session makes room while the pane slides in.
                 screen.child(
@@ -307,6 +299,16 @@ impl Workspace {
                         pane.w(px(width * t))
                     }),
                 )
+            })
+            .child(
+                sheet(cx)
+                    .flex_1()
+                    .when(is_usage && place != SidebarPlace::Beside, |sheet| sheet.pt(top.scroll_gap()))
+                    .child(page),
+            )
+            .when(place == SidebarPlace::Beside, |screen| {
+                let sidebar = div().flex_none().w(px(SIDEBAR_WIDTH)).h_full().pt(top.sidebar_gap());
+                screen.child(sidebar.child(self.sidebar.clone()))
             })
             .when(place == SidebarPlace::Above, |screen| screen.child(self.sidebar_above(top, cx)))
             .into_any_element()
@@ -386,14 +388,14 @@ impl Workspace {
     }
 }
 
-/// A white page on the shell.
+/// A page on the shell.
 pub fn sheet(cx: &App) -> Div {
     div()
         .h_full()
         .min_w_0()
         .rounded(radius::GROUP)
         .border_1()
-        .border_color(colors(cx).line)
+        .border_color(colors(cx).sheet_edge)
         .bg(colors(cx).sheet)
         .overflow_hidden()
 }
@@ -402,6 +404,9 @@ impl Render for Workspace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let AppState { route, overlay, .. } = *self.app.read(cx);
         let top = WindowTop::of(window);
+        let has_sidebar = route == Route::Settings && !title_bar::is_compact(window)
+            || self.sidebar_place(window, cx) != SidebarPlace::Folded;
+        title_bar::place_buttons(has_sidebar, window);
         let screen = match route {
             Route::Onboarding => {
                 let gap = if title_bar::is_compact(window) { top.scroll_gap() } else { px(0.0) };

@@ -7,7 +7,7 @@
 ![Settings](../design/16-Settings.png)
 ![Settings, more](../design/17-SettingsMore.png)
 
-**GPUI:** GPUI Kit `Switch`, toggle group, `Select`, `Input`, `Table`; settings sidebar with gradient icon tiles.
+**GPUI:** GPUI Kit `Switch`, toggle group, `Select`, `Input`, `Table`; settings sidebar with flat icon tiles.
 
 **Backend:** `get_settings`, `save_settings` and keys (story 6).
 
@@ -16,7 +16,7 @@ export, auto-delete, logs and updates. Effort is chosen beside the model in a se
 
 ## Acceptance criteria
 
-- **AC1** Settings has a sidebar with search, the Codez card, and pages grouped as Models, Workspace and Codez.
+- **AC1** Settings has a sidebar with a way back, a search and the pages. A red dot on a page means that a key was rejected.
 - **AC2** Providers and keys: add, replace and test keys; a rejected key shows an inline fix. Ollama URL.
 - **AC3** Agent and commands: shell, command time limit and output limit, each number with its unit and with
   separators. The output limit is in KB (the file holds bytes) and says what it means for the AI and the

@@ -11,7 +11,7 @@
 
 ## Acceptance criteria
 
-- **AC1** A finished task ends with a small green pill: time, commands and cost, with a copy button.
+- **AC1** A finished task ends with a small green pill: time, commands and cost.
 - **AC2** An error ends with a red card that says what happened and offers Try again, Switch model or Open settings.
 - **AC3** A stopped task says when it was stopped and offers Continue.
 - **AC4** Up to three follow-up chips above the composer fit what the task did, such as "Run the tests" after a change or "Fix the failing test". They are chosen from what the commands did, without the AI, so they cost nothing. If nothing fits, there are none.
@@ -37,3 +37,5 @@
 Govind.
 
 **Result (17 Dec 2026, macOS):** TC5 and TC6 pass.
+
+**Change (17 Dec 2026, new design):** the pill has no copy button. A reply can be selected and copied.

@@ -64,9 +64,9 @@ impl StateView {
         let app = self.app.clone();
         let add_key = Button::new("add-key", "Add a key", ButtonStyle::Primary)
             .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Settings, cx)));
-        let tile = tile(IconName::Key, colors(cx).working_text, colors(cx).working_fill);
+        let tile = tile(IconName::Key, colors(cx).working, colors(cx).working_fill);
         let text = "Add a key for Claude, GPT or Gemini, or use Ollama for free on this computer.";
-        card(tile, "Connect a model to begin", text, vec![add_key.into_any_element()])
+        card(tile, "Connect a model to begin", text, vec![add_key.into_any_element()], cx)
     }
 
     fn ollama_down(&self, cx: &mut Context<Self>) -> Div {
@@ -83,9 +83,9 @@ impl StateView {
             Button::new("other-model", "Use another model", ButtonStyle::Link).on_click(move |_, _, cx| {
                 app.update(cx, |app, cx| app.toggle_overlay(Overlay::ModelPicker, cx));
             });
-        let tile = tile(IconName::SquareSquare, colors(cx).ink, colors(cx).fill);
+        let tile = tile(IconName::Server, colors(cx).ink, colors(cx).fill);
         let actions = vec![try_again.into_any_element(), other_model.into_any_element()];
-        card(tile, "Ollama isn't answering", ollama_text(), actions)
+        card(tile, "Ollama isn't answering", ollama_text(), actions, cx)
     }
 
     fn folder_gone(&self, folder: &Path, cx: &App) -> Div {
@@ -95,7 +95,7 @@ impl StateView {
         let tile = tile(IconName::FolderX, colors(cx).ink, colors(cx).fill);
         let text = "You can still read its sessions. To start a new one, choose a folder that is there.";
         let actions = vec![choose.into_any_element()];
-        card(tile, format!("{} is gone", folder.display()), text, actions)
+        card(tile, format!("{} is gone", folder.display()), text, actions, cx)
     }
 }
 
@@ -117,18 +117,25 @@ fn tile(icon: IconName, color: Hsla, background: Hsla) -> Div {
         .size(px(48.0))
         .rounded(radius::GROUP)
         .bg(background)
-        .child(ui::icon(icon, 20.0, color))
+        .child(ui::icon(icon, 22.0, color))
 }
 
 /// What happened, and the way on.
-fn card(tile: Div, title: impl Into<SharedString>, text: impl IntoElement, actions: Vec<AnyElement>) -> Div {
-    let title = div().mt(px(12.0)).max_w(px(480.0)).text_heading().text_center().child(title.into());
+fn card(
+    tile: Div,
+    title: impl Into<SharedString>,
+    text: impl IntoElement,
+    actions: Vec<AnyElement>,
+    cx: &App,
+) -> Div {
+    let title = div().mt(px(14.0)).max_w(px(480.0)).text_heading().text_center().child(title.into());
     let text = div()
-        .mt(px(8.0))
-        .max_w(px(300.0))
+        .mt(px(10.0))
+        .max_w(px(340.0))
         .text_size(scaled(14.0))
         .line_height(scaled(21.0))
         .text_center()
+        .text_color(colors(cx).soft)
         .child(text);
     div()
         .flex()
@@ -140,7 +147,16 @@ fn card(tile: Div, title: impl Into<SharedString>, text: impl IntoElement, actio
         .child(tile)
         .child(title)
         .child(text)
-        .child(div().flex().flex_col().items_center().gap(px(8.0)).mt(px(18.0)).children(actions))
+        .child(
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .justify_center()
+                .gap(px(12.0))
+                .mt(px(18.0))
+                .children(actions),
+        )
 }
 
 /// A message and its reply, in the places where the session shows them.

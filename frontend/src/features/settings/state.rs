@@ -27,10 +27,10 @@ pub enum Page {
 }
 
 /// The sidebar. The sheet has its own order: [`Page::ALL`].
-pub const GROUPS: [(&str, &[Page]); 3] = [
-    ("Models", &[Page::Providers, Page::Models, Page::Agent]),
-    ("Workspace", &[Page::Appearance, Page::Shortcuts]),
-    ("Codez", &[Page::Data, Page::About]),
+pub const GROUPS: [&[Page]; 3] = [
+    &[Page::Providers, Page::Models, Page::Agent],
+    &[Page::Appearance, Page::Shortcuts],
+    &[Page::Data, Page::About],
 ];
 
 impl Page {

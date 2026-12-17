@@ -123,7 +123,7 @@ fn on_home_the_model_and_effort_are_for_new_sessions(cx: &mut TestAppContext) {
         app.toggle_overlay(Overlay::Effort, cx);
         app.use_effort(Some(Effort::High), cx);
         assert_eq!(app.settings.model, "claude-opus-5-5-high");
-        assert_eq!(app.overlay, None, "a choice closes the menu");
+        assert_eq!(app.overlay, Some(Overlay::Effort), "the slider can still be moved");
         app.use_effort(None, cx);
         assert_eq!(app.model(), "claude-opus-5-5");
     });
@@ -132,8 +132,8 @@ fn on_home_the_model_and_effort_are_for_new_sessions(cx: &mut TestAppContext) {
 #[test]
 fn a_narrow_bar_leaves_out_whole_parts() {
     let fit = |width| Fit::of(width, 14.0);
-    assert_eq!(fit(680.0), Fit { note: true, effort_text: true, meter_text: true });
-    assert_eq!(fit(450.0), Fit { note: false, effort_text: false, meter_text: true });
-    assert_eq!(fit(360.0), Fit { note: false, effort_text: false, meter_text: false });
+    assert_eq!(fit(680.0), Fit { effort_text: true, meter_text: true });
+    assert_eq!(fit(430.0), Fit { effort_text: false, meter_text: true });
+    assert_eq!(fit(350.0), Fit { effort_text: false, meter_text: false });
     assert!(!Fit::of(500.0, 18.0).effort_text, "large text needs more room");
 }

@@ -7,6 +7,7 @@ mod session_actions;
 use std::{
     collections::{HashMap, HashSet},
     env,
+    ops::Range,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -58,8 +59,10 @@ pub enum AppEvent {
     /// Put this text in the composer, without sending it.
     FillComposer(String),
     FocusComposer,
-    /// Show the command at this place among the commands in the output pane.
-    ShowCommand(usize),
+    /// Show the commands at these places among the commands, in the side panel.
+    ShowCommands(Range<usize>),
+    /// Show this file in the side panel. The name is the one in the command.
+    ShowFile(String),
     /// Open the find bar over the chat.
     FindInSession,
 }
@@ -429,17 +432,28 @@ impl AppState {
         }
     }
 
-    /// Shows a command in the output pane, with every line it printed.
-    pub fn show_all_output(&mut self, command: usize, cx: &mut Context<Self>) {
+    /// Shows commands in the side panel, with all of their output.
+    pub fn show_commands(&mut self, commands: Range<usize>, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::ShowCommands(commands.clone()));
+        for command in commands {
+            self.load_full_output(command, cx);
+        }
+    }
+
+    pub fn show_file(&mut self, name: String, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::ShowFile(name));
+    }
+
+    fn open_side_panel(&mut self, cx: &mut Context<Self>) {
         if !self.preferences.output_pane_open {
             self.save_preferences(|preferences| preferences.output_pane_open = true, cx);
         }
-        cx.emit(AppEvent::ShowCommand(command));
-        self.load_full_output(command, cx);
     }
 
     /// Reads what is missing in the middle of a command's output, if something is.
-    pub fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
+    fn load_full_output(&mut self, command: usize, cx: &mut Context<Self>) {
         let Some(id) = self.current.clone() else { return };
         let shown = self.session().and_then(|session| session.commands().nth(command));
         let Some(output) = shown.filter(|shown| shown.cut().is_some()).map(|shown| shown.output.clone())
@@ -492,6 +506,11 @@ impl AppState {
     /// Changes the model of the session on screen, from the next message on. On Home it is the model for
     /// new sessions.
     pub fn use_model(&mut self, name: &str, cx: &mut Context<Self>) {
+        self.change_model(name, cx);
+        self.close_overlay(cx);
+    }
+
+    fn change_model(&mut self, name: &str, cx: &mut Context<Self>) {
         let name = name.trim();
         let changed = match self.current.clone() {
             Some(id) => self.bridge.backend().set_session_model(&id, name).map(|()| {
@@ -502,14 +521,14 @@ impl AppState {
         if let Err(error) = changed {
             self.toast(format!("{error:#}"), cx);
         }
-        self.close_overlay(cx);
+        cx.notify();
     }
 
     /// Changes how much the model thinks, for the same sessions as [`Self::use_model`]. `None` is the
-    /// provider's own default.
+    /// provider's own default. The menu stays open, because its slider can still be moved.
     pub fn use_effort(&mut self, effort: Option<Effort>, cx: &mut Context<Self>) {
         let name = models::with_effort(self.model(), effort);
-        self.use_model(&name, cx);
+        self.change_model(&name, cx);
     }
 
     /// The model for new sessions, from the settings page.

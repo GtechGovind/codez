@@ -11,7 +11,10 @@ use crate::{
     app::AppState,
     models::{self, ANTHROPIC, GEMINI, OLLAMA, OPENAI, Provider},
     platform::KEY_STORE,
-    theme::{TextStyles, colors, radius},
+    theme::{
+        TextStyles, colors, radius,
+        tokens::{CODE_FONT, scaled},
+    },
     ui::{self, IconName},
 };
 
@@ -48,7 +51,7 @@ impl Onboarding {
         let colors = colors(cx);
         let (background, border, text_color) = match is_found {
             true => (colors.done_fill, colors.done.opacity(0.35), colors.done_text),
-            false => (colors.sheet, colors.line, colors.secondary),
+            false => (colors.card, colors.line, colors.secondary),
         };
         let card = div()
             .id(provider.id)
@@ -57,18 +60,23 @@ impl Onboarding {
             .flex_1()
             .min_w_0()
             .justify_center()
-            .gap(px(2.0))
-            .min_h(px(66.0))
+            .gap(px(4.0))
             .rounded(radius::GROUP)
             .bg(background)
             .cursor_pointer()
             .on_click(choose)
-            .child(div().text_ui().font_weight(FontWeight::SEMIBOLD).child(provider.name))
-            .child(div().text_caption().text_color(text_color).child(text));
+            .child(
+                div()
+                    .text_body()
+                    .line_height(scaled(17.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(provider.name),
+            )
+            .child(div().text_caption().line_height(scaled(15.0)).text_color(text_color).child(text));
         // The wider border takes its pixel from the padding, so that the text stays in its place.
         match provider == self.state.provider {
-            true => card.border_2().px(px(13.0)).border_color(colors.ink),
-            false => card.border_1().px(px(14.0)).border_color(border),
+            true => card.border_2().p(px(13.0)).border_color(colors.ink),
+            false => card.border_1().p(px(14.0)).border_color(border),
         }
     }
 
@@ -99,10 +107,11 @@ impl Onboarding {
             .items_center()
             .h(px(42.0))
             .px(px(4.0))
-            .rounded(px(12.0))
+            .rounded(px(10.0))
             .border_1()
             .border_color(border)
-            .child(Input::new(&self.key).appearance(false));
+            .font_family(CODE_FONT)
+            .child(Input::new(&self.key).appearance(false).text_size(scaled(13.0)));
         div().child(label(format!("{} API key", provider.name))).child(field)
     }
 

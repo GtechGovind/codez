@@ -16,8 +16,8 @@ use codez_backend::{
     session::SessionStore,
 };
 use gpui_kit::{
-    Context, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, div,
-    point, prelude::*, px, size,
+    Context, Entity, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, Window, black,
+    div, point, prelude::*, px, size,
 };
 use serde_json::json;
 use tempfile::{TempDir, tempdir};
@@ -62,7 +62,11 @@ fn open<'a>(
 fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
     let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
     let (_, pane, cx) = open(&home, &tokio, cx);
-    assert_eq!(pane.read_with(cx, |pane, _| pane.text.line_count), LINES);
+    assert_eq!(
+        pane.read_with(cx, |pane, _| pane.terminal.line_count),
+        LINES + 2,
+        "with the folder and the command"
+    );
 
     let started = Instant::now();
     const FRAMES: u32 = 50;
@@ -78,8 +82,8 @@ fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
 struct Log(OutputText);
 
 impl Render for Log {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        div().w(px(300.0)).h(px(200.0)).child(self.0.element(cx))
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().w(px(300.0)).h(px(200.0)).child(self.0.element(black()))
     }
 }
 
@@ -113,6 +117,12 @@ fn live_output_follows_the_end_unless_the_user_scrolled_up(cx: &mut TestAppConte
     follow(110, cx);
     let after = hidden_below(&log, cx);
     assert!((after - hidden - 10.0 * line).abs() < 1.0, "what the user reads stays where it is");
+
+    log.update_in(cx, |log, window, cx| {
+        log.0.show("one\ntwo".into(), true, window, cx);
+        log.0.follow("one\n2\nthree".into(), window, cx);
+    });
+    assert_eq!(log.read_with(cx, |log, cx| log.0.shown(cx)), "one\n2\nthree", "a changed end is replaced");
 
     log.update_in(cx, |log, window, cx| log.0.show(lines(80), false, window, cx));
     assert!(hidden_below(&log, cx) > 1000.0, "a finished command shows its start");

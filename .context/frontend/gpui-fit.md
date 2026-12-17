@@ -14,7 +14,7 @@ details need a small change, and three Windows features need a small crate besid
 |---|---|
 | Window, layout, input, actions, key bindings | `gpui` (use the exact version GPUI Kit pins) |
 | Controls (input, select, switch, popover, dialog, table, tooltip, markdown) | GPUI Kit |
-| Icons | Lucide SVGs (bundled in GPUI Kit), plus our own logo SVG |
+| Icons | The SVG paths of the canvas |
 | Fonts | Inter and JetBrains Mono, embedded in the binary |
 | Backend | the `backend` crate: `Backend` and its event channel |
 | Windows extras | `windows` crate (taskbar progress, reduced-motion setting); toasts via GPUI Kit's SystemNotification page or a WinRT toast crate |
@@ -29,7 +29,7 @@ beside GPUI.
 | Warm shell, white rounded sheet, hairline borders, shadows | `div()` with `bg`, `rounded`, `border`, `shadow` (box shadows are built in) | Exact |
 | Colour tokens, light and dark, follow system | One `Theme` global with our tokens; window appearance tells us light or dark | Exact |
 | Inter and JetBrains Mono | Embed the fonts with the text system | Exact |
-| Coral logo, gradient settings icons | `svg()` plus `linear_gradient` backgrounds | Exact |
+| Coral logo, settings icons | `svg()` on flat tiles | Exact |
 | Sidebar: folders, sessions, status dots, cost card with bars | Flex rows, plain `div` bars | Exact |
 | Title bar on Windows | GPUI Kit `TitleBar` in the colour of the shell | **Close**: a strip above the sheet |
 | No title bar on a Mac | A transparent title bar, `traffic_light_position`, and our own drag area behind the page (`start_window_move`, `titlebar_double_click`) | Exact, plus the room for the window buttons |

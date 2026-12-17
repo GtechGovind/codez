@@ -44,3 +44,5 @@ by the composer. The older design images still show it.
 
 **Change (17 Dec 2026):** What does not work yet is hidden: "Trim", "Trim command output" and
 "Auto-summarize". In a narrow session only the ring shows, and the details have the numbers.
+
+**Change (17 Dec 2026, new design):** the ring is a full circle with the used part filled. The details use icons instead of text.

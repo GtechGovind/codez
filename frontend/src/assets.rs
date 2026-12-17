@@ -5,16 +5,16 @@ use std::borrow::Cow;
 use anyhow::Result;
 use gpui_kit::{App, AssetSource, SharedString, assets::AllAssets};
 
-pub const LOGO: &str = "codez/logo.svg";
+use crate::ui::IconName;
 
-/// Our own icons, plus every Lucide icon from GPUI Kit.
+/// Our own icons, plus those that GPUI Kit's controls use.
 pub struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
-        match path {
-            LOGO => Ok(Some(Cow::Borrowed(include_bytes!("../assets/icons/logo.svg")))),
-            _ => AllAssets.load(path),
+        match IconName::load(path) {
+            Some(icon) => Ok(Some(icon)),
+            None => AllAssets.load(path),
         }
     }
 

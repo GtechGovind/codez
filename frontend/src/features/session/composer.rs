@@ -19,11 +19,13 @@ use crate::{
     app::{AppEvent, AppState, Route, SessionState},
     theme::{
         TextStyles, colors, radius,
-        tokens::{low_shadow, scaled},
+        tokens::{TEXTAREA_PADDING, hex, low_shadow, ring, scaled, shadow, text_size, tile},
     },
 };
 
 const MOST_LINES: usize = 12;
+/// The height of a line on Home.
+const HOME_LINE: f32 = 24.0;
 
 pub struct Composer {
     pub(super) app: Entity<AppState>,
@@ -52,7 +54,7 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let placeholder = placeholder(app.read(cx), true);
+        let placeholder = placeholder(app.read(cx));
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, MOST_LINES)
@@ -78,7 +80,7 @@ impl Composer {
             model_picker,
             bar: Bounds::default(),
             // Until the bar is measured, right after it is drawn the first time.
-            fit: Fit { note: true, effort_text: true, meter_text: true },
+            fit: Fit { effort_text: true, meter_text: true },
         }
     }
 
@@ -145,7 +147,7 @@ impl Composer {
     }
 
     fn update_placeholder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let placeholder = placeholder(self.app.read(cx), self.fit.effort_text);
+        let placeholder = placeholder(self.app.read(cx));
         if placeholder != self.placeholder {
             self.placeholder = placeholder;
             self.input.update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
@@ -217,6 +219,7 @@ impl Composer {
                 .px(px(14.0))
                 .rounded(radius::PILL)
                 .bg(fill)
+                .text_ui()
                 .cursor_pointer()
                 .hover(move |chip| chip.bg(hovered))
                 .child(text)
@@ -225,12 +228,17 @@ impl Composer {
                     composer.app.update(cx, |_, cx| cx.emit(fill));
                 }))
         });
-        Some(div().flex().flex_wrap().gap(px(8.0)).pb(px(10.0)).children(chips))
+        Some(div().flex().flex_wrap().gap(px(8.0)).pb(px(11.0)).children(chips))
     }
 
     fn card(&self, is_home: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let colors = colors(cx).clone();
-        let field = Textarea::new(&self.input).appearance(false).text_reading();
+        let field = Textarea::new(&self.input).appearance(false);
+        let field = match is_home {
+            true => field.text_size(scaled(16.0)).line_height(scaled(HOME_LINE)),
+            false => field.text_size(scaled(text_size::READING)).line_height(scaled(22.5)),
+        };
+        let padding = TEXTAREA_PADDING;
         let focus = cx.listener(|composer, _: &ClickEvent, window, cx| {
             composer.input.update(cx, |input, cx| input.focus(window, cx));
         });
@@ -245,41 +253,54 @@ impl Composer {
             .capture_action(cx.listener(|composer, _: &MoveDown, window, cx| {
                 composer.on_arrow(Arrow::Down, window, cx);
             }))
-            .child(field);
-        div()
-            .flex()
-            .flex_col()
-            .w_full()
-            .p(px(10.0))
-            .rounded(radius::COMPOSER)
-            .border_1()
-            .border_color(colors.line)
-            .bg(colors.sheet)
-            .shadow(low_shadow())
-            .child(text.when(is_home, |text| text.min_h(px(69.0))))
-            .child(self.controls(is_home, window, cx))
+            .child(div().mx(px(-padding.0)).my(px(-padding.1)).child(field));
+        let card = div().flex().flex_col().w_full().bg(colors.card).border_1();
+        let controls = self.controls(is_home, window, cx);
+        if !is_home {
+            return card
+                .gap(px(12.0))
+                .pt(px(15.0))
+                .pr(px(13.0))
+                .pb(px(9.0))
+                .pl(px(19.0))
+                .rounded(radius::COMPOSER)
+                .border_color(colors.line)
+                .shadow(low_shadow())
+                .child(text.py(px(2.0)))
+                .child(controls);
+        }
+        // The box to write in is the main thing on Home, so it shows that it has the cursor.
+        let accent = hex(tile::BLUE);
+        card.gap(px(8.0))
+            .pt(px(17.0))
+            .pr(px(11.0))
+            .pb(px(11.0))
+            .pl(px(19.0))
+            .rounded(px(24.0))
+            .border_color(accent.opacity(0.6))
+            .shadow(vec![ring(accent.opacity(0.1), 4.0), shadow(0.05, 8.0, 24.0)])
+            .child(text.min_h(scaled(3.0 * HOME_LINE)))
+            .child(div().ml(px(-10.0)).child(controls))
     }
 
-    /// Its place is always there, so that Send does not move when a task starts.
-    fn hint(&self, cx: &App) -> Div {
-        let hint = div().flex().items_center().justify_center().h(px(28.0));
-        let hint = hint.text_size(scaled(12.0)).text_color(colors(cx).secondary);
+    fn notice(&self, cx: &App) -> Div {
+        const CARE: &str = "AI can make mistakes. Please review carefully.";
+        let notice = div().flex().items_center().justify_center().h(px(28.0));
+        let notice = notice.text_caption().text_color(colors(cx).secondary);
         match (self.is_working(cx), self.is_too_early) {
-            (false, _) => hint,
-            (true, false) => hint.child("Esc stops"),
-            (true, true) => hint.child("You can send this when the task is done. Esc stops it."),
+            (false, _) => notice.child(CARE),
+            (true, false) => notice.child(format!("Esc stops  ·  {CARE}")),
+            (true, true) => notice.child("You can send this when the task is done. Esc stops it."),
         }
     }
 }
 
-fn placeholder(app: &AppState, has_room: bool) -> &'static str {
+/// Empty while a task runs: nothing can be sent then.
+fn placeholder(app: &AppState) -> &'static str {
     match app.session() {
-        Some(session) if session.is_working() && has_room => {
-            "Codez is working. Write the next message, or press Esc to stop"
-        }
-        Some(session) if session.is_working() => "Write the next message",
+        Some(session) if session.is_working() => "",
         _ if app.current.is_some() => "Ask a follow-up",
-        _ => "Describe a task, ask a question, or paste an error",
+        _ => "What should Codez do in this folder?",
     }
 }
 
@@ -294,6 +315,6 @@ impl Render for Composer {
             .child(self.warning.clone())
             .children(self.follow_ups(cx))
             .child(self.card(false, window, cx))
-            .child(self.hint(cx))
+            .child(self.notice(cx))
     }
 }

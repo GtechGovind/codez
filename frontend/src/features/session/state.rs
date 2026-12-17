@@ -303,14 +303,6 @@ impl SessionState {
         sent.nth(back)
     }
 
-    /// The last reply before an entry. This is what the copy button of an ending copies.
-    pub fn reply_before(&self, entry: usize) -> Option<&str> {
-        self.entries[..entry].iter().rev().find_map(|entry| match entry {
-            Entry::Reply(text) => Some(text.as_str()),
-            _ => None,
-        })
-    }
-
     /// What the user may want next. Empty unless a task has just finished.
     pub fn follow_ups(&self) -> &[&'static str] {
         &self.follow_ups

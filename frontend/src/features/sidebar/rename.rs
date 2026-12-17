@@ -1,17 +1,17 @@
 //! The name of a session, edited in its place in the list.
 
 use gpui_kit::{
-    Context, Div, Entity, Subscription, Window,
+    Context, Div, Entity, ScrollAnchor, Stateful, Subscription, Window,
     component::input::{Input, InputEvent, InputState},
     div,
     prelude::*,
     px,
 };
 
-use super::{ROW_HEIGHT, Sidebar, folders::archived};
+use super::{CHAT_HEIGHT, Sidebar};
 use crate::{
     actions::{Run, UserAction},
-    app::{SessionPopup, group_by_folder},
+    app::SessionPopup,
     theme::{TextStyles, colors, radius},
 };
 
@@ -19,6 +19,8 @@ use crate::{
 pub(super) struct Rename {
     pub id: String,
     input: Entity<InputState>,
+    /// The list scrolls here when the field opens.
+    place: ScrollAnchor,
     _on_input: Subscription,
 }
 
@@ -55,25 +57,9 @@ impl Sidebar {
             InputEvent::Blur => sidebar.leave_name(cx),
             _ => {}
         });
-        if let Some(row) = self.row_of(&session.id, cx) {
-            self.scroll.scroll_to_item(row);
-        }
-        self.rename = Some(Rename { id: session.id, input, _on_input: on_input });
-    }
-
-    /// The place of a session among all rows of the list, with the rows of the folders.
-    fn row_of(&self, id: &str, cx: &Context<Self>) -> Option<usize> {
-        let sessions = &self.app.read(cx).sessions;
-        let mut rows = Vec::new();
-        for group in group_by_folder(sessions) {
-            rows.push(None);
-            if !self.folded.contains(group.path) {
-                rows.extend(group.sessions.iter().map(|session| Some(session.id.as_str())));
-            }
-        }
-        rows.push(None);
-        rows.extend(archived(sessions).iter().map(|session| Some(session.id.as_str())));
-        rows.iter().position(|row| *row == Some(id))
+        let place = ScrollAnchor::for_handle(self.scroll.clone());
+        place.scroll_to(window, cx);
+        self.rename = Some(Rename { id: session.id, input, place, _on_input: on_input });
     }
 
     fn save_name(&mut self, cx: &mut Context<Self>) {
@@ -93,19 +79,20 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn name_field(&self, rename: &Rename, cx: &Context<Self>) -> Div {
+    pub(super) fn name_field(&self, rename: &Rename, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
         div()
+            .id("rename")
+            .anchor_scroll(Some(rename.place.clone()))
             .flex()
             .flex_none()
             .items_center()
-            .h(px(ROW_HEIGHT))
-            .ml(px(super::session_row::INDENT))
-            .pl(px(21.0))
+            .h(px(CHAT_HEIGHT))
+            .pl(px(23.0))
             .rounded(radius::ROW)
             .border_2()
             .border_color(colors.accent)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .on_mouse_down_out(cx.listener(|sidebar, _, _, cx| sidebar.leave_name(cx)))
             .on_action(cx.listener(|sidebar, Run(action): &Run, _, cx| match action {
                 // Esc only closes the field. It must not stop the agent too.
@@ -116,6 +103,6 @@ impl Sidebar {
                 UserAction::RenameSession => {}
                 _ => cx.propagate(),
             }))
-            .child(Input::new(&rename.input).appearance(false).text_ui())
+            .child(Input::new(&rename.input).appearance(false).text_caption())
     }
 }

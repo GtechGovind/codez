@@ -1,6 +1,6 @@
 //! An open session: its header, its messages, and the composer.
 
-use std::{collections::HashMap, time::Instant};
+use std::{collections::HashMap, ops::Range, time::Instant};
 
 use gpui_kit::{
     AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, SharedString, Window,
@@ -21,36 +21,26 @@ use super::{
 };
 use crate::{
     actions::{ScrollChat, UserAction},
-    app::{AppEvent, AppState, SessionPopup},
-    paths::short_path,
-    platform::MAIN_KEY,
-    theme::{
-        TextStyles, colors, radius,
-        tokens::{low_shadow, scaled, text_size},
-    },
-    title_bar,
-    ui::{self, IconName, icon, round_button},
+    app::{AppEvent, AppState, SessionPopup, folder_name},
+    features::sidebar::folders_by_age,
+    platform::{KEY_GAP, MAIN_KEY},
+    theme::{TextStyles, colors, radius, tokens::shadow},
+    title_bar::{self, HEADER_HEIGHT},
+    ui::{self, IconName, icon, icon_button, letter_tile},
 };
 
-/// Of the composer. The messages are a little narrower, so that their text is in line with its text.
-const WIDTH: f32 = 710.0;
-const INSET: f32 = 15.0;
-/// Characters of the folder in the header.
-const LONGEST_PATH: usize = 44;
+/// Of the composer. The messages are a little narrower.
+const COMPOSER_WIDTH: f32 = 710.0;
+const CHAT_WIDTH: f32 = 680.0;
+/// At both sides of the page.
+const PADDING: f32 = 24.0;
+/// Between two rows of the chat.
+const ROW_GAP: f32 = 13.0;
+/// The find bar lies over the start of the chat.
+const BELOW_FIND_BAR: f32 = 58.0;
 /// Text fades out over this height at the top and the bottom of the chat. The list has the same space
 /// at its ends, so that nothing at rest is faded.
 pub const FADE: f32 = 24.0;
-
-/// A row the user can open.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Fold {
-    /// The command at this entry, with its output.
-    Output(usize),
-    /// All lines of the code of that command.
-    Code(usize),
-    /// The commands from this entry on.
-    Group(usize),
-}
 
 pub struct SessionPage {
     pub app: Entity<AppState>,
@@ -118,17 +108,21 @@ impl SessionPage {
         cx.notify();
     }
 
-    pub fn is_open(&self, fold: Fold) -> bool {
-        self.chat().is_some_and(|chat| chat.open.contains(&fold))
+    /// Whether the side panel shows the commands that start at this entry.
+    pub fn is_shown(&self, entry: usize) -> bool {
+        self.chat().is_some_and(|chat| chat.shown == Some(entry))
     }
 
-    pub fn toggle(&mut self, fold: Fold, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat_mut() else { return };
-        // The row under the mouse must stay there, not move up by what it opens.
-        chat.list.pause_following_tail();
-        if !chat.open.remove(&fold) {
-            chat.open.insert(fold);
-        }
+    /// Shows these commands in the side panel, or the file that they wrote.
+    pub fn show_commands(&mut self, entries: Range<usize>, file: Option<String>, cx: &mut Context<Self>) {
+        let first = entries.start;
+        let place = self.app.read(cx).session().and_then(|session| session.place_of_command(first));
+        let (Some(place), Some(chat)) = (place, self.chat_mut()) else { return };
+        chat.shown = Some(first);
+        self.app.update(cx, |app, cx| match file {
+            Some(file) => app.show_file(file, cx),
+            None => app.show_commands(place..place + entries.len(), cx),
+        });
         cx.notify();
     }
 
@@ -168,65 +162,61 @@ impl SessionPage {
     fn header(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
         let title = app.session().map(|session| session.info.title.clone());
-        let folder = app.folder().map(|folder| {
-            let full = SharedString::from(folder.display().to_string());
-            div()
+        let tile = app.folder().map(|folder| {
+            let name = folder_name(folder);
+            let groups = folders_by_age(&app.sessions);
+            let order = groups.iter().position(|group| *group == folder).unwrap_or(groups.len());
+            let path = SharedString::from(folder.display().to_string());
+            letter_tile(&name, order, 20.0)
                 .id("folder")
-                .flex_shrink(100.0)
-                .min_w_0()
-                // If there is still no room, the start goes, not the folder's own name.
-                .truncate()
-                .text_ellipsis_start()
-                .text_code()
-                .text_color(colors(cx).secondary)
-                .child(short_path(folder, LONGEST_PATH))
-                .tooltip(move |window, cx| Tooltip::new(full.clone()).build(window, cx))
+                .tooltip(move |window, cx| Tooltip::new(path.clone()).build(window, cx))
         });
         let menu = app.current.clone().map(|id| {
             let app = self.app.clone();
-            ui::menu_button("session-menu", cx, move |place, _, cx| {
+            ui::menu_button("session-menu", colors(cx).secondary, cx, move |place, _, cx| {
                 app.update(cx, |app, cx| app.open_popup(SessionPopup::Menu { id: id.clone(), place }, cx));
             })
+            .ml(px(-5.0))
             .tooltip(|window, cx| Tooltip::new("Rename, pin, archive and more").build(window, cx))
         });
         let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
-        let title = div()
-            .min_w_0()
-            .truncate()
-            .text_size(scaled(text_size::READING))
-            .font_weight(FontWeight::SEMIBOLD)
-            .children(title);
+        let title =
+            div().flex_1().min_w_0().truncate().text_body().font_weight(FontWeight::SEMIBOLD).children(title);
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.0))
-            .h(px(56.0))
-            .pl(px(20.0) + inset)
-            // In line with the window buttons beside it.
-            .when(inset > px(0.0), |header| header.pb(px(12.0)))
-            .pr(px(16.0))
+            .gap(px(9.0))
+            .h(px(HEADER_HEIGHT))
+            .pl(px(16.0) + inset)
+            .pr(px(10.0))
+            .border_b_1()
+            .border_color(colors(cx).hairline)
+            .children(tile)
             .child(title)
-            // The folder gives way before the title.
-            .children(folder)
-            .child(div().flex_1())
             .child(self.pane_button(cx))
             .children(menu)
     }
 
     fn pane_button(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let fill = colors(cx).fill;
         let is_open = self.app.read(cx).preferences.output_pane_open;
-        round_button("output-pane", IconName::PanelRight, cx)
-            .when(is_open, |button| button.bg(fill))
-            .tooltip(|window, cx| Tooltip::new(format!("Output ({MAIN_KEY} J)")).build(window, cx))
+        let (name, color) = match is_open {
+            true => (IconName::PanelRightOpen, colors(cx).ink),
+            false => (IconName::PanelRight, colors(cx).secondary),
+        };
+        icon_button("output-pane", icon(name, 17.0, color), cx)
+            .tooltip(|window, cx| {
+                Tooltip::new(format!("Terminal and files ({MAIN_KEY}{KEY_GAP}J)")).build(window, cx)
+            })
             .on_click(cx.listener(|page, _, _, cx| {
                 page.app.update(cx, |app, cx| app.run(UserAction::ToggleOutputPane, cx));
             }))
     }
 
     fn messages(&self, chat: &Chat, cx: &mut Context<Self>) -> Div {
-        let rows = list(chat.list.clone(), cx.processor(Self::row)).size_full().py(px(FADE));
+        let rows = list(chat.list.clone(), cx.processor(Self::row)).size_full();
+        let top = if self.find.is_some() { BELOW_FIND_BAR } else { FADE };
+        let rows = rows.pt(px(top - ROW_GAP / 2.0)).pb(px(FADE - ROW_GAP / 2.0));
         // The id keeps what belongs to a row, such as parsed Markdown, apart between sessions.
         let id = SharedString::from(self.session.clone().unwrap_or_default());
         let messages = div().id(id).size_full().child(rows);
@@ -260,15 +250,15 @@ impl SessionPage {
             .rounded(radius::PILL)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
-            .shadow(low_shadow())
-            .text_caption()
+            .bg(colors.card)
+            .shadow(vec![shadow(0.1, 6.0, 18.0)])
+            .text_ui()
             .font_weight(FontWeight::MEDIUM)
             .occlude()
             .cursor_pointer()
             .hover(move |button| button.bg(hovered))
             .when(news.is_some(), |button| button.px(px(12.0)))
-            .child(icon(IconName::ArrowDown, 15.0, colors.ink))
+            .child(icon(IconName::ArrowDown, 16.0, colors.ink))
             .children(news)
             .tooltip(|window, cx| Tooltip::new("Jump to latest").build(window, cx))
             .on_click(cx.listener(|page, _, _, cx| {
@@ -283,13 +273,20 @@ impl SessionPage {
 
     fn find_bar(&self) -> Option<Div> {
         let bar = self.find.as_ref()?.bar.clone();
-        Some(div().flex().flex_none().justify_end().px(px(16.0)).pb(px(4.0)).child(bar))
+        Some(div().absolute().top(px(56.0)).right(px(16.0)).child(bar))
     }
 
     fn row(&mut self, index: usize, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let content = self.row_content(index, cx);
-        let column = div().w_full().max_w(px(WIDTH)).px(px(INSET)).children(content);
-        div().flex().justify_center().w_full().px(px(16.0)).py(px(6.0)).child(column).into_any_element()
+        let column = div().w_full().max_w(px(CHAT_WIDTH)).children(content);
+        div()
+            .flex()
+            .justify_center()
+            .w_full()
+            .px(px(PADDING))
+            .py(px(ROW_GAP / 2.0))
+            .child(column)
+            .into_any_element()
     }
 
     fn row_content(&self, index: usize, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -300,15 +297,12 @@ impl SessionPage {
             Row::Thinking => thinking_row(session.task.as_ref()?, Instant::now(), cx).into_any_element(),
             Row::Commands(range) => {
                 let commands = session.entries.get(range.clone())?.to_vec();
-                group_row(self, range.start, &commands, cx).into_any_element()
+                group_row(self, range, &commands, cx).into_any_element()
             }
             Row::Entry(entry) => match session.entries.get(entry)?.clone() {
                 Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
                 Entry::Reply(_) => reply(&chat.text(index)?).into_any_element(),
-                Entry::Command(command) => {
-                    let row = command_row(self, entry, &command, cx);
-                    self.marked(entry, row, cx).into_any_element()
-                }
+                Entry::Command(command) => command_row(self, entry, &command, cx).into_any_element(),
                 Entry::Ending(ending) => ending_row(self, entry, &ending, cx).into_any_element(),
             },
         })
@@ -326,16 +320,17 @@ fn fade(angle: f32, cx: &Context<SessionPage>) -> Div {
 impl Render for SessionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.follow_session(cx);
-        let composer = div().w_full().max_w(px(WIDTH)).child(self.composer.clone());
+        let composer = div().w_full().max_w(px(COMPOSER_WIDTH)).child(self.composer.clone());
         let messages = self.chat().map(|chat| self.messages(chat, cx));
         div()
+            .relative()
             .flex()
             .flex_col()
             .size_full()
             .on_action(cx.listener(Self::scroll))
             .child(self.header(window, cx))
-            .children(self.find_bar())
             .children(messages)
-            .child(div().flex().flex_none().justify_center().px(px(16.0)).child(composer))
+            .child(div().flex().flex_none().justify_center().px(px(PADDING)).child(composer))
+            .children(self.find_bar())
     }
 }
