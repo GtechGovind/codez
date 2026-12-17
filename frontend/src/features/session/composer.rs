@@ -12,7 +12,7 @@ use gpui_kit::{
     px,
 };
 
-use super::context::{ContextMeter, ContextWarning, MeterPlace};
+use super::context::{ContextMeter, ContextWarning};
 use crate::{
     app::{AppEvent, AppState, Overlay, Route, SessionState},
     models,
@@ -56,7 +56,7 @@ impl Composer {
         cx.subscribe_in(&app, window, Self::on_app_event).detach();
         cx.observe_in(&app, window, Self::follow_app).detach();
         Self {
-            meter: cx.new(|cx| ContextMeter::new(app.clone(), MeterPlace::Composer, window, cx)),
+            meter: cx.new(|cx| ContextMeter::new(app.clone(), window, cx)),
             warning: cx.new(|cx| ContextWarning::new(app.clone(), window, cx)),
             app,
             input,

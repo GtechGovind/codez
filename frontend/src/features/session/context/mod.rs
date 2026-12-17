@@ -21,18 +21,9 @@ use state::{
     totals, window_text,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MeterPlace {
-    /// "Context ▬▬ 48.2k / 200k"
-    Header,
-    /// "◔ 24% · $0.21"
-    Composer,
-}
-
-/// Shows how full the context is. A click opens the details.
+/// Shows how full the context is, such as "◔ 24% · $0.21". A click opens the details.
 pub struct ContextMeter {
     app: Entity<AppState>,
-    place: MeterPlace,
     ring: RingMove,
 }
 
@@ -45,9 +36,9 @@ struct RingMove {
 }
 
 impl ContextMeter {
-    pub fn new(app: Entity<AppState>, place: MeterPlace, _: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, place, ring: RingMove::default() }
+        Self { app, ring: RingMove::default() }
     }
 
     fn move_ring(&mut self, share: f32) {
@@ -64,12 +55,9 @@ impl Render for ContextMeter {
         let Some(session) = state.session() else { return div().into_any_element() };
         let fill = ContextFill::new(&session.info.usage, &state.settings.model);
         self.move_ring(fill.share().unwrap_or_default());
-        let (content, anchor) = match self.place {
-            MeterPlace::Header => (header_meter(session, fill, cx), Anchor::TopRight),
-            MeterPlace::Composer => (composer_meter(session, fill, self.ring, cx), Anchor::BottomRight),
-        };
+        let content = meter(session, fill, self.ring, cx);
         Popover::new("context")
-            .anchor(anchor)
+            .anchor(Anchor::BottomRight)
             .offset(px(8.0))
             .appearance(false)
             .trigger(MeterButton { content, is_open: false })
@@ -117,22 +105,7 @@ impl RenderOnce for MeterButton {
     }
 }
 
-fn header_meter(session: &SessionState, fill: ContextFill, cx: &App) -> Div {
-    let colors = colors(cx);
-    let used = div()
-        .font_weight(FontWeight::SEMIBOLD)
-        .when(fill.share().is_some_and(is_high), |used| used.text_color(colors.working_text))
-        .child(tokens_text(fill.tokens));
-    let window = fill
-        .window
-        .map(|window| div().text_color(colors.secondary).child(format!("/ {}", window_text(window))));
-    let split = split_by_kind(&session.entries, fill.tokens);
-    let bar = fill.window.map(|window| div().w(px(64.0)).child(bar(&split, window, 6.0, cx)));
-    let numbers = div().flex().gap(px(5.0)).child(used).children(window);
-    div().child("Context").children(bar).child(numbers)
-}
-
-fn composer_meter(session: &SessionState, fill: ContextFill, ring: RingMove, cx: &App) -> Div {
+fn meter(session: &SessionState, fill: ContextFill, ring: RingMove, cx: &App) -> Div {
     let colors = colors(cx);
     let (ink, amber, track) = (colors.ink, colors.working, colors.line);
     let RingMove { number, from, to } = ring;

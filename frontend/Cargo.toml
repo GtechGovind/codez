@@ -24,4 +24,5 @@ libc = "0.2"
 windows-sys = { version = "0.61", features = ["Win32_System_SystemServices", "Win32_System_Time"] }
 
 [dev-dependencies]
+gpui-kit = { version = "1.0.0", features = ["test-support"] }
 tempfile = "3"

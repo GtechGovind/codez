@@ -35,7 +35,7 @@ beside GPUI.
 | Streaming text with Markdown and code | GPUI Kit Markdown, updated on each text event | Exact |
 | "Ran …" command rows, collapsed groups | Flex rows that expand on click | Exact |
 | Output pane, resizable | Flex split or GPUI Kit resizable panel | Exact |
-| Context ring and header bar | `canvas()` with `PathBuilder` arc, or segmented `div`s | Exact |
+| Context ring and bar | `canvas()` with `PathBuilder` arc, or segmented `div`s | Exact |
 | Context popover, model picker, menus | GPUI Kit `Popover` and `PopupMenu`, anchored to the trigger | Exact |
 | Model picker's frosted background | No per-element backdrop blur in upstream GPUI | **Close**: solid white at 98% |
 | Ctrl K palette | A modal layer with an input and a list; `KeyBinding` for Ctrl K | Exact |

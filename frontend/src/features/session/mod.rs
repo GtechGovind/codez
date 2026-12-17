@@ -7,7 +7,7 @@ pub mod context;
 mod endings;
 mod home;
 pub mod state;
-mod view;
+pub mod view;
 pub mod words;
 
 use gpui_kit::{AnyView, Context, Entity, Window, div, prelude::*};
@@ -20,7 +20,7 @@ use view::SessionPage;
 pub struct SessionView {
     app: Entity<AppState>,
     home: Entity<Home>,
-    page: Entity<SessionPage>,
+    pub page: Entity<SessionPage>,
 }
 
 impl SessionView {
