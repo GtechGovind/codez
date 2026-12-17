@@ -37,7 +37,7 @@ use crate::{
     },
     title_bar::WindowTop,
     ui,
-    workspace::{COMPACT_WIDTH, sheet},
+    workspace::{COMPACT_WIDTH, fade_in, sheet},
 };
 
 /// Beside the text of the sheet, in a narrow window.
@@ -361,6 +361,7 @@ impl SettingsView {
             .track_scroll(&self.scroll)
             .children(shown)
             .children(nothing);
+        let content = fade_in("settings", content);
         sheet(cx).relative().flex_1().min_h_0().child(content).vertical_scrollbar(&self.scroll)
     }
 }

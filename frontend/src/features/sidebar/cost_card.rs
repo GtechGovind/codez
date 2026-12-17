@@ -1,12 +1,13 @@
 //! What today cost, with a bar for each of the last 7 days.
 
 use codez_backend::domain::SessionInfo;
-use gpui_kit::{Context, FontWeight, component::tooltip::Tooltip, div, prelude::*, px};
+use gpui_kit::{Context, FontWeight, div, prelude::*, px};
 
 use super::{Sidebar, clock::Clock, pressed};
 use crate::{
     app::Route,
     theme::{TextStyles, colors, radius},
+    ui,
 };
 
 const DAYS: usize = 7;
@@ -69,7 +70,7 @@ impl Sidebar {
             .when(app.route == Route::Usage, |costs| costs.bg(hovered))
             .hover(move |costs| costs.bg(hovered))
             .active(move |costs| costs.bg(pressed))
-            .tooltip(|window, cx| Tooltip::new("Cost today. Click to see your usage").build(window, cx))
+            .tooltip(ui::tooltip("Cost today. Click to see your usage"))
             .on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.show(Route::Usage, cx));
             }))

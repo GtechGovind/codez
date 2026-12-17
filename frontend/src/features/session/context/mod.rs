@@ -5,7 +5,7 @@ pub mod state;
 use codez_backend::domain::Usage;
 use gpui_kit::{
     Anchor, App, Context, Div, Entity, FontWeight, Hsla, IntoElement, MouseButton, Stateful, Window,
-    anchored, base::motion::MotionReveal, component::tooltip::Tooltip, deferred, div, prelude::*, px,
+    anchored, base::motion::MotionReveal, deferred, div, prelude::*, px,
 };
 
 use crate::{
@@ -167,7 +167,7 @@ fn used_tokens(app: &Entity<AppState>, fill: ContextFill, cx: &App) -> Div {
     let app = app.clone();
     let edit = ui::round_button("edit-transcript", IconName::Edit, cx)
         .mr(px(-6.0))
-        .tooltip(|window, cx| Tooltip::new("Edit transcript").build(window, cx))
+        .tooltip(ui::tooltip("Edit transcript"))
         .on_click(move |_, _, cx| app.update(cx, |app, cx| app.show(Route::Transcript, cx)));
     div().flex().items_center().gap(px(7.0)).child(used).children(window).child(div().flex_1()).child(edit)
 }
@@ -196,7 +196,7 @@ fn kind_tile(kind: Kind, tokens: u64, cx: &App) -> impl IntoElement {
         .flex_1()
         .items_center()
         .gap(px(6.0))
-        .tooltip(move |window, cx| Tooltip::new(format!("{}, an estimate", kind.label())).build(window, cx))
+        .tooltip(ui::tooltip(format!("{}, an estimate", kind.label())))
         .child(tile)
         .child(div().font_weight(FontWeight::MEDIUM).child(tokens_text(tokens)))
 }
@@ -224,7 +224,7 @@ fn totals_row(usage: &Usage, cx: &App) -> Div {
             .flex()
             .items_center()
             .gap(px(5.0))
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            .tooltip(ui::tooltip(tooltip))
             .child(icon(name, 14.0, quiet))
             .child(value)
     };

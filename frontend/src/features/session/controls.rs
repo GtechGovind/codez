@@ -2,8 +2,7 @@
 
 use gpui_kit::{
     Anchor, App, Bounds, Context, Div, Entity, FontWeight, Hsla, IntoElement, MouseButton, Pixels, Stateful,
-    Transformation, Window, anchored, canvas, component::tooltip::Tooltip, deferred, div, percentage,
-    prelude::*, px,
+    Transformation, Window, anchored, canvas, deferred, div, percentage, prelude::*, px,
 };
 
 use super::composer::Composer;
@@ -15,7 +14,7 @@ use crate::{
         TextStyles, colors, motion, radius,
         tokens::{self, high_shadow, scaled, text_size},
     },
-    ui::{IconName, icon, step_slider},
+    ui::{self, IconName, icon, step_slider},
 };
 
 /// Between a menu and the edge of the window.
@@ -80,9 +79,7 @@ impl Composer {
             .font_weight(FontWeight::MEDIUM)
             .child(div().min_w_0().max_w(px(220.0)).truncate().child(label))
             .child(chevron(11.0, ink, open))
-            .tooltip(|window, cx| {
-                Tooltip::new(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)")).build(window, cx)
-            });
+            .tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)")));
         let picker = open.map(|t| self.menu(is_home, self.model_picker.clone(), is_open, t, window));
         div().relative().min_w_0().child(pill).children(picker)
     }
@@ -105,9 +102,7 @@ impl Composer {
             .when(is_home, |pill| pill.font_weight(FontWeight::MEDIUM))
             .child(symbol)
             .when(self.fit.effort_text, |pill| pill.child(label))
-            .tooltip(move |window, cx| {
-                Tooltip::new(format!("Effort: {label}. How much the AI thinks")).build(window, cx)
-            });
+            .tooltip(ui::tooltip(format!("Effort: {label}. How much the AI thinks")));
         let menu = open.map(|t| self.menu(is_home, self.effort_menu(is_open, cx), is_open, t, window));
         Some(div().relative().flex_none().child(pill).children(menu))
     }
@@ -174,7 +169,7 @@ impl Composer {
             // GPUI cannot scale a button, so a press changes its colour instead.
             .hover(move |button| button.bg(ink.opacity(0.88)))
             .active(move |button| button.bg(ink.opacity(0.76)))
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
+            .tooltip(ui::tooltip(tooltip))
             .on_click(cx.listener(|composer, _, window, cx| composer.send_or_stop(window, cx)))
             .child(symbol)
     }
