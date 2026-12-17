@@ -17,6 +17,8 @@ pub use windows::utc_offset_s;
 pub const IS_MAC: bool = cfg!(target_os = "macos");
 
 /// The key of most shortcuts, as the user reads it. GPUI calls it `secondary`.
+/// Between the keys of a shortcut, where they are written as one word: `⌘K`, `Ctrl K`.
+pub const KEY_GAP: &str = if IS_MAC { "" } else { " " };
 pub const MAIN_KEY: &str = if IS_MAC { "⌘" } else { "Ctrl" };
 /// The key that deletes. A Mac has the key that other keyboards call Backspace.
 pub const DELETE_KEY: &str = if IS_MAC { "⌫" } else { "Del" };

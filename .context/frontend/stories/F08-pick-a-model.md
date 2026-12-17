@@ -17,7 +17,9 @@
 - **AC3** A provider with a broken key shows its models greyed out with "Fix", which opens Settings.
 - **AC4** In a session the choice is for that session, from the next message on. On Home it is the default for new sessions. The picker says which.
 - **AC5** "Manage providers and keys" opens Settings.
-- **AC6** The effort pill and the picker set how much the AI thinks, with only the levels the model has. "Default" means that the provider decides. Models without levels, and those we do not list, show no effort.
+- **AC6** The effort button and the model menu have a slider for how much the AI thinks, with only the levels the
+  model has. The menu stays open while it is moved. "Default" means that the provider decides. Models without
+  levels, and those we do not list, show no effort.
 - **AC7** The list opens downwards on Home and upwards in a session, and stays inside the window.
 
 ## Test cases

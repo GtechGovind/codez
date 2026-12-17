@@ -3,7 +3,10 @@ use std::rc::Rc;
 use gpui_kit::{App, ElementId, FontWeight, MouseButton, SharedString, Window, div, prelude::*, px};
 
 use super::take_press;
-use crate::theme::{TextStyles, colors, radius, tokens::low_shadow};
+use crate::theme::{
+    colors,
+    tokens::{scaled, small_shadow},
+};
 
 /// A few choices side by side, one of them selected.
 pub fn segmented(
@@ -25,8 +28,8 @@ pub fn segmented(
             .justify_center()
             .h(px(28.0))
             .px(px(14.0))
-            .rounded(radius::ROW)
-            .text_caption()
+            .rounded(px(7.0))
+            .text_size(scaled(13.0))
             .whitespace_nowrap()
             .cursor_pointer()
             .on_mouse_down(MouseButton::Left, take_press)
@@ -35,11 +38,11 @@ pub fn segmented(
         match index == selected {
             true => part
                 .bg(colors.raised)
-                .shadow(low_shadow())
+                .shadow(small_shadow())
                 .text_color(colors.ink)
                 .font_weight(FontWeight::MEDIUM),
             false => part.text_color(colors.secondary),
         }
     });
-    div().id(id).flex().flex_none().p(px(2.0)).rounded(px(10.0)).bg(colors.fill).children(parts)
+    div().id(id).flex().flex_none().p(px(2.0)).rounded(px(9.0)).bg(colors.fill).children(parts)
 }

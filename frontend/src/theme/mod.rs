@@ -1,6 +1,6 @@
 //! The look of the app: one global [`Theme`], light or dark.
 
-mod code;
+pub mod code;
 pub mod motion;
 pub mod tokens;
 
@@ -55,7 +55,7 @@ fn style_controls(theme: &mut component::Theme, colors: &Colors, text_size: f32)
     theme.radius = radius::ROW;
     theme.radius_lg = radius::GROUP;
 
-    theme.background = colors.sheet;
+    theme.background = colors.card;
     theme.foreground = colors.ink;
     theme.border = colors.line;
     theme.input = colors.line;
@@ -69,7 +69,7 @@ fn style_controls(theme: &mut component::Theme, colors: &Colors, text_size: f32)
     theme.primary_foreground = colors.on_ink;
     theme.secondary = colors.fill;
     theme.secondary_foreground = colors.ink;
-    theme.popover = colors.sheet;
+    theme.popover = colors.card;
     theme.popover_foreground = colors.ink;
     theme.link = colors.accent;
     theme.link_hover = colors.accent;

@@ -58,7 +58,7 @@ fn key_cap(key: &'static str, cx: &App) -> Div {
         .rounded(px(6.0))
         .border_1()
         .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
+        .bg(colors(cx).card)
         .text_caption()
         .font_weight(FontWeight::MEDIUM)
         .child(key)

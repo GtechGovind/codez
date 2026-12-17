@@ -1,94 +1,112 @@
-//! Story F5: see command output.
+//! Story F5: the side panel, with the terminal of a session and the files that Codez wrote.
 
+mod files;
 pub mod state;
 pub mod text;
 
 use std::{ops::Range, time::Instant};
 
 use gpui_kit::{
-    AnimationExt, App, ClickEvent, ClipboardItem, Context, Div, Entity, FontWeight, SharedString, Stateful,
-    UniformListScrollHandle, Window,
-    base::SelectableText,
-    component::{scroll::ScrollableElement, tooltip::Tooltip},
-    div,
-    prelude::*,
-    px, uniform_list,
+    AnimationExt, App, Bounds, ClickEvent, ClipboardItem, ContentMask, Context, Div, Entity, FontWeight,
+    HighlightStyle, Hsla, MouseButton, Pixels, SharedString, Stateful, TextRun, Window, canvas,
+    component::tooltip::Tooltip, div, fill, font, point, prelude::*, px, size, white,
 };
 
 use crate::{
-    app::{AppEvent, AppState, Command, SessionState},
-    features::session::plain_words::useful_line,
-    theme::{TextStyles, colors, motion, radius, tokens::scaled},
-    ui::{self, Button, ButtonStyle, IconName, icon, round_button},
+    app::{AppEvent, AppState},
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{self, hex, scaled, small_shadow, terminal, text_size},
+    },
+    title_bar::HEADER_HEIGHT,
+    ui::{IconName, icon, take_press},
 };
-use state::{Change, OutputState, Tab, result_text, size_note, text_of};
+use files::Files;
+use state::{Log, Mark, Tab, result_text};
 use text::OutputText;
-
-const PADDING: f32 = 14.0;
-/// A longer command scrolls, so that the output keeps its room.
-const COMMAND_HEIGHT: f32 = 160.0;
-/// A command up to this many characters needs no folding.
-const SHORT_COMMAND: usize = 40;
 
 pub struct OutputPane {
     app: Entity<AppState>,
-    state: OutputState,
-    pub text: OutputText,
-    /// Only the first line of the command is shown.
-    is_command_folded: bool,
-    commands_scroll: UniformListScrollHandle,
+    tab: Tab,
+    pub log: Log,
+    pub terminal: OutputText,
+    /// The commands that the user clicked in the chat.
+    shown: Range<usize>,
+    /// When the last task started. A new one takes the terminal back to its end.
+    task: Option<Instant>,
+    files: Files,
+}
+
+/// The colours of the bar: the terminal is dark in both themes, a file is a page.
+struct BarColors {
+    line: Hsla,
+    control: Hsla,
+    raised: Hsla,
+    text: Hsla,
+    quiet: Hsla,
+    hovered: Hsla,
 }
 
 impl OutputPane {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        cx.subscribe(&app, |pane, _, event, cx| {
-            if let AppEvent::ShowCommand(command) = event {
-                pane.pick(*command, cx);
+        cx.subscribe_in(&app, window, |pane, _, event, window, cx| match event {
+            AppEvent::ShowCommands(commands) => pane.show_commands(commands.clone(), window, cx),
+            AppEvent::ShowFile(name) => {
+                pane.tab = Tab::Files;
+                pane.files.pick(name.clone());
+                cx.notify();
             }
+            _ => {}
         })
         .detach();
         Self {
             app,
-            state: OutputState::default(),
-            text: OutputText::new(window, cx),
-            is_command_folded: false,
-            commands_scroll: UniformListScrollHandle::new(),
+            tab: Tab::default(),
+            log: Log::default(),
+            terminal: OutputText::new(window, cx),
+            shown: 0..0,
+            task: None,
+            files: Files::new(window, cx),
         }
     }
 
-    /// Puts what is new in the text area.
-    fn update_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.state.tab != Tab::Output {
-            return;
-        }
-        let app = self.app.read(cx);
-        let Some(session) = app.session() else { return };
-        let change = self.state.update(session);
-        if change == Change::Nothing {
-            return;
-        }
-        let command = self.state.shown(session).and_then(|index| session.commands().nth(index));
-        let text = command.map(text_of).unwrap_or_default();
-        let is_running = command.is_some_and(|command| command.result.is_none());
-        match change {
-            Change::Command => self.text.show(text, is_running, window, cx),
-            _ => self.text.follow(text, window, cx),
-        }
-    }
-
-    fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
-        self.state.tab = tab;
-        if tab == Tab::AllCommands {
-            self.commands_scroll.scroll_to_bottom();
+    fn show_commands(&mut self, commands: Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        self.tab = Tab::Terminal;
+        self.update_terminal(window, cx);
+        self.shown = commands;
+        if let Some(block) = self.log.blocks.get(self.shown.start) {
+            // One line of what is before stays in sight. The place is right only after the text is laid out.
+            let row = block.rows.start - 1;
+            self.terminal.scroll_to_row(row, cx);
+            cx.on_next_frame(window, move |pane, _, cx| pane.terminal.scroll_to_row(row, cx));
         }
         cx.notify();
     }
 
-    fn pick(&mut self, command: usize, cx: &mut Context<Self>) {
-        if let Some(session) = self.app.read(cx).session() {
-            self.state.pick(session, command);
-            cx.notify();
+    /// Puts what is new in the terminal.
+    fn update_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = self.app.clone();
+        let Some(session) = app.read(cx).session() else { return };
+        let is_other = !self.log.is_of(&session.info.id);
+        let task = session.task.as_ref().map(|task| task.started);
+        let is_new_task = task.is_some() && task != self.task;
+        self.task = task.or(self.task);
+        let is_new = self.log.update(session);
+        if is_other || is_new_task {
+            self.shown = 0..0;
+        }
+        if is_other {
+            self.terminal.show(self.log.text.clone(), true, window, cx);
+        } else if is_new {
+            self.terminal.follow(self.log.text.clone(), window, cx);
+        }
+        if is_new_task {
+            self.terminal.scroll_to_end(cx);
+        }
+        if is_new {
+            let marks = self.log.marks().map(|(range, mark)| (range.clone(), mark_style(*mark)));
+            self.terminal.color(marks.collect(), cx);
         }
     }
 
@@ -97,251 +115,249 @@ impl OutputPane {
         self.app.update(cx, |app, cx| app.toast_success("Copied", cx));
     }
 
-    fn tabs(&self, cx: &Context<Self>) -> impl IntoElement {
-        let pane = cx.entity();
-        let selected = usize::from(self.state.tab == Tab::AllCommands);
-        let select = move |index, _: &mut Window, cx: &mut App| {
-            let tab = if index == 0 { Tab::Output } else { Tab::AllCommands };
-            pane.update(cx, |pane, cx| pane.show_tab(tab, cx));
-        };
-        let labels = vec!["Output".into(), "All commands".into()];
-        div().flex().flex_none().child(ui::segmented("output-tabs", labels, selected, select, cx))
-    }
-
-    /// The way back from an older command.
-    fn newest_link(&self, session: &SessionState, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let is_needed = self.state.tab == Tab::Output && !self.state.is_newest(session);
-        let follow = cx.listener(|pane: &mut Self, _: &ClickEvent, _, cx| {
-            pane.state.follow_newest();
-            cx.notify();
-        });
-        let link = Button::new("newest", "Newest command", ButtonStyle::Link).small();
-        is_needed.then(|| link.on_click(follow))
-    }
-
-    fn output(&self, session: &SessionState, text: impl IntoElement, cx: &Context<Self>) -> Div {
-        let page = div().flex().flex_col().flex_1().min_h_0();
-        let Some(place) = self.state.shown(session) else {
-            return page.px(px(PADDING)).child(note("No commands yet", cx));
-        };
-        let Some(command) = session.commands().nth(place) else { return page };
-        let text = match command.result {
-            _ if !self.text.text.is_empty() => text.into_any_element(),
-            None => empty(note("Nothing printed yet", cx)).into_any_element(),
-            Some(_) => empty(note("It printed nothing.", cx)).into_any_element(),
-        };
-        let output = div()
-            .flex_1()
-            .min_h_0()
-            .mx(px(PADDING))
-            .mb(px(PADDING))
-            .pl(px(4.0))
-            .py(px(2.0))
-            .rounded(radius::ROW)
-            .bg(colors(cx).group)
-            .child(text);
-        page.child(self.heading(command, cx))
-            .child(self.tools(place, command, cx))
-            .child(output)
-            .children(self.other_commands(session, cx))
-    }
-
-    /// The shown command, with Stop or how it ended.
-    fn heading(&self, command: &Command, cx: &Context<Self>) -> Div {
-        let text = command.text.trim();
-        let can_fold = text.lines().count() > 1 || text.chars().count() > SHORT_COMMAND;
-        let is_folded = can_fold && self.is_command_folded;
-        let fold = can_fold.then(|| {
-            let name = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
-            let toggle = cx.listener(|pane, _: &ClickEvent, _, cx| {
-                pane.is_command_folded ^= true;
-                cx.notify();
-            });
-            let chevron = icon(name, 12.0, colors(cx).secondary);
-            let button = div().id("fold-command").flex_none().cursor_pointer().py(px(8.0)).pr(px(8.0));
-            button.child(chevron).on_click(toggle)
-        });
-        let line = || div().flex_1().min_w_0().py(px(4.0)).text_code().font_weight(FontWeight::MEDIUM);
-        let command_text = if is_folded {
-            line().truncate().child(useful_line(text)).into_any_element()
-        } else {
-            let text = SelectableText::new("command-text", text.replace('\t', "    "));
-            line().id("command").max_h(px(COMMAND_HEIGHT)).overflow_y_scroll().child(text).into_any_element()
-        };
-        let stop = command.result.is_none().then(|| self.stop_button(cx));
+    fn bar(&self, cx: &Context<Self>) -> Div {
+        let colors = self.bar_colors(cx);
+        let is_running =
+            self.app.read(cx).session().is_some_and(|session| session.running_command().is_some());
+        let is_terminal = self.tab == Tab::Terminal;
         div()
             .flex()
             .flex_none()
-            .items_start()
-            .min_h(px(28.0))
-            .px(px(PADDING))
-            .children(fold)
-            .child(command_text)
-            .child(self.copy_button("copy-command", "Copy the command", command.text.clone(), cx).ml(px(8.0)))
-            .child(status(command, cx).ml(px(8.0)).py(px(5.0)))
-            .children(stop)
+            .items_center()
+            .gap(px(2.0))
+            .h(px(HEADER_HEIGHT))
+            .pl(px(10.0))
+            .pr(px(12.0))
+            .border_b_1()
+            .border_color(colors.line)
+            .child(self.tabs(&colors, cx))
+            .child(div().flex_1())
+            .when(is_terminal, |bar| {
+                let copy = cx.listener(|pane: &mut Self, _: &ClickEvent, _, cx| {
+                    pane.copy(pane.terminal.text.clone(), cx);
+                });
+                bar.child(self.wrap_button(&colors, cx))
+                    .child(bar_button("copy-all", IconName::Copy, "Copy all", &colors).on_click(copy))
+            })
+            .when(is_terminal && is_running, |bar| bar.child(self.stop_button(cx)))
+    }
+
+    fn bar_colors(&self, cx: &App) -> BarColors {
+        if self.tab == Tab::Terminal {
+            return BarColors {
+                line: hex(terminal::HAIRLINE),
+                control: hex(terminal::CONTROL),
+                raised: hex(terminal::RAISED),
+                text: hex(0xF2F2F3),
+                quiet: hex(terminal::QUIET),
+                hovered: hex(terminal::CONTROL),
+            };
+        }
+        let colors = colors(cx);
+        BarColors {
+            line: colors.hairline,
+            control: colors.fill,
+            raised: colors.raised,
+            text: colors.ink,
+            quiet: colors.secondary,
+            hovered: colors.fill,
+        }
+    }
+
+    fn tabs(&self, colors: &BarColors, cx: &Context<Self>) -> Div {
+        let tabs = [(Tab::Terminal, "Terminal"), (Tab::Files, "Files")].map(|(tab, label)| {
+            let is_shown = tab == self.tab;
+            div()
+                .id(label)
+                .flex()
+                .items_center()
+                .h(px(28.0))
+                .px(px(14.0))
+                .rounded(px(7.0))
+                .text_size(scaled(13.0))
+                .text_color(if is_shown { colors.text } else { colors.quiet })
+                .cursor_pointer()
+                .when(is_shown, |part| {
+                    part.bg(colors.raised).shadow(small_shadow()).font_weight(FontWeight::MEDIUM)
+                })
+                .on_mouse_down(MouseButton::Left, take_press)
+                .on_click(cx.listener(move |pane, _, _, cx| {
+                    pane.tab = tab;
+                    cx.notify();
+                }))
+                .child(label)
+        });
+        div().flex().flex_none().p(px(2.0)).rounded(px(9.0)).bg(colors.control).children(tabs)
+    }
+
+    fn wrap_button(&self, colors: &BarColors, cx: &Context<Self>) -> Stateful<Div> {
+        let label = if self.terminal.wraps { "Do not wrap long lines" } else { "Wrap long lines" };
+        let toggle = cx.listener(|pane, _: &ClickEvent, window, cx| {
+            pane.terminal.toggle_wrap(window, cx);
+            cx.notify();
+        });
+        bar_button("wrap", IconName::Wrap, label, colors).on_click(toggle)
     }
 
     /// Stops the task, and the command with it.
     fn stop_button(&self, cx: &Context<Self>) -> Stateful<Div> {
-        let hovered = colors(cx).fill;
         div()
             .id("stop-command")
             .flex()
             .flex_none()
             .items_center()
             .h(px(28.0))
-            .ml(px(8.0))
-            .px(px(11.0))
+            .ml(px(6.0))
+            .px(px(13.0))
             .rounded(radius::PILL)
             .border_1()
-            .border_color(colors(cx).line)
+            .border_color(hex(terminal::BUTTON_EDGE))
             .text_caption()
             .font_weight(FontWeight::MEDIUM)
-            .text_color(colors(cx).stop_text)
+            .text_color(hex(terminal::ERROR))
             .cursor_pointer()
-            .hover(move |button| button.bg(hovered))
+            .hover(|button| button.bg(hex(terminal::CONTROL)))
+            .on_mouse_down(MouseButton::Left, take_press)
             .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.app.read(cx).stop()))
             .child("Stop")
     }
 
-    fn copy_button(
-        &self,
-        id: &'static str,
-        tooltip: &'static str,
-        text: String,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        round_button(id, IconName::Copy, cx)
-            .size(px(28.0))
-            .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.copy(text.clone(), cx)))
-    }
-
-    /// How much of the output is shown, wrapping, and copying it.
-    fn tools(&self, place: usize, command: &Command, cx: &Context<Self>) -> Div {
-        let bar = div().flex().flex_none().items_center().gap(px(4.0)).min_h(px(32.0)).px(px(PADDING));
-        if self.text.text.is_empty() {
-            return bar;
-        }
-        let show_all = command.cut().map(|_| {
-            let load = cx.listener(move |pane: &mut Self, _: &ClickEvent, _, cx| {
-                pane.app.update(cx, |app, cx| app.load_full_output(place, cx));
-            });
-            Button::new("show-all", "Show all", ButtonStyle::Link).small().on_click(load)
-        });
-        let wraps = self.text.wraps;
-        let wrap = round_button("wrap", IconName::TextWrap, cx)
-            .size(px(28.0))
-            .when(wraps, |button| button.bg(colors(cx).fill))
-            .tooltip(move |window, cx| {
-                Tooltip::new(if wraps { "Do not wrap long lines" } else { "Wrap long lines" })
-                    .build(window, cx)
-            })
-            .on_click(cx.listener(|pane, _: &ClickEvent, window, cx| {
-                pane.text.toggle_wrap(window, cx);
-                cx.notify();
-            }));
-        let copy = round_button("copy-output", IconName::Copy, cx)
-            .size(px(28.0))
-            .tooltip(|window, cx| Tooltip::new("Copy the output").build(window, cx))
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.copy(pane.text.text.clone(), cx)));
-        bar.child(note(size_note(command, self.text.line_count), cx).min_w_0().truncate())
-            .children(show_all)
-            .child(div().flex_1())
-            .child(wrap)
-            .child(copy)
-    }
-
-    fn other_commands(&self, session: &SessionState, cx: &Context<Self>) -> Option<impl IntoElement> {
-        let others = self.state.others(session);
-        let rows: Vec<_> = others
-            .into_iter()
-            .filter_map(|index| Some(self.command_row(index, session.commands().nth(index)?, cx)))
-            .collect();
-        let bar = div().flex().flex_col().flex_none().px(px(PADDING - 8.0)).py(px(6.0));
-        (!rows.is_empty()).then(|| bar.border_t_1().border_color(colors(cx).line).children(rows))
-    }
-
-    fn all_commands(&self, session: &SessionState, cx: &Context<Self>) -> Div {
-        let page = div().relative().flex_1().min_h_0().px(px(PADDING - 8.0)).pb(px(PADDING));
-        let count = session.commands().count();
-        if count == 0 {
-            return page.px(px(PADDING)).child(note("No commands yet", cx));
-        }
-        let draw = |pane: &mut Self, range: Range<usize>, _: &mut Window, cx: &mut Context<Self>| {
-            let Some(session) = pane.app.read(cx).session() else { return Vec::new() };
-            let commands = session.commands().skip(range.start);
-            range.zip(commands).map(|(index, command)| pane.command_row(index, command, cx)).collect()
-        };
-        let rows = uniform_list("all-commands", count, cx.processor(draw))
-            .track_scroll(&self.commands_scroll)
-            .size_full();
-        page.child(rows).vertical_scrollbar(&self.commands_scroll)
-    }
-
-    /// A click shows its output.
-    fn command_row(&self, index: usize, command: &Command, cx: &Context<Self>) -> Stateful<Div> {
-        let fill = colors(cx).fill;
+    fn terminal(&self, cx: &Context<Self>) -> Div {
         div()
-            .id(("command", index))
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
-            .w_full()
-            .h(scaled(24.0))
-            .px(px(8.0))
-            .rounded(radius::ROW)
-            .cursor_pointer()
-            .hover(move |row| row.bg(fill))
-            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.pick(index, cx)))
-            .child(command_text(command))
-            .child(status(command, cx))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .pt(px(6.0))
+            .pb(px(8.0))
+            .pl(px(TEXT_INSET))
+            .pr(px(4.0))
+            .child(self.terminal.element(hex(terminal::QUIET)))
+            .child(self.overlay(cx))
+    }
+
+    /// What lies over the text: the commands that the user clicked, how long each one took, and the
+    /// cursor of a running command.
+    fn overlay(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let pane = cx.entity().downgrade();
+        let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
+            let Some(pane) = pane.upgrade() else { return };
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                pane.update(cx, |pane, cx| pane.paint_overlay(bounds, window, cx));
+            });
+        };
+        canvas(|_, _, _| {}, paint).absolute().inset_0()
+    }
+
+    fn paint_overlay(&self, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let area = self.terminal.area.read(cx);
+        let session = self.app.read(cx).session();
+        let (Some(session), Some(visible)) = (session, area.visible_row_range()) else { return };
+        let mut texts = Vec::new();
+        for (place, (block, command)) in self.log.blocks.iter().zip(session.commands()).enumerate() {
+            if block.rows.end <= visible.start || block.rows.start >= visible.end {
+                continue;
+            }
+            let shown = block.rows.start.max(visible.start)..block.rows.end.min(visible.end);
+            let first = area.row_bounds(shown.start);
+            let last = area.row_bounds(shown.end - 1);
+            let is_shown = self.shown.contains(&place);
+            if let (true, Some(first), Some(last)) = (is_shown, first, last) {
+                let top_left = point(bounds.left() + px(10.0), first.top() - px(4.0));
+                let bottom_right = point(bounds.right() - px(10.0), last.bottom() + px(4.0));
+                let place = Bounds::from_corners(top_left, bottom_right);
+                window.paint_quad(fill(place, white().opacity(0.07)).corner_radii(px(7.0)));
+            }
+            if let Some(line) = area.row_bounds(block.rows.start) {
+                texts.push((line.top(), result_text(command), is_shown));
+            }
+            let cursor = area.row_bounds(block.rows.end - 1).filter(|_| command.result.is_none());
+            if let Some(line) = cursor {
+                let at = point(line.left(), line.top() + px(2.0));
+                window.paint_quad(fill(Bounds::new(at, size(px(8.0), px(16.0))), hex(terminal::TEXT)));
+            }
+        }
+        let font_size = scaled(text_size::CODE).to_pixels(window.rem_size());
+        let line_height = scaled(20.0).to_pixels(window.rem_size());
+        for (top, text, is_shown) in texts {
+            let run = TextRun {
+                len: text.len(),
+                font: font(tokens::CODE_FONT),
+                color: hex(terminal::QUIET),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let line = window.text_system().shape_line(text.into(), font_size, &[run], None);
+            let at = point(bounds.right() - px(18.0) - line.width, top);
+            // A long command goes below it.
+            let room = Bounds::new(at - point(px(9.0), px(0.0)), size(line.width + px(9.0), line_height));
+            let behind = if is_shown { terminal::SHOWN } else { terminal::BACKGROUND };
+            window.paint_quad(fill(room, hex(behind)));
+            let _ = line.paint(at, line_height, gpui_kit::TextAlign::Left, None, window, cx);
+        }
     }
 }
 
-/// The line that says what it is about.
-fn command_text(command: &Command) -> Div {
-    div().flex_1().min_w_0().truncate().text_code().child(useful_line(&command.text))
-}
+/// From the edge of the panel to the text. The text area itself adds a little.
+const TEXT_INSET: f32 = 7.0;
 
-/// How it ended, or how long it runs.
-fn status(command: &Command, cx: &App) -> Div {
-    let running = || {
-        let seconds = command.started.map_or(0, |started| (Instant::now() - started).as_secs());
-        format!("{}:{:02}", seconds / 60, seconds % 60)
+fn mark_style(mark: Mark) -> HighlightStyle {
+    let color = match mark {
+        Mark::Prompt | Mark::Good => terminal::PROMPT,
+        Mark::Command => terminal::COMMAND,
+        Mark::Path => terminal::PATH,
+        Mark::Bad => terminal::ERROR,
     };
-    let text = result_text(command).unwrap_or_else(running);
-    div().flex_none().text_caption().text_color(colors(cx).secondary).child(text)
+    HighlightStyle { color: Some(hex(color)), ..HighlightStyle::default() }
 }
 
-fn note(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_caption().text_color(colors(cx).secondary).child(text.into())
-}
-
-fn empty(note: Div) -> Div {
-    div().px(px(10.0)).py(px(8.0)).child(note)
+fn bar_button(
+    id: &'static str,
+    name: IconName,
+    label: impl Into<SharedString>,
+    colors: &BarColors,
+) -> Stateful<Div> {
+    let (label, hovered) = (label.into(), colors.hovered);
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(28.0))
+        .rounded(radius::ROW)
+        .cursor_pointer()
+        .hover(move |button| button.bg(hovered))
+        .on_mouse_down(MouseButton::Left, take_press)
+        .tooltip(move |window, cx| Tooltip::new(label.clone()).build(window, cx))
+        .child(icon(name, 15.0, colors.quiet))
 }
 
 impl Render for OutputPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.update_text(window, cx);
-        let text = self.text.element(cx);
-        let session = self.app.read(cx).session();
-        let newest = session.and_then(|session| self.newest_link(session, cx));
-        let content = session.map(|session| match self.state.tab {
-            Tab::Output => self.output(session, text, cx),
-            Tab::AllCommands => self.all_commands(session, cx),
-        });
-        let top = div().flex().flex_none().flex_wrap().items_center().gap(px(12.0)).p(px(PADDING));
+        self.update_terminal(window, cx);
+        self.update_files(window, cx);
+        let is_terminal = self.tab == Tab::Terminal;
+        let (background, edge) = match is_terminal {
+            true => (hex(terminal::BACKGROUND), hex(terminal::EDGE)),
+            false => (colors(cx).sheet, colors(cx).sheet_edge),
+        };
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .child(top.child(self.tabs(cx)).children(newest))
-            .children(content)
+            .rounded(radius::GROUP)
+            .border_1()
+            .border_color(edge)
+            .bg(background)
+            .text_color(if is_terminal { hex(terminal::TEXT) } else { colors(cx).ink })
+            .overflow_hidden()
+            .child(self.bar(cx))
+            .map(|pane| match is_terminal {
+                true => pane.child(self.terminal(cx)),
+                false => pane.child(self.files(cx)),
+            })
             .with_animation("slide-in", motion::gentle(), |pane, t| {
                 pane.left(px(32.0 * (1.0 - t))).opacity(t)
             })

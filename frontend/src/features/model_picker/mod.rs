@@ -3,8 +3,12 @@
 pub mod state;
 
 use gpui_kit::{
-    AnimationExt, App, Context, Div, Entity, FontWeight, MouseButton, ScrollHandle, Stateful, Window,
-    component::input::{Input, InputEvent, InputState, MoveDown, MoveUp},
+    AnimationExt, App, Context, Div, ElementId, Entity, FocusHandle, FontWeight, KeyDownEvent, MouseButton,
+    ScrollHandle, SharedString, Stateful, Window,
+    component::{
+        input::{Input, InputEvent, InputState},
+        tooltip::Tooltip,
+    },
     div,
     prelude::*,
     px,
@@ -12,26 +16,26 @@ use gpui_kit::{
 
 use crate::{
     app::{AppState, Overlay, Route},
+    features::session::controls::{effort_slider, menu_card},
     models::{self, Effort},
-    theme::{TextStyles, colors, motion, radius, tokens::high_shadow},
+    theme::{TextStyles, colors, motion, radius},
     ui::{IconName, icon},
 };
 use state::{Access, Choice, choices, highlighted};
 
-const WIDTH: f32 = 356.0;
-const ROW_HEIGHT: f32 = 56.0;
-/// Five rows, as in the design. The list scrolls to the others.
-const LIST_HEIGHT: f32 = 296.0;
+const ROW_HEIGHT: f32 = 34.0;
+/// Nine rows. The list scrolls to the others.
+const LIST_HEIGHT: f32 = 9.0 * ROW_HEIGHT;
 /// In a low window the list gives way first, but not further than this.
-const LEAST_LIST_HEIGHT: f32 = 120.0;
-/// In a lower window the levels are only in the effort pill. On Home the card has only the lower half of
-/// the window.
-const LOW_HOME: f32 = 880.0;
-const LOW_SESSION: f32 = 480.0;
+const LEAST_LIST_HEIGHT: f32 = 3.0 * ROW_HEIGHT;
 
 pub struct ModelPicker {
     app: Entity<AppState>,
+    /// Only in the long list.
     search: Entity<InputState>,
+    focus: FocusHandle,
+    /// All models, with a search. Otherwise only those of the provider in use.
+    shows_all: bool,
     /// The name of the model the arrow keys moved to.
     picked: Option<String>,
     scroll: ScrollHandle,
@@ -44,22 +48,30 @@ impl ModelPicker {
         cx.observe_in(&app, window, |picker, _, window, cx| picker.follow_app(window, cx)).detach();
         cx.subscribe_in(&search, window, |picker, _, event: &InputEvent, _, cx| match event {
             InputEvent::Change => picker.pick(None, cx),
-            InputEvent::PressEnter { .. } => picker.choose_highlighted(cx),
-            InputEvent::Focus | InputEvent::Blur => {}
+            InputEvent::PressEnter { .. } | InputEvent::Focus | InputEvent::Blur => {}
         })
         .detach();
-        Self { app, search, picked: None, scroll: ScrollHandle::new(), is_open: false }
+        Self {
+            app,
+            search,
+            focus: cx.focus_handle(),
+            shows_all: false,
+            picked: None,
+            scroll: ScrollHandle::new(),
+            is_open: false,
+        }
     }
 
-    /// Each time it opens, the search is empty and has the focus.
+    /// Each time it opens, it shows the short list.
     fn follow_app(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let was_open = self.is_open;
         self.is_open = self.app.read(cx).overlay == Some(Overlay::ModelPicker);
         if self.is_open && !was_open {
             self.search.update(cx, |search, cx| {
                 search.set_value("", window, cx);
-                search.focus(window, cx);
             });
+            self.shows_all = false;
+            self.focus.focus(window, cx);
             self.pick(None, cx);
         }
         cx.notify();
@@ -69,7 +81,18 @@ impl ModelPicker {
         let app = self.app.read(cx);
         let ollama_models = app.ollama_models.as_deref().unwrap_or_default();
         let search = self.search.read(cx).value();
-        choices(&search, app.model(), ollama_models, |provider| Access::of(provider, app))
+        let mut choices = choices(&search, app.model(), ollama_models, |provider| Access::of(provider, app));
+        if !self.shows_all {
+            let provider = models::provider_of(app.model());
+            choices.retain(|choice| choice.is_current || models::provider_of(&choice.name) == provider);
+        }
+        choices
+    }
+
+    fn show_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_all = true;
+        self.search.update(cx, |search, cx| search.focus(window, cx));
+        self.pick(None, cx);
     }
 
     fn highlighted(&self, choices: &[Choice], cx: &App) -> usize {
@@ -129,28 +152,17 @@ impl ModelPicker {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(46.0))
-            .pl(px(16.0))
-            .pr(px(6.0))
-            .child(icon(IconName::Search, 14.0, colors(cx).secondary))
-            .child(Input::new(&self.search).appearance(false).text_ui())
-    }
-
-    /// Says what a choice changes.
-    fn scope(&self, cx: &App) -> Div {
-        let text = match self.app.read(cx).current {
-            Some(_) => "For this session, from the next message on",
-            None => "For new sessions",
-        };
-        let scope = div().flex_none().px(px(16.0)).pt(px(8.0)).pb(px(2.0));
-        scope.text_caption().text_color(colors(cx).secondary).child(text)
+            .h(px(ROW_HEIGHT))
+            .pl(px(10.0))
+            .child(icon(IconName::Search, 15.0, colors(cx).secondary))
+            .child(Input::new(&self.search).appearance(false).text_body())
     }
 
     fn list(&self, choices: &[Choice], highlighted: usize, cx: &mut Context<Self>) -> Stateful<Div> {
         let rows: Vec<_> = choices
             .iter()
             .enumerate()
-            .map(|(index, choice)| row(index, choice.clone(), index == highlighted, cx))
+            .map(|(index, choice)| row(index, choice.clone(), index == highlighted, self.shows_all, cx))
             .collect();
         let nothing = "No model fits. To use one that is not in the list, type its provider too, such as \
                        groq::model-name.";
@@ -160,156 +172,104 @@ impl ModelPicker {
             .flex()
             .flex_col()
             .flex_shrink(1.0)
-            .gap(px(1.0))
-            .min_h(px(LEAST_LIST_HEIGHT.min(rows.len() as f32 * ROW_HEIGHT + 12.0)))
+            .min_h(px(LEAST_LIST_HEIGHT.min(rows.len() as f32 * ROW_HEIGHT)))
             .max_h(px(LIST_HEIGHT))
-            .p(px(6.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .when(rows.is_empty(), |list| list.child(nothing))
             .children(rows)
     }
 
-    /// The levels of the highlighted model. A click uses that model with the level.
-    fn efforts(&self, choice: &Choice, cx: &mut Context<Self>) -> Option<Div> {
-        let levels = models::efforts(&choice.name);
-        if levels.is_empty() || choice.is_broken {
-            return None;
-        }
-        let colors = colors(cx).clone();
-        let current = self.effort(cx).filter(|effort| levels.contains(effort));
-        let levels = [None].into_iter().chain(levels.iter().copied().map(Some)).map(|level| {
-            let choice = choice.clone();
-            let is_current = level == current;
-            div()
-                .id(models::effort_label(level))
-                .flex()
-                .items_center()
-                .h(px(26.0))
-                .px(px(8.0))
-                .rounded(radius::ROW)
-                .whitespace_nowrap()
-                .cursor_pointer()
-                .map(|part| match is_current {
-                    true => part.bg(colors.fill).text_color(colors.ink).font_weight(FontWeight::MEDIUM),
-                    false => part.hover(move |part| part.bg(colors.fill.opacity(0.5))),
-                })
-                .child(models::effort_label(level))
-                .on_click(cx.listener(move |picker, _, _, cx| picker.choose(&choice, level, cx)))
-        });
-        let efforts = div()
-            .flex()
-            .flex_none()
-            .flex_col()
-            .gap(px(4.0))
-            .px(px(16.0))
-            .py(px(10.0))
-            .text_caption()
-            .text_color(colors.secondary)
-            .child(div().truncate().child(format!("Effort for {}", models::label(&choice.name))))
-            .child(div().flex().flex_wrap().mx(px(-8.0)).children(levels))
-            .child("Higher effort thinks longer and costs more.");
-        Some(efforts)
+    /// For the model in use.
+    fn effort_row(&self, cx: &Context<Self>) -> Option<Div> {
+        let app = self.app.clone();
+        let use_effort = move |effort, cx: &mut App| app.update(cx, |app, cx| app.use_effort(effort, cx));
+        effort_slider(self.app.read(cx).model(), use_effort, cx)
     }
 }
 
-fn row(index: usize, choice: Choice, is_highlighted: bool, cx: &mut Context<ModelPicker>) -> Stateful<Div> {
+fn row(
+    index: usize,
+    choice: Choice,
+    is_highlighted: bool,
+    shows_provider: bool,
+    cx: &mut Context<ModelPicker>,
+) -> Stateful<Div> {
     let colors = colors(cx).clone();
     let label = if choice.is_broken { colors.secondary } else { colors.ink };
-    let text = div()
-        .flex_1()
-        .min_w_0()
-        .child(
-            div()
-                .truncate()
-                .text_ui()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(label)
-                .child(choice.label.clone()),
-        )
-        .child(div().truncate().text_caption().text_color(colors.secondary).child(choice.detail.clone()));
-    let fix = div().flex_none().text_caption().text_color(colors.accent).child("Fix");
+    let name = div().flex_1().min_w_0().truncate().text_color(label).child(choice.label.clone());
+    let note = match (choice.is_broken, shows_provider) {
+        (true, _) => Some(("Fix".to_owned(), colors.accent)),
+        (false, true) => Some((choice.provider.clone(), colors.secondary)),
+        (false, false) => None,
+    };
+    let tooltip = SharedString::from(choice.detail.clone());
+    menu_row(index, is_highlighted, cx)
+        .when(choice.is_current, |row| row.font_weight(FontWeight::MEDIUM))
+        .child(name)
+        .children(note.map(|(note, color)| div().flex_none().text_caption().text_color(color).child(note)))
+        .when(choice.is_current, |row| row.child(icon(IconName::Check, 15.0, label)))
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_click(cx.listener(move |picker, _, _, cx| picker.choose(&choice, picker.effort(cx), cx)))
+}
+
+fn menu_row(id: impl Into<ElementId>, is_highlighted: bool, cx: &App) -> Stateful<Div> {
+    let fill = colors(cx).fill;
     div()
-        .id(index)
+        .id(id)
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(10.0))
         .h(px(ROW_HEIGHT))
         .px(px(10.0))
         .rounded(radius::ROW)
         .cursor_pointer()
         .map(|row| match is_highlighted {
-            true => row.bg(colors.fill),
-            false => row.hover(move |row| row.bg(colors.fill.opacity(0.5))),
+            true => row.bg(fill),
+            false => row.hover(move |row| row.bg(fill.opacity(0.5))),
         })
-        .child(text)
-        .when(choice.is_current, |row| row.child(icon(IconName::Check, 14.0, label)))
-        .when(choice.is_broken, |row| row.child(fix))
-        .on_click(cx.listener(move |picker, _, _, cx| picker.choose(&choice, picker.effort(cx), cx)))
-}
-
-fn manage_row(cx: &mut Context<ModelPicker>) -> Stateful<Div> {
-    let hovered = colors(cx).fill;
-    div()
-        .id("manage-providers")
-        .flex()
-        .flex_none()
-        .items_center()
-        .h(px(40.0))
-        .m(px(6.0))
-        .px(px(10.0))
-        .rounded(radius::ROW)
-        .cursor_pointer()
-        .hover(move |row| row.bg(hovered))
-        .child("Manage providers and keys…")
-        .on_click(cx.listener(|picker, _, _, cx| {
-            picker.app.update(cx, |app, cx| app.show(Route::Settings, cx));
-        }))
 }
 
 impl Render for ModelPicker {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let choices = self.choices(cx);
         let highlighted = self.highlighted(&choices, cx);
-        let low = if self.app.read(cx).current.is_none() { LOW_HOME } else { LOW_SESSION };
-        let is_low = window.viewport_size().height < px(low);
-        let shown = choices.get(highlighted).filter(|_| !is_low);
-        let efforts = shown.and_then(|choice| self.efforts(choice, cx));
-        let colors = colors(cx).clone();
-        let line = || div().flex_none().h(px(1.0)).mx(px(12.0)).bg(colors.line);
-        div()
-            .relative()
-            .flex()
-            .flex_col()
-            .min_h_0()
-            .w(px(WIDTH))
-            .rounded(radius::GROUP)
-            .border_1()
-            .border_color(colors.line)
-            .bg(colors.sheet)
-            .text_color(colors.ink)
-            .text_ui()
-            .shadow(high_shadow())
-            .overflow_hidden()
-            .occlude()
+        let quiet = colors(cx).secondary;
+        let line = colors(cx).hairline;
+        let line = || div().flex_none().h(px(1.0)).my(px(6.0)).mx(px(10.0)).bg(line);
+        let more = || {
+            menu_row("more-models", false, cx).child(icon(IconName::Plus, 15.0, quiet)).child("More models…")
+        };
+        let manage = || {
+            menu_row("providers", false, cx)
+                .child(icon(IconName::Key, 15.0, quiet))
+                .child("Manage providers and keys…")
+        };
+        let last = match self.shows_all {
+            false => more().on_click(cx.listener(|picker, _, window, cx| picker.show_all(window, cx))),
+            true => manage().on_click(cx.listener(|picker, _, _, cx| {
+                picker.app.update(cx, |app, cx| app.show(Route::Settings, cx));
+            })),
+        };
+        menu_card(cx)
+            .track_focus(&self.focus)
             // Captured, because the search field uses these keys too.
-            .capture_action(cx.listener(|picker, _: &MoveUp, _, cx| {
+            .capture_key_down(cx.listener(|picker, event: &KeyDownEvent, _, cx| {
+                match event.keystroke.key.as_str() {
+                    "up" => picker.move_highlight(-1, cx),
+                    "down" => picker.move_highlight(1, cx),
+                    "enter" => picker.choose_highlighted(cx),
+                    _ => return,
+                }
                 cx.stop_propagation();
-                picker.move_highlight(-1, cx);
-            }))
-            .capture_action(cx.listener(|picker, _: &MoveDown, _, cx| {
-                cx.stop_propagation();
-                picker.move_highlight(1, cx);
             }))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|picker, _, _, cx| picker.close(cx)))
-            .child(self.search_row(cx))
-            .child(line())
-            .child(self.scope(cx))
+            .when(self.shows_all, |card| card.child(self.search_row(cx)).child(line()))
             .child(self.list(&choices, highlighted, cx))
-            .children(efforts.map(|efforts| div().flex_none().child(line()).child(efforts)))
+            .children(self.effort_row(cx).map(|row| div().flex_none().child(line()).child(row)))
             .child(line())
-            .child(manage_row(cx))
+            .child(last)
             .with_animation("model-picker", motion::standard(), |card, t| {
                 card.opacity(t).top(px(4.0 * (1.0 - t)))
             })

@@ -18,10 +18,11 @@ pub fn row(text: impl IntoElement, control: impl IntoElement) -> Div {
         .flex()
         .items_center()
         .justify_between()
-        .gap(px(16.0))
+        .gap(px(12.0))
         .min_h(px(52.0))
         .px(px(16.0))
-        .py(px(8.0))
+        .py(px(9.0))
+        .text_body()
         .child(text)
         .child(control)
 }

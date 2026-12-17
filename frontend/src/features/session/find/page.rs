@@ -1,6 +1,6 @@
 //! Finding in the chat: what the page does with its find bar.
 
-use gpui_kit::{Context, Div, Entity, ListOffset, Window, base::text::RangeHighlight, prelude::*, px};
+use gpui_kit::{Context, Entity, ListOffset, Window, base::text::RangeHighlight, prelude::*, px};
 
 use super::{
     FindBar, FindEvent,
@@ -10,9 +10,9 @@ use crate::{
     app::AppEvent,
     features::session::{
         state::Row,
-        view::{FADE, Fold, SessionPage},
+        view::{FADE, SessionPage},
     },
-    theme::{colors, radius},
+    theme::colors,
 };
 
 pub struct Find {
@@ -139,10 +139,6 @@ impl SessionPage {
         };
         let Some(chat) = self.chat_mut() else { return };
         let Some(row) = chat.row_of(entry) else { return };
-        if let Some(Row::Commands(commands)) = chat.rows.get(row) {
-            let fold = Fold::Group(commands.start);
-            chat.open.insert(fold);
-        }
         chat.list.pause_following_tail();
         let is_on_screen = chat.list.bounds_for_item(row).is_some_and(|bounds| {
             let screen = chat.list.viewport_bounds();
@@ -158,12 +154,5 @@ impl SessionPage {
         if let Some(text) = chat.text(row) {
             let _ = text.update(cx, |text, cx| text.reveal_range(range, cx));
         }
-    }
-
-    /// Marks a command if it is the current match. Texts mark the words themselves.
-    pub fn marked(&self, entry: usize, row: Div, cx: &Context<Self>) -> Div {
-        let current = self.find.as_ref().and_then(|find| find.matches.current());
-        let is_current = current.is_some_and(|found| found.entry == entry);
-        row.when(is_current, |row| row.rounded(radius::ROW).bg(colors(cx).working.opacity(0.3)))
     }
 }

@@ -18,20 +18,23 @@
 
 - **AC1** Enter sends, Shift+Enter adds a line. My message shows at once.
 - **AC2** "Thinking" shows within 100 ms, then the reply streams in with Markdown and code.
-- **AC3** Each command shows as a row: running with a spinner and timer, then "Ran …" with its exit status. Several in a row fold into "Ran 3 commands".
+- **AC3** The chat does not show commands, files or changes, only a short line: "Running a command · tests",
+  "Created a file · retry.rs", "Ran 3 commands". A click shows them in the side panel (F5).
 - **AC4** Send turns into Stop in the same place. Stop or Esc ends the task within a second and says so.
 - **AC5** The view keeps 60 fps while text streams, and follows the bottom unless I scroll up.
 - **AC6** A text I have not sent stays with its session, and Home has its own.
-- **AC7** While a task runs, the composer says what I can do. Enter keeps my text and says when I can send it.
+- **AC7** While a task runs, the message box is blank. Enter keeps my text and says when I can send it. The line
+  below says that AI can make mistakes, and that Esc stops.
 - **AC8** In the empty composer, the up arrow brings back my last messages, and the down arrow goes back.
 - **AC9** In a narrow session, whole parts of the bar are left out (effort text, then meter text), never half a word.
-- **AC10** The folder pill always shows the name of the folder. The middle of a long path is left out, and the tooltip has all of it.
+- **AC10** On Home the folders are tabs: the last 3, and a menu with a search for the rest. The current one is
+  always a tab.
 - **AC11** While the task runs and nothing else moves, a row says so: "Thinking", or "Writing a command, 2.1k characters".
 - **AC12** When I read further up, a round button goes to the latest message. It says "New text" or "Answer ready" if something came.
 - **AC13** Each session keeps my place. A session I open for the first time starts at the bottom.
 - **AC14** Code has colours, its language and a copy button. Diffs have red and green lines.
 - **AC15** A selection can go over several messages, mine included.
-- **AC16** ⌘ F or Ctrl F finds text in my messages, the replies and the commands.
+- **AC16** ⌘ F or Ctrl F finds text in my messages and the replies.
 
 ## Test cases
 
@@ -47,16 +50,17 @@
 | 8 | 7 | Press Enter while a task runs | The text stays, a hint shows | manual |
 | 9 | 8 | Up, up, down, down | Last, older, last, empty | `the_up_arrow_brings_back_messages`, `arrows_bring_back_sent_messages` |
 | 10 | 9 | Open the output pane in a narrow window | No part is cut | `a_narrow_bar_leaves_out_whole_parts` |
-| 11 | 10 | Pick a deep folder | `~/…/acme/api` | `the_middle_gives_way_first` |
+| 11 | 10 | Pick a folder that is not among the first 3 | It becomes the first tab | `home_shows_the_current_folder_among_its_tabs` |
 | 12 | 11 | The AI writes a long command, or is quiet after a text | The row shows | `progress_shows_while_a_command_is_written`, `a_quiet_reply_shows_that_we_wait` |
 | 13 | 12 | Scroll up, new text comes, the task ends | "New text", then "Answer ready" | `the_button_says_what_is_new` |
 | 14 | 13 | Scroll up, switch the session and back | The same place | `each_session_keeps_its_place` |
 | 15 | 14 | Code in 17 languages, and a patch | Colours in light and dark | `common_languages_have_colours`, `a_diff_has_red_and_green_lines` |
 | 16 | 14 | Click the copy button of a code block | The code is copied | manual |
 | 17 | 15 | Drag from my message into the reply and back | Both are selected, in order | manual |
-| 18 | 16 | Find text, then Enter, Shift+Enter, Esc | Goes to each match, then closes | `finding_goes_to_messages_and_commands` |
+| 18 | 16 | Find text, then Enter, Shift+Enter, Esc | Goes to each match, then closes | `finding_goes_to_messages` |
+| 19 | 3 | Common commands, running, done and failed | The right line, never the command | `the_chat_names_the_deed_and_not_the_command`, `a_running_command`, `a_group_counts_files_once` |
 
-**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/bridge.rs`
+**Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `chat.rs`, `message.rs`, `hints.rs`, `home.rs`, `find/`, `composer.rs`), `frontend/src/theme/code.rs`, `frontend/src/bridge.rs`
 
 **Status:** Done, manual checks left
 

@@ -86,7 +86,7 @@ impl FindBar {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         round_button(tooltip, name, cx)
-            .size(px(26.0))
+            .size(px(28.0))
             .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
             .on_click(cx.listener(move |_, _, _, cx| cx.emit(event())))
     }
@@ -103,12 +103,12 @@ impl Render for FindBar {
             .w(px(330.0))
             .max_w_full()
             .h(px(38.0))
-            .pl(px(12.0))
-            .pr(px(6.0))
+            .pl(px(13.0))
+            .pr(px(5.0))
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .shadow(low_shadow())
             .occlude()
             // Esc stops the agent everywhere else.
@@ -116,8 +116,8 @@ impl Render for FindBar {
                 UserAction::Stop => cx.emit(FindEvent::Close),
                 _ => cx.propagate(),
             }))
-            .child(icon(IconName::Search, 14.0, colors.secondary))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).text_ui()))
+            .child(icon(IconName::Search, 15.0, colors.secondary))
+            .child(div().flex_1().min_w_0().child(Input::new(&self.input).appearance(false).text_body()))
             .child(count)
             .child(self.button(
                 IconName::ChevronUp,
@@ -131,6 +131,6 @@ impl Render for FindBar {
                 || FindEvent::Step { is_back: false },
                 cx,
             ))
-            .child(self.button(IconName::X, "Close (Esc)", || FindEvent::Close, cx))
+            .child(self.button(IconName::Close, "Close (Esc)", || FindEvent::Close, cx))
     }
 }

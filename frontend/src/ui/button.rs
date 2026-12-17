@@ -91,7 +91,7 @@ impl RenderOnce for Button {
         let none = transparent_black();
         let (background, text, border) = match self.style {
             ButtonStyle::Primary => (colors.ink, colors.on_ink, none),
-            ButtonStyle::Secondary => (colors.sheet, colors.ink, colors.line),
+            ButtonStyle::Secondary => (colors.card, colors.ink, colors.line),
             ButtonStyle::Danger => (colors.stop, white(), none),
             ButtonStyle::Link => (none, colors.accent, none),
             ButtonStyle::Quiet => (none, colors.ink, none),
@@ -106,8 +106,8 @@ impl RenderOnce for Button {
         };
         let (height, padding) = match (self.style, self.is_small) {
             (ButtonStyle::Link, _) => (px(28.0), px(2.0)),
-            (_, true) => (px(28.0), px(12.0)),
-            (_, false) => (px(36.0), px(16.0)),
+            (_, true) => (px(30.0), px(13.0)),
+            (_, false) => (px(34.0), px(16.0)),
         };
         div()
             .id(self.id)
@@ -153,6 +153,11 @@ pub fn take_press(_: &MouseDownEvent, window: &mut Window, _: &mut App) {
 
 /// A button with only an icon. Add `on_click` and a tooltip to it.
 pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> Stateful<Div> {
+    icon_button(id, icon(name, 16.0, colors(cx).ink), cx)
+}
+
+/// The same with an icon of another size or colour.
+pub fn icon_button(id: impl Into<ElementId>, icon: impl IntoElement, cx: &App) -> Stateful<Div> {
     let hovered = colors(cx).fill;
     div()
         .id(id)
@@ -165,5 +170,5 @@ pub fn round_button(id: impl Into<ElementId>, name: IconName, cx: &App) -> State
         .cursor_pointer()
         .hover(move |button| button.bg(hovered))
         .on_mouse_down(MouseButton::Left, take_press)
-        .child(icon(name, 16.0, colors(cx).ink))
+        .child(icon)
 }

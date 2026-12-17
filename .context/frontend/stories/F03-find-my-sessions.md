@@ -12,25 +12,32 @@
 
 ## Acceptance criteria
 
-- **AC1** The sidebar lists folders, each with its sessions, pinned first, then newest first, and a count. Archived
-  sessions are in an "Archived" fold at the end, which is only there if there are any.
-- **AC2** Each session shows a dot: working (amber, breathing), done (green), error (red), idle (ring).
+- **AC1** The sidebar lists folders, each with a coloured letter and its sessions, pinned first, then newest
+  first. Archived sessions are in an "Archived" fold at the end, which is only there if there are any.
+- **AC2** Each session shows a dot: working (orange, breathing), just done (green), error (red), else grey.
 - **AC3** Clicking a session opens it. Ctrl Up and Ctrl Down move between sessions, in the order of
   the sidebar.
-- **AC4** New session (Ctrl N) starts a session in the current folder. The + button adds a folder.
-- **AC5** The cost card shows today's cost, tokens and a 7-day bar chart.
+- **AC4** New session (Ctrl N, or the pen icon) starts a session in the current folder. The + on a folder starts
+  one there.
+- **AC5** At the bottom are the settings, and today's cost with a small bar for each of the last 7 days.
+- **AC6** A click on a folder folds it, and this is remembered while Codez runs. The open session stays in
+  sight. If Codez works in a hidden one, the folder has an orange dot.
+- **AC7** At most 6 folders and 5 sessions of each are shown. "Show all" and "more folders" bring the rest.
+- **AC8** The open session is a bubble that grows out of the chat.
 
 ## Test cases
 
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
-| 1 | 1 | Open with 3 folders and 9 sessions | Grouped, counted, newest first | `sidebar_groups_sessions_by_folder` |
+| 1 | 1 | Open with 3 folders and 9 sessions | Grouped, newest first | `sidebar_groups_sessions_by_folder` |
 | 2 | 2 | A task runs, then finishes | Dot goes amber, then green | `status_dot_follows_the_task` |
 | 3 | 3 | Click a session, then press Ctrl Down | The next session opens | manual |
 | 4 | 4 | Press Ctrl N | A new session in the same folder | `main_key_n_starts_a_session` |
 | 5 | 1 | Pin an older session | It is first in its folder, also for Ctrl Down | `pinned_sessions_are_first_in_their_folder` |
 | 6 | 1 | Archive a session | It leaves its folder and is in "Archived" | `archived_sessions_are_apart` |
 | 7 | 5 | Sessions with usage today and earlier | Card totals match the sessions' usage | `cost_card_sums_today` |
+| 8 | 1 | Use a new folder | The others keep their colour | `a_new_folder_does_not_change_the_colour_of_the_others` |
+| 9 | 6, 7 | Fold a folder, press "Show all" | As described | checked in pictures |
 
 **Code:** `frontend/src/features/sidebar/`
 

@@ -190,7 +190,7 @@ fn the_button_says_what_is_new(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn finding_goes_to_messages_and_commands(cx: &mut TestAppContext) {
+fn finding_goes_to_messages(cx: &mut TestAppContext) {
     let (mut chat, _) = open(cx);
     chat.press("secondary-f");
     assert_eq!(chat.found().as_deref(), Some(""), "the bar is open and empty");
@@ -210,9 +210,13 @@ fn finding_goes_to_messages_and_commands(cx: &mut TestAppContext) {
     assert_eq!(chat.found().as_deref(), Some("3 of 3"));
 
     chat.press("secondary-a");
-    chat.cx.simulate_input("cargo test 3");
+    chat.cx.simulate_input("question 3");
     chat.cx.run_until_parked();
     assert_eq!(chat.found().as_deref(), Some("1 of 1"));
+    chat.press("secondary-a");
+    chat.cx.simulate_input("cargo test");
+    chat.cx.run_until_parked();
+    assert_eq!(chat.found().as_deref(), Some("No results"), "the chat does not show commands");
     chat.press("escape");
     assert_eq!(chat.found(), None);
 }

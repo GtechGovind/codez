@@ -13,7 +13,10 @@ use crate::{
     actions::{Run, UserAction},
     app::{AppState, SessionPopup},
     platform::{DELETE_KEY, FILE_MANAGER},
-    theme::{TextStyles, colors, motion, radius, tokens::high_shadow},
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{high_shadow, scaled},
+    },
 };
 
 pub struct SessionMenu {
@@ -97,7 +100,7 @@ impl SessionMenu {
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .shadow(high_shadow())
             .occlude()
             .track_focus(&self.focus)
@@ -109,7 +112,7 @@ impl SessionMenu {
                     menu.app.update(cx, |app, cx| app.ask_to_delete(&on_key, cx));
                 }
             }))
-            .child(item("Rename".into(), rename).child(key("F2", cx)))
+            .child(item("Rename".into(), rename).child(key("F2", cx).text_color(colors.ink)))
             .child(item(pin.into(), pin_job))
             .child(unless_working("Duplicate", AppState::duplicate_session))
             .child(item(show_folder.into(), AppState::show_session_folder))
@@ -154,22 +157,23 @@ fn row(label: impl Into<SharedString>, color: Hsla) -> Div {
         .items_center()
         .h(px(34.0))
         .px(px(10.0))
-        .rounded(radius::ROW)
+        .rounded(px(7.0))
         .text_ui()
         .text_color(color)
         .child(div().flex_1().child(label.into()))
 }
 
 fn key(key: &'static str, cx: &App) -> Div {
-    div().ml(px(18.0)).text_caption().text_color(colors(cx).secondary).child(key)
+    div().ml(px(18.0)).text_size(scaled(12.0)).text_color(colors(cx).secondary).child(key)
 }
 
 fn why_not(cx: &App) -> Div {
     div()
         .px(px(10.0))
         .pt(px(4.0))
-        .pb(px(6.0))
+        .pb(px(8.0))
         .text_caption()
+        .line_height(scaled(18.75))
         .text_color(colors(cx).secondary)
         .child("Codez is working here. Stop it to duplicate, archive or delete the session.")
 }

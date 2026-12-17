@@ -16,6 +16,7 @@ use gpui_kit::{
 use crate::{
     app::AppState,
     theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    ui,
 };
 use state::{OnboardingState, Step};
 
@@ -85,16 +86,20 @@ fn next_button(id: &'static str, label: &'static str, cx: &App) -> Stateful<Div>
 
 /// The top of steps 2 and 3.
 fn heading(step: &'static str, title: &'static str, text: &'static str, cx: &App) -> Div {
-    let title = div()
-        .mt(px(8.0))
-        .text_size(scaled(30.0))
-        .line_height(scaled(38.0))
-        .font_weight(FontWeight::BOLD)
-        .child(title);
+    let title = div().mt(px(8.0)).child(ui::title(title, 30.0, FontWeight::BOLD, -0.025));
     div()
-        .child(div().text_caption().text_color(colors(cx).secondary).child(step))
+        .child(
+            div().text_caption().font_weight(FontWeight::MEDIUM).text_color(colors(cx).secondary).child(step),
+        )
         .child(title)
-        .child(div().mt(px(6.0)).text_size(scaled(15.0)).line_height(scaled(23.0)).child(text))
+        .child(
+            div()
+                .mt(px(8.0))
+                .text_reading()
+                .line_height(scaled(23.25))
+                .text_color(colors(cx).soft)
+                .child(text),
+        )
 }
 
 /// The small title above the key and above the first tasks.
@@ -124,7 +129,7 @@ impl Render for Onboarding {
         let page = div()
             .flex()
             .flex_col()
-            .gap(px(26.0))
+            .gap(px(if step == Step::Welcome { 28.0 } else { 24.0 }))
             .w_full()
             .max_w(px(width))
             .child(content)

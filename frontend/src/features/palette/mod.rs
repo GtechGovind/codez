@@ -15,7 +15,7 @@ use gpui_kit::{
 use crate::{
     actions::UserAction,
     app::{AppState, Overlay, folder_name},
-    theme::{TextStyles, colors, motion, radius, tokens},
+    theme::{TextStyles, colors, motion, tokens},
     ui::{IconName, icon},
 };
 use state::{Item, PaletteState, Session};
@@ -140,10 +140,10 @@ impl Palette {
             .w(px(WIDTH))
             .max_w_full()
             .max_h_full()
-            .rounded(radius::GROUP)
-            .bg(colors.sheet)
+            .rounded(px(18.0))
+            .bg(colors.card)
             .text_color(colors.ink)
-            .shadow(tokens::high_shadow())
+            .shadow(vec![tokens::ring(colors.line, 1.0), tokens::shadow(0.22, 24.0, 60.0)])
             .overflow_hidden()
             .occlude()
             // Captured, because the input uses these keys too.
@@ -204,8 +204,7 @@ impl Palette {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .px(px(6.0))
-            .pt(px(8.0))
-            .pb(px(6.0))
+            .py(px(6.0))
             .when(is_empty, |list| list.child(nothing))
             .when(!rows.is_empty(), |list| list.child(heading("Actions", cx)).children(rows))
             .when(!sessions.is_empty(), |list| list.child(heading("Sessions", cx)).children(sessions))
@@ -227,7 +226,7 @@ impl Palette {
             .gap(px(12.0))
             .h(px(if snippet.is_some() { 54.0 } else { 40.0 }))
             .px(px(12.0))
-            .rounded(radius::ROW)
+            .rounded(px(9.0))
             .cursor_pointer()
             .when(is_selected, |row| row.bg(colors.fill))
             .child(icon(name, 16.0, colors.ink))
@@ -236,7 +235,7 @@ impl Palette {
                     div().truncate().text_caption().text_color(colors.secondary).child(snippet)
                 }),
             ))
-            .child(div().flex_none().text_caption().text_color(colors.secondary).child(keys))
+            .child(div().flex_none().text_size(tokens::scaled(13.0)).text_color(colors.secondary).child(keys))
             // Not `on_hover`: an item that opens under a resting mouse must not be selected.
             .on_mouse_move(cx.listener(move |palette, _, _, cx| palette.hover(index, cx)))
             .on_click(cx.listener(move |palette, _, _, cx| {
@@ -257,19 +256,19 @@ fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
         }
         Item::OpenSession(session) => {
             let title = if session.title.is_empty() { "Untitled" } else { &session.title };
-            (IconName::MessageSquare, title.to_owned().into(), folder_name(&session.folder).into())
+            (IconName::Chat, title.to_owned().into(), folder_name(&session.folder).into())
         }
     }
 }
 
 fn action_icon(action: UserAction) -> IconName {
     match action {
-        UserAction::NewSession => IconName::SquarePen,
+        UserAction::NewSession => IconName::Pen,
         UserAction::SwitchModel => IconName::CirclePlus,
         UserAction::OpenFolder => IconName::Folder,
         UserAction::ToggleOutputPane => IconName::PanelRight,
-        UserAction::EditTranscript => IconName::PenLine,
-        _ => IconName::Settings,
+        UserAction::EditTranscript => IconName::Pen,
+        _ => IconName::Gear,
     }
 }
 
@@ -278,9 +277,11 @@ fn heading(text: &'static str, cx: &App) -> Div {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .h(px(32.0))
         .px(px(12.0))
-        .text_caption()
+        .pt(px(12.0))
+        .pb(px(8.0))
+        .text_size(tokens::scaled(13.0))
+        .line_height(tokens::scaled(16.0))
         .font_weight(FontWeight::MEDIUM)
         .text_color(colors(cx).secondary)
         .child(text)
@@ -336,7 +337,7 @@ impl Render for Palette {
             .px(px(16.0))
             .pt(px(110.0))
             .pb(px(16.0))
-            .bg(black().opacity(0.26))
+            .bg(black().opacity(0.28))
             .occlude()
             .on_click(cx.listener(|palette, _, _, cx| {
                 palette.app.update(cx, |app, cx| app.close_overlay(cx));

@@ -4,7 +4,7 @@ use codez_app::features::session::plain_words::{names_an_error, plain_words, use
 
 /// `Wrote src/a.rs`, or nothing if it is not sure.
 fn words(command: &str) -> Option<String> {
-    plain_words(command).map(|words| format!("{} {}", words.verb, words.what))
+    plain_words(command).map(|words| format!("{} {}", words.verb, words.what.join(", ")))
 }
 
 #[track_caller]

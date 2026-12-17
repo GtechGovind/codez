@@ -22,7 +22,10 @@ use crate::{
     models::{MAIN_PROVIDERS, Provider},
     ollama,
     platform::KEY_STORE,
-    theme::{TextStyles, colors, radius, tokens::high_shadow},
+    theme::{
+        TextStyles, colors, radius,
+        tokens::{high_shadow, scaled},
+    },
     ui::{self, Button, ButtonStyle, IconName, icon},
 };
 
@@ -99,7 +102,7 @@ impl KeyForm {
     }
 }
 
-/// The field and its button, below the row of the provider.
+/// The field and its button, below the name of the provider.
 impl Render for KeyForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let save = Button::new("save-key", "Save", ButtonStyle::Primary)
@@ -110,9 +113,7 @@ impl Render for KeyForm {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .pl(px(58.0))
-            .pr(px(16.0))
-            .pb(px(12.0))
+            .pt(px(8.0))
             .child(div().flex().items_center().gap(px(8.0)).child(field).child(save))
             .children(self.error_line(cx))
     }
@@ -126,7 +127,7 @@ impl SettingsView {
         let mut rows: Vec<_> = self.key_forms.iter().filter_map(|form| self.provider_row(form, cx)).collect();
         rows.push(self.other_provider_row(cx));
         div()
-            .child(div().text_color(colors(cx).secondary).child(about))
+            .child(div().text_ui().text_color(colors(cx).secondary).child(about))
             .child(ui::group(rows, cx))
             .child(ui::group(vec![self.ollama_row(cx)], cx))
     }
@@ -165,12 +166,18 @@ impl SettingsView {
         );
         // A rejected key always shows its field, so there is nothing to open.
         let is_rejected = status == KeyStatus::Rejected;
-        let control = div().flex_none().when(!is_rejected, |control| control.child(toggle));
         let initial = div().font_weight(FontWeight::SEMIBOLD).child(&provider.name[..1]);
-        let text = with_tile(initial, provider.name, div().text_color(color).child(detail), cx);
-        let row = self.highlight(provider_row(provider), ui::row(text, control), cx);
         let field = (is_open || is_rejected).then(|| form.clone());
-        Some(div().child(row).children(field).into_any_element())
+        let is_high = field.is_some();
+        let detail = div().child(div().text_color(color).child(detail)).children(field);
+        let text = with_tile(initial, provider.name, detail, cx).flex_1();
+        // With a field below the name, the tile stays beside the name.
+        let text = text.when(is_high, |text| text.items_start());
+        let row = match is_rejected {
+            true => ui::row(text, div().hidden()),
+            false => ui::row(text, toggle),
+        };
+        Some(self.highlight(provider_row(provider), row, cx).into_any_element())
     }
 
     fn other_provider_row(&self, cx: &Context<Self>) -> AnyElement {
@@ -204,7 +211,9 @@ impl SettingsView {
     pub(super) fn add_provider_sheet(&self, cx: &Context<Self>) -> impl IntoElement {
         let colors = colors(cx);
         let form = self.new_key.read(cx);
-        let label = |text: &'static str| div().pt(px(4.0)).font_weight(FontWeight::MEDIUM).child(text);
+        let label = |text: &'static str| {
+            div().pt(px(6.0)).text_size(scaled(13.0)).font_weight(FontWeight::MEDIUM).child(text)
+        };
         let cancel = Button::new("cancel", "Cancel", ButtonStyle::Secondary)
             .on_click(cx.listener(|view, _, window, cx| view.close_sheet(window, cx)));
         let save = cx.listener(|view, _, window, cx| {
@@ -216,13 +225,13 @@ impl SettingsView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .w(px(464.0))
+            .w(px(420.0))
             .max_w_full()
             .p(px(22.0))
             .rounded(radius::GROUP)
             .border_1()
             .border_color(colors.line)
-            .bg(colors.sheet)
+            .bg(colors.card)
             .shadow(high_shadow())
             .occlude()
             .child(div().text_heading().child("Add a provider"))
@@ -267,9 +276,9 @@ fn with_tile(sign: impl IntoElement, title: &'static str, detail: Div, cx: &App)
         .rounded(radius::ROW)
         .border_1()
         .border_color(colors(cx).line)
-        .bg(colors(cx).sheet)
+        .bg(colors(cx).card)
         .child(sign);
-    let title = div().font_weight(FontWeight::MEDIUM).child(title);
-    let text = div().flex().flex_col().min_w_0().child(title).child(detail.text_caption());
-    div().flex().items_center().gap(px(10.0)).min_w_0().child(tile).child(text)
+    let detail = detail.text_caption().line_height(scaled(19.4));
+    let text = div().flex().flex_col().flex_1().min_w_0().gap(px(2.0)).child(title).child(detail);
+    div().flex().items_center().gap(px(12.0)).min_w_0().child(tile).child(text)
 }

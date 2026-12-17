@@ -11,8 +11,8 @@ use super::shell::{self, RedirectKind, Step};
 pub struct PlainWords {
     /// `Wrote`, `Read`, `Ran` ...
     pub verb: &'static str,
-    /// `src/llm/retry.rs`
-    pub what: String,
+    /// `src/llm/retry.rs`. More than one, if the same was done with each of them.
+    pub what: Vec<String>,
     /// Where the content of the written file stands in the command.
     pub content: Option<Range<usize>>,
 }
@@ -24,14 +24,14 @@ struct Deed {
     content: Option<Range<usize>>,
 }
 
-const WROTE: &str = "Wrote";
-const ADDED: &str = "Added to";
-const EDITED: &str = "Edited";
-const READ: &str = "Read";
-const LISTED: &str = "Listed";
-const SEARCHED: &str = "Searched for";
-const CREATED: &str = "Created folder";
-const DELETED: &str = "Deleted";
+pub const WROTE: &str = "Wrote";
+pub const ADDED: &str = "Added to";
+pub const EDITED: &str = "Edited";
+pub const READ: &str = "Read";
+pub const LISTED: &str = "Listed";
+pub const SEARCHED: &str = "Searched for";
+pub const CREATED: &str = "Created folder";
+pub const DELETED: &str = "Deleted";
 const RAN: &str = "Ran";
 
 /// Words that start a block or a definition. What follows may run never, or many times.
@@ -66,7 +66,7 @@ pub fn plain_words(command: &str) -> Option<PlainWords> {
             what.push(thing);
         }
     }
-    is_one_thing.then(|| PlainWords { verb, what: what.join(", "), content })
+    is_one_thing.then_some(PlainWords { verb, what, content })
 }
 
 /// A program can fail although the whole command went well, as in `cat missing; ls`. Then it says so.

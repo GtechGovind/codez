@@ -9,7 +9,7 @@ mod providers;
 pub mod state;
 
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, ScrollHandle, SharedString, Window,
+    AnyElement, App, Context, Div, Entity, FontWeight, ScrollHandle, SharedString, Window,
     component::{
         IndexPath,
         input::{Input, InputEvent, InputState},
@@ -28,11 +28,17 @@ use self::{
 use crate::{
     app::{AppState, Route},
     models::{MAIN_PROVIDERS, MODELS, OTHER_PROVIDERS, label},
-    theme::{TextStyles, colors, radius},
+    theme::{
+        TextStyles, colors, radius,
+        tokens::{scaled, text_size},
+    },
     title_bar::WindowTop,
     ui,
     workspace::{COMPACT_WIDTH, sheet},
 };
+
+/// Beside the text of the sheet, in a narrow window.
+const PAGE_PADDING: f32 = 24.0;
 
 pub struct SettingsView {
     app: Entity<AppState>,
@@ -83,7 +89,7 @@ impl SettingsView {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&app, window, Self::follow_app).detach();
 
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search settings"));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder("Search"));
         cx.subscribe(&search_input, |view, input, event, cx| {
             if let InputEvent::Change = event {
                 view.search = Search::new(&input.read(cx).value());
@@ -211,7 +217,7 @@ impl SettingsView {
         let control = match field.unit() {
             Some(unit) => text_field(input)
                 .w(px(160.0))
-                .suffix(div().text_caption().text_color(colors.secondary).child(unit)),
+                .suffix(div().text_size(scaled(13.0)).text_color(colors.secondary).child(unit)),
             None => text_field(input).w(px(280.0)),
         };
         let error = error.clone().map(|error| {
@@ -223,7 +229,7 @@ impl SettingsView {
 
     /// `detail` is the smaller line below the title.
     fn row(&self, row: Row, detail: Option<Div>, control: impl IntoElement, cx: &Context<Self>) -> Div {
-        let text = div().flex().flex_col().min_w_0().child(row.title).children(detail);
+        let text = div().flex().flex_col().min_w_0().gap(px(2.0)).child(row.title).children(detail);
         self.highlight(row, ui::row(text, control), cx)
     }
 
@@ -260,22 +266,23 @@ impl SettingsView {
             Page::Data => self.data(cx),
             Page::About => self.about(cx),
         };
-        let title = div()
-            .map(|title| if is_first { title.text_title() } else { title.text_heading() })
-            .child(page.title());
+        let title = match is_first {
+            true => ui::title(page.title(), text_size::TITLE, FontWeight::BOLD, -0.02).into_any_element(),
+            false => div().text_heading().child(page.title()).into_any_element(),
+        };
         div()
             .flex()
             .flex_col()
             .flex_none()
-            .gap(px(10.0))
-            .w(px(728.0))
+            .gap(px(14.0))
+            .w(px(680.0 + 2.0 * PAGE_PADDING))
             .max_w_full()
-            .px(px(24.0))
-            .pt(px(28.0))
+            .px(px(PAGE_PADDING))
+            .pt(px(32.0))
             // Every page can then be scrolled to the top, which selects it in the sidebar.
             .when(is_last, |page| page.min_h_full())
             .child(title)
-            .child(content.flex().flex_col().gap(px(16.0)))
+            .child(content.flex().flex_col().gap(px(14.0)))
     }
 
     fn pages(&self, pages: &[Page], cx: &Context<Self>) -> Div {
@@ -333,11 +340,11 @@ fn model_choices(current: &str) -> Vec<Choice> {
 
 /// The smaller line below the title of a row.
 fn detail(text: impl Into<SharedString>, cx: &App) -> Div {
-    div().text_caption().text_color(colors(cx).secondary).child(text.into())
+    div().text_caption().line_height(scaled(19.4)).text_color(colors(cx).secondary).child(text.into())
 }
 
 fn text_field(input: &Entity<InputState>) -> Input {
-    Input::new(input).h(px(30.0)).text_ui()
+    Input::new(input).h(px(32.0)).rounded(radius::ROW).text_ui()
 }
 
 impl Render for SettingsView {
@@ -354,11 +361,13 @@ impl Render for SettingsView {
             .px(px(8.0))
             .pt(top.sheet_gap())
             .pb(px(8.0))
+            // The bubble of the selected page lies on the border of the sheet, so the list is drawn last.
             .map(|screen| match is_compact {
-                true => screen.flex_col().child(self.compact_nav(top, cx)),
-                false => screen.child(self.nav(&pages, top, cx)),
+                true => screen.flex_col().child(self.compact_nav(top, cx)).child(self.pages(&pages, cx)),
+                false => {
+                    screen.flex_row_reverse().child(self.pages(&pages, cx)).child(self.nav(&pages, top, cx))
+                }
             })
-            .child(self.pages(&pages, cx))
             .when(is_adding, |screen| screen.child(self.add_provider_sheet(cx)))
     }
 }

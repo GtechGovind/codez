@@ -9,30 +9,36 @@ pub struct Part {
     pub color: Hsla,
 }
 
-/// How full the context is, as a ring. `share` is from 0 to 1.
-pub fn context_ring(share: f32, color: Hsla, track: Hsla) -> impl IntoElement {
-    let paint = move |bounds, (), window: &mut Window, _: &mut gpui_kit::App| {
-        paint_arc(bounds, 1.0, track, window);
-        paint_arc(bounds, share.clamp(0.0, 1.0), color, window);
+/// How full the context is: a circle, filled from the top as far as it is used. `share` is from 0 to 1.
+pub fn context_meter(share: f32, fill: Hsla, edge: Hsla) -> impl IntoElement {
+    let paint = move |bounds: Bounds<Pixels>, (), window: &mut Window, _: &mut gpui_kit::App| {
+        paint_slice(bounds, share.clamp(0.0, 1.0), fill, window);
     };
-    canvas(|_, _, _| {}, paint).flex_none().size(px(16.0))
+    div()
+        .flex_none()
+        .size(px(18.0))
+        .p(px(1.0))
+        .rounded_full()
+        .border(px(1.5))
+        .border_color(edge)
+        .child(canvas(|_, _, _| {}, paint).size_full())
 }
 
-/// An arc from the top, clockwise.
-fn paint_arc(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Window) {
+/// A slice of a circle, clockwise from the top.
+fn paint_slice(bounds: Bounds<Pixels>, share: f32, color: Hsla, window: &mut Window) {
     const STEPS: usize = 48;
     if share <= 0.0 {
         return;
     }
-    let width = px(2.0);
-    let radius = bounds.size.width / 2.0 - width;
+    let radius = bounds.size.width / 2.0;
     let at = |step: usize| {
         let angle = TAU * share * step as f32 / STEPS as f32 - PI / 2.0;
         bounds.center() + point(radius * angle.cos(), radius * angle.sin())
     };
-    let mut path = PathBuilder::stroke(width);
-    path.move_to(at(0));
-    (1..=STEPS).for_each(|step| path.line_to(at(step)));
+    let mut path = PathBuilder::fill();
+    path.move_to(bounds.center());
+    (0..=STEPS).for_each(|step| path.line_to(at(step)));
+    path.close();
     if let Ok(path) = path.build() {
         window.paint_path(path, color);
     }

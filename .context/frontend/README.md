@@ -5,9 +5,9 @@ The window for Codez, built with GPUI. The backend stories live in [../backend](
 - [gpui-fit.md](gpui-fit.md): can we build the design in GPUI? Yes. It says what matches exactly and
   what changes slightly.
 - [architecture.md](architecture.md): folder structure, modules and how data flows
-- Design: the [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u). It was brought in line with
-  the app on 17 Dec 2026.
-- [design/](design/): one PNG per artboard of the first design, before that update. Where a PNG and the
+- Design: the [canvas](https://claude.ai/artifact/PqHzCdupEQDD59YEjkWz7u). Govind approved the
+  new design there on 17 Dec 2026, and the app follows it in every size and colour.
+- [design/](design/): one PNG per artboard of the first design. Where a PNG and the
   canvas differ, the canvas is right.
 - `stories/`: one file per story. Each one links its design.
 

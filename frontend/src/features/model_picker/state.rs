@@ -43,6 +43,7 @@ pub struct Choice {
     /// What the backend's settings hold.
     pub name: String,
     pub label: String,
+    pub provider: String,
     /// The provider, and a short note.
     pub detail: String,
     pub is_current: bool,
@@ -67,6 +68,7 @@ pub fn choices(
         Choice {
             name: name.into(),
             label: label.into(),
+            provider: provider.into(),
             detail: format!("{provider} · {}", access.problem().unwrap_or(note)),
             is_current: name == current,
             is_broken: access != Access::Ready,

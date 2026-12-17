@@ -12,26 +12,44 @@ use std::{
     time::{Duration, Instant},
 };
 
+use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, ScrollHandle,
-    SharedString, Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, ScrollHandle, SharedString,
+    Stateful, Window, component::tooltip::Tooltip, div, prelude::*, px, white,
 };
 
 use crate::{
     actions::{UserAction, shortcut_of},
     app::{AppState, FolderGroup, Overlay, folder_name, group_by_folder},
-    theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    platform::KEY_GAP,
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{self, scaled},
+    },
     ui::{self, IconName},
+    workspace::GAP,
 };
 use clock::Clock;
 use folders::archived;
+pub use folders::folders_by_age;
 use rename::Rename;
 
-const ROW_HEIGHT: f32 = 34.0;
+const FOLDER_HEIGHT: f32 = 32.0;
+/// The chats are smaller than their folders, so that they look like parts of them.
+const CHAT_HEIGHT: f32 = 27.0;
+/// From the right end of a row to the page.
+const REACH: f32 = 2.0 * GAP;
+/// Of more folders, the last used are shown.
+pub const FOLDERS_SHOWN: usize = 6;
+/// Of more chats in a folder, the last used are shown.
+pub const CHATS_SHOWN: usize = 5;
 
 pub struct Sidebar {
     app: Entity<AppState>,
     folded: HashSet<PathBuf>,
+    /// Folders that show all their chats.
+    unfolded: HashSet<PathBuf>,
+    are_all_folders_shown: bool,
     is_archive_open: bool,
     rename: Option<Rename>,
     scroll: ScrollHandle,
@@ -59,6 +77,8 @@ impl Sidebar {
         Self {
             app,
             folded: HashSet::new(),
+            unfolded: HashSet::new(),
+            are_all_folders_shown: false,
             is_archive_open: false,
             rename: None,
             scroll: ScrollHandle::new(),
@@ -82,75 +102,95 @@ impl Sidebar {
     }
 
     fn header(&self, cx: &App) -> Div {
-        let fold = ui::round_button("fold", IconName::PanelLeft, cx)
-            .size(px(28.0))
-            .tooltip(|window, cx| Tooltip::new("Hide sidebar").build(window, cx))
-            .on_click(self.run(UserAction::ToggleSidebar));
+        let button = |id, icon, about: &'static str, action| {
+            ui::round_button(id, icon, cx)
+                .tooltip(move |window, cx| Tooltip::new(about).build(window, cx))
+                .on_click(self.run(action))
+        };
+        let new_session = button("new-session", IconName::SquarePen, "New session", UserAction::NewSession);
+        let fold = button("fold", IconName::PanelLeft, "Hide sidebar", UserAction::ToggleSidebar);
         div()
             .flex()
+            .flex_none()
             .items_center()
             .gap(px(10.0))
-            .pl(px(6.0))
-            .pr(px(8.0))
+            .px(px(6.0))
+            .pb(px(14.0))
             .child(ui::logo(px(28.0), cx))
-            .child(div().flex_1().text_size(scaled(16.0)).font_weight(FontWeight::SEMIBOLD).child("Codez"))
+            .child(div().flex_1().child(ui::title("Codez", 17.0, FontWeight::SEMIBOLD, -0.01)))
+            .child(new_session)
             .child(fold)
     }
 
-    fn actions(&self, cx: &Context<Self>) -> Div {
+    fn search(&self, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
-        let hovered = colors.ink.opacity(0.88);
-        let new_session = div()
-            .id("new-session")
-            .flex()
-            .flex_1()
-            .items_center()
-            .gap(px(9.0))
-            .h(px(36.0))
-            .px(px(12.0))
-            .rounded(radius::ROW)
-            .bg(colors.ink)
-            .text_color(colors.on_ink)
+        let hovered = colors.ink.opacity(0.09);
+        let keys = div()
+            .flex_none()
+            .px(px(6.0))
+            .py(px(1.0))
+            .rounded(px(5.0))
+            .bg(colors.on_shell)
+            .text_size(scaled(11.5))
+            .children(shortcut_of(UserAction::OpenPalette).map(|shortcut| shortcut.keys.join(KEY_GAP)));
+        search_box(cx)
+            .id("search")
             .cursor_pointer()
-            .hover(move |button| button.bg(hovered))
-            .on_click(self.run(UserAction::NewSession))
-            .child(ui::icon(IconName::Plus, 14.0, colors.on_ink))
-            .child(div().flex_1().text_ui().font_weight(FontWeight::MEDIUM).child("New session"))
-            .child(keys_of(UserAction::NewSession).opacity(0.6));
-        let search = ui::round_button("search", IconName::Search, cx)
-            .size(px(36.0))
-            .border_1()
-            .border_color(hairline(cx))
-            .bg(colors.sheet)
-            .tooltip(|window, cx| Tooltip::new("Search and actions").build(window, cx))
+            .hover(move |field| field.bg(hovered))
             .on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.toggle_overlay(Overlay::Palette, cx));
-            }));
-        div().flex().gap(px(6.0)).child(new_session).child(search)
+            }))
+            .child(div().flex_1().child("Search"))
+            .child(keys)
     }
 
-    fn folders_title(&self, cx: &App) -> Div {
-        let add = add_button("add-folder", "Open a folder", cx).on_click(self.run(UserAction::OpenFolder));
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .pl(px(10.0))
-            .pr(px(6.0))
-            .text_size(scaled(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(colors(cx).secondary)
-            .child("Folders")
-            .child(add)
+    /// The open chat, and the one that gets a new name.
+    fn is_always_shown(&self, id: &str, cx: &App) -> bool {
+        let is_renamed = self.rename.as_ref().is_some_and(|rename| rename.id == id);
+        is_renamed || self.app.read(cx).current.as_deref() == Some(id)
     }
 
-    fn folder_rows(&self, group: &FolderGroup, clock: Clock, cx: &Context<Self>) -> Vec<AnyElement> {
+    /// A folder and its chats. The open chat is always shown, also if the folder is folded.
+    fn folder_rows(
+        &self,
+        group: &FolderGroup,
+        order: usize,
+        clock: Clock,
+        cx: &Context<Self>,
+    ) -> Vec<AnyElement> {
         let is_folded = self.folded.contains(group.path);
-        let mut rows = vec![folder_row(group, is_folded, cx).into_any_element()];
-        if !is_folded {
-            rows.extend(group.sessions.iter().map(|session| self.session_row(session, clock, cx)));
+        let shows_all = self.unfolded.contains(group.path);
+        let app = self.app.read(cx);
+        let (shown, hidden): (Vec<_>, Vec<_>) =
+            group.sessions.iter().enumerate().partition(|(place, session)| {
+                self.is_always_shown(&session.id, cx) || !is_folded && (shows_all || *place < CHATS_SHOWN)
+            });
+        let is_working_unseen = hidden.iter().any(|(_, session)| app.is_working(&session.id));
+        let mut rows = vec![folder_row(group, order, is_folded, is_working_unseen, cx).into_any_element()];
+        rows.extend(shown.into_iter().map(|(_, session)| self.session_row(session, clock, cx)));
+        if !is_folded && !hidden.is_empty() {
+            let folder = group.path.to_path_buf();
+            let show = cx.listener(move |sidebar, _: &ClickEvent, _, cx| {
+                sidebar.unfolded.insert(folder.clone());
+                cx.notify();
+            });
+            let label = format!("Show all {}", group.sessions.len());
+            let id = SharedString::from(format!("all of {}", group.path.display()));
+            rows.push(more_row(id, IconName::ChevronDown, label, cx).on_click(show).into_any_element());
         }
         rows
+    }
+
+    /// The folders that were not used for the longest time are behind one row.
+    fn more_folders(&self, number: usize, cx: &Context<Self>) -> AnyElement {
+        let label = format!("{number} more folder{}", if number == 1 { "" } else { "s" });
+        more_row("more-folders", IconName::ChevronRight, label, cx)
+            .mt(px(10.0))
+            .on_click(cx.listener(|sidebar, _, _, cx| {
+                sidebar.are_all_folders_shown = true;
+                cx.notify();
+            }))
+            .into_any_element()
     }
 
     /// At the end of the list, and only if there is something in it.
@@ -163,33 +203,30 @@ impl Sidebar {
             sidebar.is_archive_open ^= true;
             cx.notify();
         });
-        let count = row_count(sessions.len(), cx);
-        let fold = fold_row("archived", IconName::Archive, "Archived".into(), !self.is_archive_open, cx);
-        let mut rows = vec![fold.on_click(toggle).child(count).into_any_element()];
+        let tile = ui::color_tile(tokens::tile::GREY, 20.0).child(ui::icon(IconName::Archive, 12.0, white()));
+        let count = quiet_text(sessions.len().to_string(), cx);
+        let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, cx);
+        let mut rows = vec![archive.on_click(toggle).into_any_element()];
         if self.is_archive_open {
             rows.extend(sessions.iter().map(|session| self.session_row(session, clock, cx)));
         }
         rows
     }
 
-    fn settings_row(&self, cx: &App) -> Stateful<Div> {
-        let colors = colors(cx);
-        let hovered = hairline(cx);
+    /// Settings, and what today cost.
+    fn bottom(&self, clock: Clock, cx: &Context<Self>) -> Div {
+        let settings = ui::round_button("settings", IconName::Tune, cx)
+            .tooltip(|window, cx| Tooltip::new("Settings").build(window, cx))
+            .on_click(self.run(UserAction::OpenSettings));
         div()
-            .id("settings")
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(10.0))
-            .h(px(ROW_HEIGHT))
-            .px(px(10.0))
-            .rounded(radius::ROW)
-            .cursor_pointer()
-            .hover(move |row| row.bg(hovered))
-            .on_click(self.run(UserAction::OpenSettings))
-            .child(ui::icon(IconName::SlidersHorizontal, 16.0, colors.ink))
-            .child(div().flex_1().text_ui().child("Settings"))
-            .child(keys_of(UserAction::OpenSettings).text_color(colors.secondary))
+            .justify_between()
+            .pt(px(16.0))
+            .pb(px(2.0))
+            .child(settings)
+            .child(self.costs(clock, cx))
     }
 
     /// A click does the same as the shortcut of `action`.
@@ -213,10 +250,16 @@ fn keep_ages_fresh(cx: &Context<Sidebar>) {
 }
 
 /// A click folds the folder, or opens it again.
-fn folder_row(group: &FolderGroup, is_folded: bool, cx: &Context<Sidebar>) -> Stateful<Div> {
-    let count = row_count(group.sessions.len(), cx);
+fn folder_row(
+    group: &FolderGroup,
+    order: usize,
+    is_folded: bool,
+    is_working_unseen: bool,
+    cx: &Context<Sidebar>,
+) -> Stateful<Div> {
     let folder = group.path.to_path_buf();
-    let add = add_button("add-session", "New session here", cx).on_click(cx.listener({
+    let name = folder_name(group.path);
+    let add = add_button(cx).on_click(cx.listener({
         let folder = folder.clone();
         move |sidebar, _, _, cx| {
             // The row below would fold.
@@ -225,109 +268,159 @@ fn folder_row(group: &FolderGroup, is_folded: bool, cx: &Context<Sidebar>) -> St
         }
     }));
     let id = SharedString::from(folder.display().to_string());
-    fold_row(id, IconName::Folder, folder_name(group.path), is_folded, cx)
-        .on_click(cx.listener(move |sidebar, _, _, cx| {
-            if !sidebar.folded.remove(&folder) {
-                sidebar.folded.insert(folder.clone());
-            }
-            cx.notify();
-        }))
-        .child(row_end(count, add))
+    let tile = ui::letter_tile(&name, order, 20.0);
+    let end = div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(9.0))
+        .when(is_working_unseen, |end| end.child(ui::working_dot("hidden-work", cx)))
+        .child(add)
+        .when(is_folded, |end| end.child(quiet_text(group.sessions.len().to_string(), cx)));
+    fold_row(id, tile, name, end, is_folded, cx).on_click(cx.listener(move |sidebar, _, _, cx| {
+        if !sidebar.folded.remove(&folder) {
+            sidebar.folded.insert(folder.clone());
+        }
+        cx.notify();
+    }))
 }
 
-/// A row that folds the rows below it.
+/// A row that folds the rows below it. Its arrow is seen only if the row is folded, or while the mouse
+/// is on it.
 fn fold_row(
     id: impl Into<ElementId>,
-    icon: IconName,
+    tile: Div,
     name: String,
+    end: Div,
     is_folded: bool,
     cx: &App,
 ) -> Stateful<Div> {
     let colors = colors(cx);
-    let hovered = hairline(cx);
+    let hovered = colors.on_shell;
     let chevron = if is_folded { IconName::ChevronRight } else { IconName::ChevronDown };
+    let chevron = div()
+        .flex_none()
+        .when(!is_folded, |chevron| chevron.invisible().group_hover("row", |chevron| chevron.visible()))
+        .child(ui::icon(chevron, 12.0, colors.quiet));
     div()
         .id(id)
         .group("row")
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(8.0))
-        .h(px(ROW_HEIGHT))
+        .gap(px(9.0))
+        .h(px(FOLDER_HEIGHT))
+        .mt(px(10.0))
         .pl(px(8.0))
-        .pr(px(11.0))
+        .pr(px(10.0))
+        .rounded(radius::ROW)
+        .cursor_pointer()
+        .font_weight(FontWeight::SEMIBOLD)
+        .hover(move |row| row.bg(hovered))
+        .child(tile)
+        .child(div().flex_1().min_w_0().truncate().child(name))
+        .child(end)
+        .child(chevron)
+}
+
+/// A row that shows more rows.
+fn more_row(id: impl Into<ElementId>, chevron: IconName, label: String, cx: &App) -> Stateful<Div> {
+    let colors = colors(cx);
+    let hovered = colors.on_shell;
+    let chevron =
+        div().flex().flex_none().justify_center().w(px(20.0)).child(ui::icon(chevron, 12.0, colors.quiet));
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(9.0))
+        .h(px(CHAT_HEIGHT))
+        .pl(px(8.0))
+        .pr(px(10.0))
         .rounded(radius::ROW)
         .cursor_pointer()
         .hover(move |row| row.bg(hovered))
-        .child(ui::icon(chevron, 12.0, colors.secondary))
-        .child(ui::icon(icon, 16.0, colors.ink))
-        .child(div().flex_1().min_w_0().truncate().text_ui().child(name))
+        .text_caption()
+        .text_color(colors.quiet)
+        .child(chevron)
+        .child(label)
 }
 
-fn row_count(number: usize, cx: &App) -> Div {
-    div().text_size(scaled(12.0)).text_color(colors(cx).secondary).child(number.to_string())
+/// A count, a time or a small fact at the end of a row.
+pub fn quiet_text(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .flex_none()
+        .text_size(scaled(11.5))
+        .font_weight(FontWeight::NORMAL)
+        .text_color(colors(cx).quiet)
+        .child(text.into())
 }
 
-/// The end of a row: a text, and a button in its place while the mouse is on the row.
-fn row_end(text: Div, button: Stateful<Div>) -> Div {
-    let button = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right(px(-5.0))
+/// The field of a search on the shell, with its icon. The settings have the same one.
+pub fn search_box(cx: &App) -> Div {
+    let colors = colors(cx);
+    div()
         .flex()
+        .flex_none()
         .items_center()
+        .gap(px(8.0))
+        .h(px(34.0))
+        .px(px(10.0))
+        .rounded(px(9.0))
+        .bg(colors.on_shell)
+        .text_color(colors.secondary)
+        .child(ui::icon(IconName::Search, 15.0, colors.secondary))
+}
+
+/// Shown while the mouse is on the row of a folder.
+fn add_button(cx: &App) -> Stateful<Div> {
+    ui::round_button("add-session", IconName::Plus, cx)
+        .size(px(22.0))
+        .mr(px(-4.0))
         .invisible()
         .group_hover("row", |button| button.visible())
-        .child(button);
-    let text = text.group_hover("row", |text| text.invisible());
-    div().relative().flex_none().child(text).child(button)
-}
-
-fn add_button(id: &'static str, tooltip: &'static str, cx: &App) -> Stateful<Div> {
-    ui::round_button(id, IconName::Plus, cx)
-        .size(px(24.0))
-        .tooltip(move |window, cx| Tooltip::new(tooltip).build(window, cx))
-}
-
-/// The shortcut as the design writes it: `Ctrl N`.
-fn keys_of(action: UserAction) -> Div {
-    let keys = shortcut_of(action).map(|shortcut| shortcut.keys.join(" "));
-    div().flex_none().text_size(scaled(12.0)).children(keys)
-}
-
-/// On the shell: the border of a card, and the background of a hovered row.
-fn hairline(cx: &App) -> Hsla {
-    colors(cx).ink.opacity(0.06)
+        .tooltip(|window, cx| Tooltip::new("New session here").build(window, cx))
 }
 
 impl Render for Sidebar {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let clock = Clock::read();
-        let groups = group_by_folder(&self.app.read(cx).sessions);
-        let rows = groups.iter().flat_map(|group| self.folder_rows(group, clock, cx));
+        let sessions = &self.app.read(cx).sessions;
+        let groups = group_by_folder(sessions);
+        let colors_of = folders_by_age(sessions);
+        let (shown, hidden): (Vec<_>, Vec<_>) = groups.iter().enumerate().partition(|(place, group)| {
+            let has_shown = |session: &&SessionInfo| self.is_always_shown(&session.id, cx);
+            self.are_all_folders_shown || *place < FOLDERS_SHOWN || group.sessions.iter().any(has_shown)
+        });
+        let rows = shown.into_iter().flat_map(|(_, group)| {
+            let order = colors_of.iter().position(|folder| *folder == group.path).unwrap_or_default();
+            self.folder_rows(group, order, clock, cx)
+        });
         let list = div()
             .id("sessions")
             .flex()
             .flex_col()
             .flex_1()
             .min_h_0()
+            // The list goes up to the page, so that the bubble of the open chat can reach it.
+            .mr(px(-REACH - 1.0))
+            .pr(px(REACH + 1.0))
+            .pt(px(6.0))
+            .pb(px(20.0))
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .children(rows)
+            .when(!hidden.is_empty(), |list| list.child(self.more_folders(hidden.len(), cx)))
             .children(self.archive_rows(clock, cx));
         div()
             .flex()
             .flex_col()
             .size_full()
-            .pl(px(8.0))
-            .pr(px(6.0))
-            .pb(px(2.0))
+            .px(px(8.0))
             .child(self.header(cx))
-            .child(self.actions(cx).mt(px(16.0)))
-            .child(self.folders_title(cx).mt(px(10.0)))
+            .child(self.search(cx))
             .child(list)
-            .child(div().flex_none().mt(px(8.0)).mb(px(6.0)).child(self.cost_card(clock, cx)))
-            .child(self.settings_row(cx))
+            .child(self.bottom(clock, cx))
     }
 }

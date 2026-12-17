@@ -9,7 +9,8 @@ pub mod controls;
 mod endings;
 mod find;
 pub mod follow_ups;
-mod home;
+pub mod hints;
+pub mod home;
 mod message;
 pub mod plain_words;
 pub mod recall;
@@ -43,7 +44,7 @@ impl SessionView {
         // One composer for both, so that the first message of a session is not lost on the way.
         let composer = cx.new(|cx| Composer::new(app.clone(), model_picker, window, cx));
         Self {
-            home: cx.new(|cx| Home::new(app.clone(), composer.clone(), cx)),
+            home: cx.new(|cx| Home::new(app.clone(), composer.clone(), window, cx)),
             page: cx.new(|cx| SessionPage::new(app.clone(), composer, window, cx)),
             app,
         }
