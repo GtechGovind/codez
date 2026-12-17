@@ -44,7 +44,7 @@ always see exactly what happens.
 
 **And it can be free.** Point Codez at a local model with Ollama, and your code never leaves your computer.
 
-![Codez in its dark theme: the chat on the left, the terminal on the right](docs/images/session.png)
+![Codez in its dark theme: the chat on the left, the terminal on the right](docs/images/session-dark.png)
 
 ## The numbers
 

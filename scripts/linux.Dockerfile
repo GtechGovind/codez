@@ -13,6 +13,7 @@ RUN if [ "$(dpkg --print-architecture)" != amd64 ]; then \
         ca-certificates curl build-essential cmake pkg-config clang lld git \
         libxkbcommon-x11-dev:amd64 libwayland-dev:amd64 libfontconfig-dev:amd64 libxcb1-dev:amd64 \
         libx11-xcb-dev:amd64 libssl-dev:amd64
+RUN ln -s /usr/bin/ld.lld /usr/local/bin/x86_64-linux-gnu-ld.lld
 RUN curl -sSf https://sh.rustup.rs | RUSTUP_HOME=/rust CARGO_HOME=/rust sh -s -- -y --profile minimal \
     --default-toolchain 1.100.1 --component clippy --component rustfmt --target x86_64-unknown-linux-gnu
 ENV RUSTUP_HOME=/rust PATH=/rust/bin:$PATH CARGO_PROFILE_DEV_DEBUG=false \
