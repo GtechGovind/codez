@@ -31,6 +31,7 @@
 | 3 | 3 | Press Esc while a command runs | Stopped ending, composer ready | `esc_stops_the_task` |
 | 4 | 4 | Scroll up while streaming | View stays where I left it | manual |
 | 5 | 5 | Real task with a real key | Smooth, nothing frozen | manual |
+| 6 | 5 | Scroll up through a long session | Every step moves the same distance, the scroll bar is right | `a_long_session_scrolls_evenly` |
 
 **Code:** `frontend/src/features/session/` (`state.rs`, `view.rs`, `composer.rs`), `frontend/src/bridge.rs`
 

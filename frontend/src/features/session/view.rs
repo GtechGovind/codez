@@ -1,10 +1,14 @@
 //! An open session: its header, its messages, and the composer.
 
-use std::{collections::HashSet, mem, time::Instant};
+use std::{cell::RefCell, collections::HashSet, mem, rc::Rc, time::Instant};
 
 use gpui_kit::{
     AnyElement, Context, Div, Entity, FollowMode, FontWeight, ListAlignment, ListState, SharedString, Window,
-    component::{scroll::ScrollableElement, text::TextView, tooltip::Tooltip},
+    component::{
+        scroll::ScrollableElement,
+        text::{TextView, TextViewState},
+        tooltip::Tooltip,
+    },
     div, list,
     prelude::*,
     px,
@@ -13,7 +17,6 @@ use gpui_kit::{
 use super::{
     command_rows::{command_row, group_row, thinking_row},
     composer::Composer,
-    context::{ContextMeter, MeterPlace},
     endings::ending_row,
     state::{Entry, Row},
 };
@@ -43,14 +46,18 @@ pub enum Fold {
     Group(usize),
 }
 
+/// The parsed Markdown of every row that is a reply, `None` for the other rows. It is kept for the whole
+/// session, because the list has to know the height of replies outside the screen too.
+type Replies = Rc<RefCell<Vec<Option<Entity<TextViewState>>>>>;
+
 pub struct SessionPage {
     pub app: Entity<AppState>,
     composer: Entity<Composer>,
-    meter: Entity<ContextMeter>,
-    list: ListState,
+    pub list: ListState,
     /// The session and the rows the list knows.
     session: Option<String>,
     rows: Vec<Row>,
+    replies: Replies,
     is_working: bool,
     open: HashSet<Fold>,
     /// The entry of an ending that happened while the user was looking.
@@ -61,17 +68,18 @@ impl SessionPage {
     pub fn new(
         app: Entity<AppState>,
         composer: Entity<Composer>,
-        window: &mut Window,
+        _: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        let replies = Replies::default();
         Self {
-            meter: cx.new(|cx| ContextMeter::new(app.clone(), MeterPlace::Header, window, cx)),
             app,
             composer,
-            list: empty_list(),
+            list: empty_list(&replies),
             session: None,
             rows: Vec::new(),
+            replies,
             is_working: false,
             open: HashSet::new(),
             new_ending: None,
@@ -79,11 +87,12 @@ impl SessionPage {
     }
 
     /// Tells the list which rows changed.
-    fn follow_session(&mut self, cx: &Context<Self>) {
+    fn follow_session(&mut self, cx: &mut Context<Self>) {
         let app = self.app.read(cx);
         if app.current != self.session {
             self.session = app.current.clone();
-            self.list = empty_list();
+            self.replies = Replies::default();
+            self.list = empty_list(&self.replies);
             self.rows.clear();
             self.open.clear();
             self.is_working = false;
@@ -93,8 +102,14 @@ impl SessionPage {
 
         let rows = session.rows();
         let same = self.rows.iter().zip(&rows).take_while(|(old, new)| old == new).count();
+        // The last row can be a reply that still grows.
+        let first_change = same.min(rows.len().saturating_sub(1));
+        let texts: Vec<_> =
+            rows[first_change..].iter().map(|row| reply_text(row, &session.entries)).collect();
         if same < self.rows.len().max(rows.len()) {
             self.list.splice(same..self.rows.len(), rows.len() - same);
+            // Without this, the list measures new rows only when they come near the screen.
+            self.list.remeasure_items(same..rows.len());
             self.rows = rows;
         }
 
@@ -104,6 +119,30 @@ impl SessionPage {
             (false, true) => self.list.set_follow_mode(FollowMode::Tail),
             (true, false) => self.new_ending = session.entries.len().checked_sub(1),
             _ => {}
+        }
+        self.parse_replies(same, first_change, texts, cx);
+    }
+
+    /// Takes in the reply texts of the rows from `first` on. The rows before `same` keep what is parsed.
+    fn parse_replies(
+        &mut self,
+        same: usize,
+        first: usize,
+        texts: Vec<Option<String>>,
+        cx: &mut Context<Self>,
+    ) {
+        let mut replies = self.replies.borrow_mut();
+        replies.truncate(same);
+        for (row, text) in (first..).zip(texts) {
+            match (replies.get(row), text) {
+                (Some(Some(reply)), Some(text)) => reply.update(cx, |reply, cx| reply.set_text(&text, cx)),
+                (Some(_), _) => {}
+                (None, text) => replies.push(text.map(|text| {
+                    let reply = cx.new(|cx| TextViewState::markdown(&text, cx));
+                    cx.observe(&reply, |_, _, cx| cx.notify()).detach();
+                    reply
+                })),
+            }
         }
     }
 
@@ -149,7 +188,6 @@ impl SessionPage {
             .child(title)
             .child(folder)
             .child(div().flex_1())
-            .child(self.meter.clone())
             .child(self.pane_button(cx))
             .child(coming_soon("session-menu", round_button("session-menu-button", IconName::Ellipsis, cx)))
     }
@@ -193,7 +231,7 @@ impl SessionPage {
             }
             Row::Entry(entry) => match session.entries.get(entry)?.clone() {
                 Entry::User(text) => user_bubble(text, cx).into_any_element(),
-                Entry::Reply(text) => reply(entry, text).into_any_element(),
+                Entry::Reply(_) => reply(self.replies.borrow().get(index)?.as_ref()?).into_any_element(),
                 Entry::Command(command) => command_row(self, entry, &command, cx).into_any_element(),
                 Entry::Ending(ending) => ending_row(self, entry, &ending, cx).into_any_element(),
             },
@@ -201,8 +239,16 @@ impl SessionPage {
     }
 }
 
-fn empty_list() -> ListState {
-    let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW));
+/// Measures every row, not only those near the screen. A row it does not know counts as empty, and then
+/// scrolling jumps and the scroll bar is wrong.
+fn empty_list(replies: &Replies) -> ListState {
+    let list = ListState::new(0, ListAlignment::Top, px(OVERDRAW)).measure_all();
+    let replies = replies.clone();
+    // A long reply is parsed in the background. Until then its height is not final.
+    list.set_item_measurement_readiness(move |row, cx| {
+        let replies = replies.borrow();
+        replies.get(row).and_then(Option::as_ref).is_none_or(|reply| !reply.read(cx).is_parsing())
+    });
     list.set_follow_mode(FollowMode::Tail);
     list
 }
@@ -221,9 +267,19 @@ fn user_bubble(text: String, cx: &Context<SessionPage>) -> Div {
     div().flex().justify_end().w_full().child(bubble)
 }
 
-/// Markdown from the AI. New words fade in. The id keeps what is parsed already.
-fn reply(entry: usize, text: String) -> Div {
-    let markdown = TextView::markdown(("reply", entry), text).selectable(true).stream_fade(true);
+fn reply_text(row: &Row, entries: &[Entry]) -> Option<String> {
+    match row {
+        Row::Entry(entry) => match entries.get(*entry)? {
+            Entry::Reply(text) => Some(text.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Markdown from the AI. New words fade in.
+fn reply(markdown: &Entity<TextViewState>) -> Div {
+    let markdown = TextView::new(markdown).selectable(true).stream_fade(true);
     div().w_full().text_reading().child(markdown)
 }
 

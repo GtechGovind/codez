@@ -69,7 +69,7 @@ Codez/
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ words.rs       texts and times
    │  │  │  ├─ composer.rs    input, model pill, Send/Stop, follow-up chips
-   │  │  │  └─ context/       ring, header bar, details popover, warning
+   │  │  │  └─ context/       ring, details popover, warning
    │  │  ├─ output/           output pane and All commands                                 F5
    │  │  ├─ model_picker/                                                                  F8
    │  │  ├─ transcript/       read-only until the backend can save: list, search, filters  F9
