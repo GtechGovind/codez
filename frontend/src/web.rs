@@ -43,6 +43,22 @@ impl HttpClient for WebClient {
             }
             Ok(Response::builder().status(status).body(body.into())?)
         });
-        async move { answer.await? }.boxed()
+        // GPUI drops the future when the picture is no longer needed. Dropping a tokio task does not stop
+        // it, so the guard aborts it: otherwise it would download on for up to 30 s.
+        let guard = AbortOnDrop(answer.abort_handle());
+        async move {
+            let answer = answer.await?;
+            drop(guard);
+            answer
+        }
+        .boxed()
+    }
+}
+
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }

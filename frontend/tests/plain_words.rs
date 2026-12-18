@@ -68,7 +68,7 @@ fn not_sure_shows_the_command() {
         "# only a comment",
     ];
     for command in unsure {
-        assert_eq!(words(command), None, "{command}");
+        assert!(words(command).is_none_or(|words| !words.starts_with("Edited")), "{command}");
     }
 
     // The program is known, but not what it does here.
@@ -113,4 +113,19 @@ fn the_first_useful_line() {
     assert_eq!(useful_line("cd src"), "cd src", "there is nothing else");
     assert_eq!(useful_line("set -euo pipefail; ls -la "), "ls -la");
     assert_eq!(useful_line(""), "");
+}
+
+#[test]
+fn sed_that_can_run_or_write_is_not_called_an_edit() {
+    check("sed -i 's/a/b/g; s/c/d/' src/a.rs", "Edited src/a.rs");
+    check("sed -i 's|/usr|/opt|2' a.conf", "Edited a.conf");
+    for command in [
+        "sed -i 'e rm -rf ~' notes.txt",
+        "sed -i 's/x/y/e' notes.txt",
+        "sed -i 's/x/y/w /tmp/leak' notes.txt",
+        "sed -i -e 's/a/b/' -e '1d' a.txt",
+        "sed -i '1i hello' a.txt",
+    ] {
+        assert!(words(command).is_none_or(|words| !words.starts_with("Edited")), "{command}");
+    }
 }

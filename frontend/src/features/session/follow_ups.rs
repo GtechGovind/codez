@@ -1,6 +1,9 @@
 //! What the user may want after a finished task. Only looks at what happened, so it costs nothing.
 
-use super::state::{Command, CommandResult, Entry};
+use super::{
+    plain_words::{LISTED, READ, SEARCHED, plain_words},
+    state::{Command, CommandResult, Entry},
+};
 
 const TEST_RUNNERS: [&str; 17] = [
     "cargo test",
@@ -79,12 +82,26 @@ fn went_well(command: &Command) -> bool {
     matches!(command.result, Some(CommandResult::Exit { code: 0, .. })) && !command.output.contains("FAILED")
 }
 
+/// A command that reads or searches only names a test runner: `grep -rn pytest setup.cfg`.
 pub fn runs_tests(command: &str) -> bool {
-    TEST_RUNNERS.iter().any(|runner| command.contains(runner))
+    !only_looks(command) && TEST_RUNNERS.iter().any(|runner| contains_word(command, runner))
 }
 
 pub fn commits(command: &str) -> bool {
-    command.contains("git commit")
+    !only_looks(command) && contains_word(command, "git commit")
+}
+
+/// It only reads, lists or searches, so the names in it are what it looks for.
+pub fn only_looks(command: &str) -> bool {
+    plain_words(command).is_some_and(|words| [READ, LISTED, SEARCHED].contains(&words.verb))
+}
+
+/// `word` in `text`, not as the end of a longer word: `vite` is not in `invite`.
+pub fn contains_word(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let before = text[..at].chars().next_back();
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
+    })
 }
 
 /// A guess from the text of the command: `cat > a.rs`, `sed -i`, `git apply`.

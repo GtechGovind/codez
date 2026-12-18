@@ -15,8 +15,10 @@ pub struct Step {
     pub here_document: Option<HereDocument>,
     /// It reads what the step before prints.
     pub is_piped: bool,
-    /// `2>/dev/null`: nobody sees if it failed.
+    /// `2>/dev/null`, `&>/dev/null` or `>/dev/null 2>&1`: nobody sees if it failed.
     pub hides_errors: bool,
+    /// `>/dev/null`.
+    pub output_to_null: bool,
 }
 
 /// `> file`. Those to `/dev/null` and `2>&1` are left out, because they change nothing.
@@ -111,6 +113,9 @@ impl Reader<'_> {
             '&' if self.take("&>") => {
                 self.step(start);
                 self.redirect(RedirectKind::Write)?;
+                // Both outputs went there.
+                let step = self.steps.last_mut()?;
+                step.hides_errors |= step.output_to_null;
             }
             '&' if self.take("&&") => self.is_in_step = false,
             // `||` runs something only if the step before failed.
@@ -165,6 +170,13 @@ impl Reader<'_> {
             // `2>&1`: both go to the same place. At the end of a step, this is not worth showing.
             let digits = self.rest().bytes().take_while(u8::is_ascii_digit).count();
             self.at += digits;
+            // `>/dev/null 2>&1`: the errors follow the output.
+            if kind == RedirectKind::Errors
+                && self.is_in_step
+                && let Some(step) = self.steps.last_mut()
+            {
+                step.hides_errors |= step.output_to_null;
+            }
             return (digits > 0).then_some(());
         }
         let kind = match (self.take(">>"), kind) {
@@ -210,6 +222,8 @@ impl Reader<'_> {
             step.redirects.push(Redirect { kind, file });
         } else if kind == RedirectKind::Errors {
             step.hides_errors = true;
+        } else if kind != RedirectKind::Read {
+            step.output_to_null = true;
         }
         Some(())
     }

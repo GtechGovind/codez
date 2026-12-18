@@ -132,9 +132,11 @@ impl OutputPane {
             .tooltip(ui::tooltip(full_path));
         let copy = small_button("copy-path", IconName::Copy, "Copy the path", cx)
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.copy(copied.clone(), cx)));
-        let open = Button::new("open-file", "Open", ButtonStyle::Secondary)
-            .small()
-            .on_click(move |_, _, cx| cx.open_with_system(&opened));
+        let open =
+            Button::new("open-file", "Open", ButtonStyle::Secondary).small().on_click(move |_, _, cx| {
+                // Opening a script or a program would run what the AI wrote: show it in its folder instead.
+                if opens_as_program(&opened) { cx.reveal_path(&opened) } else { cx.open_with_system(&opened) }
+            });
         div().flex().flex_none().items_center().gap(px(8.0)).px(px(14.0)).child(name).child(copy).child(open)
     }
 
@@ -239,4 +241,66 @@ fn small_button(
     cx: &Context<OutputPane>,
 ) -> Stateful<Div> {
     round_button(id, name, cx).size(px(28.0)).tooltip(ui::tooltip(label))
+}
+
+/// Files that the system runs when they are opened, or that are programs or installers.
+fn opens_as_program(path: &std::path::Path) -> bool {
+    const PROGRAMS: &[&str] = &[
+        "app",
+        "command",
+        "tool",
+        "terminal",
+        "workflow",
+        "pkg",
+        "mpkg",
+        "dmg",
+        "scpt",
+        "applescript",
+        "jar",
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "msi",
+        "msc",
+        "scr",
+        "lnk",
+        "url",
+        "hta",
+        "cpl",
+        "reg",
+        "pif",
+        "sh",
+        "bash",
+        "zsh",
+        "desktop",
+        "appimage",
+        "run",
+        "bin",
+        "deb",
+        "rpm",
+    ];
+    let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
+    // No extension: on Linux and macOS this is often a program.
+    extension.is_none_or(|extension| PROGRAMS.contains(&extension.as_str())) || path.is_dir()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn programs_are_shown_and_not_run() {
+        for file in ["run.command", "a.BAT", "setup.exe", "x.sh", "tool", "Codez.app"] {
+            assert!(super::opens_as_program(std::path::Path::new(file)), "{file}");
+        }
+        for file in ["plan.png", "notes.md", "index.html", "report.pdf"] {
+            assert!(!super::opens_as_program(std::path::Path::new(file)), "{file}");
+        }
+    }
 }

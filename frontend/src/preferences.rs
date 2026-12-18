@@ -64,8 +64,11 @@ impl Preferences {
         serde_json::from_str(&text).unwrap_or_default()
     }
 
+    /// Through a new file, so that a crash cannot leave half a file and lose every preference.
     pub fn save(&self, home: &Path) -> Result<()> {
         fs::create_dir_all(home)?;
-        Ok(fs::write(home.join(FILE), serde_json::to_string_pretty(self)?)?)
+        let new = home.join(format!("{FILE}.{}.new", std::process::id()));
+        fs::write(&new, serde_json::to_string_pretty(self)?)?;
+        Ok(fs::rename(new, home.join(FILE))?)
     }
 }
