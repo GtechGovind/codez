@@ -27,6 +27,10 @@ and versions follow [Semantic Versioning](https://semver.org).
   take a search for `pytest` as running the tests. Calls with the same id keep their own output.
 - The window no longer opens off screen after a display was unplugged, and its preferences are saved safely.
 - Opening a script or a program from the Files tab shows it in its folder instead of running it.
+- Typing a path in the palette and finishing a task no longer read the disk on the window's thread.
+- The output limit refuses `inf` and sizes over 10 MB. Out-of-range numbers in `window.json` are brought back.
+- A key saved while the providers were checked stays saved. Usage counts a session from "the future" as today.
+- The Ollama check also asks the endpoint of an Ollama model, and `OLLAMA_HOST`.
 
 ## [0.0.1] - 2026-12-18
 

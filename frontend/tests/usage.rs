@@ -113,6 +113,14 @@ fn usage_by_model() {
 }
 
 #[test]
+fn a_session_from_the_future_counts_as_today() {
+    let sessions = [session(NOW + 30 * HOUR_MS, Some(2.0))];
+    let summary = Summary::new(&sessions, Range::Week, NOW, 0);
+    assert_eq!(summary.cost_usd, 2.0);
+    assert_eq!(summary.days.iter().map(|day| day.cost_usd).sum::<f64>(), 2.0, "it has a bar");
+}
+
+#[test]
 fn usage_days_start_at_local_midnight() {
     // 22:00 UTC yesterday is already today, three hours east of it.
     let sessions = [session(NOW - 14 * HOUR_MS, Some(1.0))];

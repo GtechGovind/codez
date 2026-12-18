@@ -65,6 +65,8 @@ fn wrong_settings_are_refused_in_the_ui() {
         (Field::CommandTimeout, "soon", "\"soon\" is not a number"),
         (Field::OutputLimit, "0", "at least 1 KB"),
         (Field::OutputLimit, "-5", "at least 1 KB"),
+        (Field::OutputLimit, "inf", "at least 1 KB"),
+        (Field::OutputLimit, "1e30", "at most 10000 KB"),
         (Field::Endpoint, "localhost:8000", "must start with http"),
         (Field::Shell, "C:/nowhere/bash.exe", "there is no program at C:/nowhere/bash.exe"),
         (Field::TextSize, "40", "from 12 to 20"),

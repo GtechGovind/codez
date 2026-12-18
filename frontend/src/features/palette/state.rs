@@ -47,10 +47,17 @@ impl PaletteState {
     /// The first item is selected. Without text, the items are all actions.
     /// The sessions whose title fits come last. Those where a message fits are added later.
     pub fn for_text(text: &str, sessions: &[SessionInfo]) -> Self {
-        // "Copy as path" in Windows puts quotes around a path.
+        Self::with_folders(text, sessions, Path::is_dir)
+    }
+
+    /// Like [`PaletteState::for_text`], with `is_folder` to ask the disk. The app passes one that never
+    /// asks, because a network share or a sleeping disk would freeze the window at each key, and then adds
+    /// the folder with [`PaletteState::add_folder`].
+    pub fn with_folders(text: &str, sessions: &[SessionInfo], is_folder: impl Fn(&Path) -> bool) -> Self {
         let text = text.trim().trim_matches('"');
-        let folder = folder(text).map(Item::StartIn);
-        let search = (text.chars().count() >= LEAST_LETTERS && folder.is_none()).then(|| text.to_owned());
+        let path = typed_path(text);
+        let search = (text.chars().count() >= LEAST_LETTERS && path.is_none()).then(|| text.to_owned());
+        let folder = path.filter(|path| is_folder(path)).map(Item::StartIn);
         let sessions = sessions.iter().filter(|session| search.is_some() && has_words(&session.title, text));
         let sessions = sessions.take(MOST_SESSIONS).map(|info| Item::OpenSession(Session::of(info, "")));
         Self {
@@ -58,6 +65,12 @@ impl PaletteState {
             selected: 0,
             search,
         }
+    }
+
+    /// Offers to start in `folder`, first.
+    pub fn add_folder(&mut self, folder: PathBuf) {
+        self.items.insert(0, Item::StartIn(folder));
+        self.selected = 0;
     }
 
     /// Adds the sessions the backend found. The selected item stays the same.
@@ -138,7 +151,8 @@ fn has_words(text: &str, words: &str) -> bool {
     words.to_lowercase().split_whitespace().all(|word| text.contains(word))
 }
 
-fn folder(text: &str) -> Option<PathBuf> {
-    let path = Path::new(text);
-    (path.is_absolute() && path.is_dir()).then(|| path.into())
+/// A full path, as typed. "Copy as path" in Windows puts quotes around it.
+pub fn typed_path(text: &str) -> Option<PathBuf> {
+    let path = Path::new(text.trim().trim_matches('"'));
+    path.is_absolute().then(|| path.into())
 }

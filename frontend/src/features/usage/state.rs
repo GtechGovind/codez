@@ -108,7 +108,8 @@ impl Summary {
             days: (0..range.bars()).rev().map(|days_ago| Day::new(today, days_ago)).collect(),
         };
         for session in sessions {
-            let days_ago = today - local_day(session.updated_at, utc_offset_s);
+            // A session from "the future", after the clock or the time zone changed, counts as today.
+            let days_ago = (today - local_day(session.updated_at, utc_offset_s)).max(0);
             if range.includes(days_ago) {
                 summary.add(session, days_ago);
             }

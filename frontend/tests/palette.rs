@@ -94,6 +94,12 @@ fn palette_offers_a_session_in_a_typed_folder() {
     }
     assert!(PaletteState::for_text(&format!("{path}-missing"), &[]).items().is_empty());
     assert!(PaletteState::for_text("src", &[]).items().is_empty(), "only a full path");
+
+    // The app does not ask the disk while the user types, and adds the folder when it is known.
+    let mut typing = PaletteState::with_folders(path, &[], |_| false);
+    assert!(typing.items().is_empty() && typing.search().is_none());
+    typing.add_folder(folder.path().into());
+    assert!(matches!(typing.selected_item(), Some(Item::StartIn(_))));
 }
 
 #[test]

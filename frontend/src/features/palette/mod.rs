@@ -18,7 +18,7 @@ use crate::{
     theme::{TextStyles, colors, motion, tokens},
     ui::{IconName, icon},
 };
-use state::{Item, PaletteState, Session};
+use state::{Item, PaletteState, Session, typed_path};
 
 const WIDTH: f32 = 640.0;
 /// The messages are searched only after a short pause in typing.
@@ -57,9 +57,22 @@ impl Palette {
     }
 
     fn show_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        self.state = PaletteState::for_text(text, &self.app.read(cx).sessions);
+        self.state = PaletteState::with_folders(text, &self.app.read(cx).sessions, |_| false);
         self.scroll.scroll_to_item(0);
         cx.notify();
+        if let Some(path) = typed_path(text) {
+            // Off the window's thread: a network path can take seconds to answer.
+            self.search = cx.spawn(async move |palette, cx| {
+                let checked = path.clone();
+                if cx.background_executor().spawn(async move { checked.is_dir() }).await {
+                    let _ = palette.update(cx, |palette, cx| {
+                        palette.state.add_folder(path);
+                        cx.notify();
+                    });
+                }
+            });
+            return;
+        }
         let Some(text) = self.state.search().map(str::to_owned) else {
             self.search = Task::ready(());
             return;
