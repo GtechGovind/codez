@@ -1,13 +1,15 @@
 //! The main loop: ask the AI, run what it asks for, repeat until it gives a final answer.
 
-use std::time::Instant;
+use std::{fs, time::Instant};
 
 use anyhow::Result;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     domain::{Event, Message, ToolCall},
+    files::write,
     llm::{AiClient, ErrorKind, cost_usd, without_effort},
+    project::map::map,
     session::Session,
     tools::{
         Tools,
@@ -31,7 +33,7 @@ pub async fn run_task(
     stop: &CancellationToken,
     on_event: &(dyn Fn(Event) + Send + Sync),
 ) -> Result<Option<String>> {
-    let prompt = prompt(session);
+    let prompt = prompt(session, tools).await;
     session.add_user_message(text);
 
     loop {
@@ -102,8 +104,31 @@ async fn run_tools(
     }
 }
 
-fn prompt(session: &Session) -> String {
+async fn prompt(session: &Session, tools: &Tools) -> String {
     PROMPT
         .replace("{folder}", &bash_path(&session.info.folder))
         .replace("{transcript}", &bash_path(session.transcript.file()))
+        .replace("{project}", &project_map(session, tools).await)
+}
+
+/// Made at the first task of a session and then kept. If the index is not ready, the next task tries again.
+async fn project_map(session: &Session, tools: &Tools) -> String {
+    let file = session.map_file();
+    if let Ok(map) = fs::read_to_string(&file) {
+        return map;
+    }
+    let project = tools.project().clone();
+    let made = tokio::task::spawn_blocking(move || project.with_fresh(|index| map(index))).await;
+    match made {
+        Ok(Ok(Some(map))) => {
+            // Without the file, the next task makes the map again. That only costs the cache.
+            drop(write(&file, &map));
+            map
+        }
+        Ok(Ok(None)) => {
+            "The project index is still being built, so there is no map yet. Use grep for now.".into()
+        }
+        Ok(Err(error)) => format!("The project index could not be read: {error:#}. Use grep."),
+        Err(error) => format!("The project index could not be read: {error}. Use grep."),
+    }
 }

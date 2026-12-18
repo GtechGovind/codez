@@ -4,13 +4,18 @@
 
 pub mod bash;
 pub mod output;
+pub mod remember;
+pub mod search;
 
-use std::path::Path;
+use std::{path::Path, sync::Arc, time::Instant};
 
 use anyhow::Result;
 use serde_json::Value;
 
-use crate::domain::{Settings, ToolCall};
+use crate::{
+    domain::{Settings, ToolCall},
+    project::Project,
+};
 use bash::{Bash, Control};
 
 /// How a tool is described to the AI.
@@ -23,23 +28,40 @@ pub struct ToolSpec {
 
 pub struct Tools {
     bash: Bash,
+    project: Arc<Project>,
 }
 
 impl Tools {
-    pub fn new(folder: &Path, settings: &Settings) -> Result<Self> {
-        Ok(Self { bash: Bash::new(folder, settings)? })
+    pub fn new(folder: &Path, settings: &Settings, project: Arc<Project>) -> Result<Self> {
+        Ok(Self { bash: Bash::new(folder, settings)?, project })
+    }
+
+    /// The index of the project folder.
+    pub fn project(&self) -> &Arc<Project> {
+        &self.project
     }
 
     pub fn specs() -> Vec<ToolSpec> {
-        vec![bash::spec()]
+        vec![bash::spec(), search::spec(), remember::spec()]
     }
 
     /// Runs a tool and returns the text for the AI. A problem is also text, so the AI can react to it.
     pub async fn run(&self, call: &ToolCall, output_file: &Path, control: &Control<'_>) -> String {
+        let started = Instant::now();
         let result = match call.tool.as_str() {
-            "bash" => self.bash.call(&call.input, output_file, control).await,
-            other => return format!("There is no tool named {other:?}. Use bash."),
+            "bash" => {
+                let result = self.bash.call(&call.input, output_file, control).await;
+                return result.unwrap_or_else(|error| format!("The tool could not run: {error:#}"));
+            }
+            "search" => search::call(&self.project, &call.input).await,
+            "remember" => remember::call(&self.project, &call.input).await,
+            other => return format!("There is no tool named {other:?}. Use bash, search or remember."),
         };
-        result.unwrap_or_else(|error| format!("The tool could not run: {error:#}"))
+        // The same last line as bash, so that the app and the AI read every tool the same way.
+        let (text, code) = match result {
+            Ok(text) => (text, 0),
+            Err(error) => (format!("The tool could not run: {error:#}"), 1),
+        };
+        format!("{}\n[exit {code}, {:.1}s]", text.trim_end(), started.elapsed().as_secs_f64())
     }
 }

@@ -2,12 +2,13 @@
 
 mod support;
 
-use std::{fs, path::PathBuf};
+use std::{fs, path::PathBuf, sync::Arc};
 
 use codez_backend::{
     agent::run_task,
     domain::Message,
     llm::AiClient,
+    project::Project,
     session::{Session, SessionStore},
     tools::Tools,
 };
@@ -38,7 +39,8 @@ impl Setup {
         let ai = FakeAi::start(replies).await;
         let settings = ai.settings("claude-opus-5-5");
         let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
-        let tools = Tools::new(self.home.path(), &settings).unwrap();
+        let index = Arc::new(Project::new(self.home.path(), &self.home.path().join("projects")));
+        let tools = Tools::new(self.home.path(), &settings, index).unwrap();
         run_task(&client, &tools, &mut self.session, text, &CancellationToken::new(), &|_| {}).await.unwrap();
         self.session.save().unwrap();
         ai

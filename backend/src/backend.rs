@@ -18,6 +18,7 @@ use crate::{
     files::{read_json, write_json},
     keys::Keys,
     llm::{AiClient, check_model, provider_of},
+    project::Projects,
     session::{Session, SessionStore, to_markdown},
     tools::{Tools, output::read_full},
 };
@@ -25,6 +26,7 @@ use crate::{
 pub struct Backend {
     settings_file: PathBuf,
     sessions: SessionStore,
+    projects: Projects,
     keys: Keys,
     running: RunningTasks,
 }
@@ -35,6 +37,7 @@ impl Backend {
         Self {
             settings_file: home.join("settings.json"),
             sessions: SessionStore::new(home.join("sessions")),
+            projects: Projects::new(home.join("projects")),
             keys,
             running: RunningTasks::default(),
         }
@@ -53,6 +56,7 @@ impl Backend {
         let mut session = self.sessions.create(folder)?;
         session.info.model = Some(model);
         session.save()?;
+        self.projects.refresh_in_background(folder);
         Ok(session.info)
     }
 
@@ -63,6 +67,7 @@ impl Backend {
 
     pub fn open_session(&self, id: &str) -> Result<SessionDetails> {
         let session = self.sessions.open(id)?;
+        self.projects.refresh_in_background(&session.info.folder);
         Ok(SessionDetails { messages: session.transcript.messages().to_vec(), info: session.info })
     }
 
@@ -137,7 +142,7 @@ impl Backend {
         }
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
         let ai = AiClient::new(&settings, api_key)?;
-        let tools = Tools::new(&session.info.folder, &settings)?;
+        let tools = Tools::new(&session.info.folder, &settings, self.projects.get(&session.info.folder))?;
         let text = text.trim().to_owned();
 
         let (sender, receiver) = unbounded_channel();

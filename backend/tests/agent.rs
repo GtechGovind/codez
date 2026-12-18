@@ -2,13 +2,14 @@
 
 mod support;
 
-use std::fs;
+use std::{fs, sync::Arc};
 
 use anyhow::Result;
 use codez_backend::{
     agent::run_task,
     domain::{Event, Message},
     llm::AiClient,
+    project::Project,
     session::{Session, SessionStore},
     tools::Tools,
 };
@@ -38,7 +39,8 @@ impl Setup {
     async fn run(&mut self, model: &str, text: &str) -> Result<String> {
         let settings = self.ai.settings(model);
         let client = AiClient::new(&settings, Some("test-key".into()))?;
-        let tools = Tools::new(self.project.path(), &settings)?;
+        let index = Arc::new(Project::new(self.project.path(), &self._home.path().join("projects")));
+        let tools = Tools::new(self.project.path(), &settings, index)?;
         let (stop, log) = (CancellationToken::new(), &self.log);
         let answer =
             run_task(&client, &tools, &mut self.session, text, &stop, &|event| log.add(event)).await?;

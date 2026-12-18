@@ -13,3 +13,4 @@ The Rust library in `backend/`. The words it uses are in [../domain.md](../domai
 | 5 | [Edit the context](stories/05-edit-the-context.md) | Done |
 | 6 | [Control it from the app](stories/06-control-it-from-the-app.md) | Done, TC9 left |
 | 7 | [Manage my sessions](stories/07-manage-my-sessions.md) | Done |
+| 8 | [Know my project](stories/08-know-my-project.md) | Done, TC12 left |

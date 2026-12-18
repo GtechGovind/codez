@@ -10,6 +10,7 @@ description = "The Codez agent, with no user interface: sessions, the agent loop
 anyhow = "1"
 futures = "0.3.34"
 genai = "=0.7.7" # fixed: not yet 1.0, so updates can break us
+ignore = "0.4.35" # walks the project like git: follows .gitignore
 keyring = "4.2.0"
 keyring-core = "1.1" # its entries: they also search, and tests can replace the store
 process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "process-group", "job-object"] }

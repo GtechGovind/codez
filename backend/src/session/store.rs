@@ -198,6 +198,12 @@ impl Session {
         write_json(&file, &self.info)
     }
 
+    /// The project map of this session. It is made once, so that the start of every request stays the
+    /// same and the provider can keep it in its cache.
+    pub fn map_file(&self) -> PathBuf {
+        self.folder.join("project-map.md")
+    }
+
     /// Where the full output of a tool call goes: `outputs/<turn>-<number>.txt`. A copied session starts
     /// counting its turns again, so a number that is taken is passed over.
     pub fn output_file(&self, number: usize) -> PathBuf {

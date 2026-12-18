@@ -1219,6 +1219,7 @@ dependencies = [
  "anyhow",
  "futures",
  "genai",
+ "ignore",
  "keyring",
  "keyring-core",
  "process-wrap",

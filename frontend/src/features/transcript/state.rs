@@ -172,9 +172,8 @@ fn items_of(messages: &[Message]) -> Vec<Item> {
                     add(Speaker::Codez, &reply.text, None);
                 }
                 for call in &reply.tool_calls {
-                    let command = call.input.get("command").and_then(|command| command.as_str());
                     let output = output_of(&call.id, &messages[place + 1..]).map(Output::of);
-                    add(Speaker::Command, command.unwrap_or(&call.tool), output);
+                    add(Speaker::Command, &call.label(), output);
                 }
             }
             Message::Output { .. } => {}
