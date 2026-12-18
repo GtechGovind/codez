@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- The agent knows your project: each folder gets a small index on disk, built with no AI and updated only for the
+  files that change. Every session starts with a map of the project, and the agent finds code with the new
+  `search` tool instead of exploring with `ls` and `cat`. What it learns about a folder it keeps with
+  `remember`, for the next sessions.
+
 ## [0.0.1] - 2026-12-18
 
 The first release.

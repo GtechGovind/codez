@@ -59,6 +59,9 @@ pub struct Command {
     pub full_output: Option<Arc<str>>,
     /// What it did, if it went well and we are sure.
     pub plain_words: Option<PlainWords>,
+    /// A `search` or `remember` call of the project index, not a shell command. `text` is its label, so the
+    /// guesses about shell commands skip it.
+    pub is_lookup: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -372,8 +375,12 @@ impl Command {
     }
 
     fn of(call: &ToolCall) -> Self {
-        let text = call.input.get("command").and_then(|command| command.as_str());
-        Self { call_id: call.id.clone(), text: text.unwrap_or(&call.tool).into(), ..Self::default() }
+        Self {
+            call_id: call.id.clone(),
+            text: call.label(),
+            is_lookup: call.tool != "bash",
+            ..Self::default()
+        }
     }
 
     /// A command that hit the time limit keeps its own line, because the user should notice it.
@@ -427,7 +434,7 @@ impl Command {
         self.ended = self.started.map(|_| Instant::now());
         let went_well = matches!(self.result, Some(CommandResult::Exit { code: 0, .. }));
         let is_sure = went_well && !names_an_error(&self.output);
-        self.plain_words = if is_sure { plain_words(&self.text) } else { None };
+        self.plain_words = if is_sure && !self.is_lookup { plain_words(&self.text) } else { None };
     }
 }
 

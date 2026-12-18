@@ -16,7 +16,8 @@ pub fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
 
 /// Writes a new file and then swaps it in, so a crash cannot leave half a file.
 pub fn write(path: &Path, text: &str) -> Result<()> {
-    let new = path.with_extension("new");
+    // The process id keeps two running copies of Codez from writing the same new file.
+    let new = path.with_extension(format!("{}.new", std::process::id()));
     fs::write(&new, text)
         .and_then(|()| fs::rename(&new, path))
         .with_context(|| format!("could not write {}", path.display()))

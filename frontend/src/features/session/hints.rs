@@ -66,6 +66,9 @@ impl Deed {
 
 /// What the command did, or does while it runs. `None` if we are not sure, or if it failed.
 pub fn deed(command: &Command) -> Option<PlainWords> {
+    if command.is_lookup {
+        return None;
+    }
     match command.result {
         None => plain_words(&command.text),
         Some(_) => command.plain_words.clone(),
@@ -134,6 +137,15 @@ pub fn group_line(commands: &[&Command]) -> Line {
 
 /// What a command is for, in a few words: `tests`, `searched the code`, `cargo build`.
 pub fn purpose(command: &Command) -> String {
+    if command.is_lookup {
+        let is_running = command.result.is_none();
+        let purpose = match command.text.starts_with("search") {
+            true if is_running => "searching the index",
+            true => "searched the index",
+            false => "kept a note",
+        };
+        return purpose.into();
+    }
     if runs_tests(&command.text) {
         return "tests".into();
     }
@@ -202,6 +214,25 @@ mod tests {
     fn shown(command: &Command) -> String {
         let Line { title, hint, .. } = line(command);
         format!("{title} · {hint}")
+    }
+
+    #[test]
+    fn a_search_of_the_index_is_not_a_shell_command() {
+        use super::super::{follow_ups::follow_ups, state::Entry};
+        let mut search = Command {
+            text: "search: cargo test | a > out.txt".into(),
+            is_lookup: true,
+            ..Command::default()
+        };
+        assert_eq!(purpose(&search), "searching the index");
+        search.finish("search: 2 queries, 0 candidates\n[exit 0, 0.0s]");
+
+        assert_eq!(search.result, Some(CommandResult::Exit { code: 0, seconds: 0.0 }));
+        assert_eq!(purpose(&search), "searched the index");
+        assert_eq!(deed(&search), None);
+        let entries =
+            [Entry::Command(search), Entry::Reply("It is in client.rs, where the retries are.".into())];
+        assert!(!follow_ups(&entries, true).contains(&"Fix the failing test"));
     }
 
     #[test]

@@ -39,7 +39,8 @@ pub fn follow_ups(entries: &[Entry], is_git: bool) -> Vec<&'static str> {
     let commands: Vec<&Command> = entries
         .iter()
         .filter_map(|entry| match entry {
-            Entry::Command(command) => Some(command),
+            // A search of the index is not a shell command: its label could look like `cargo test`.
+            Entry::Command(command) if !command.is_lookup => Some(command),
             _ => None,
         })
         .collect();

@@ -12,6 +12,7 @@ pub mod domain;
 mod files;
 pub mod keys;
 pub mod llm;
+pub mod project;
 pub mod session;
 pub mod tools;
 

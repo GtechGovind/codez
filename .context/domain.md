@@ -8,7 +8,8 @@ network, no AI library.
 | **Session** | One conversation about one project folder |
 | **Transcript** | The messages of a session, in order. This is all the AI sees |
 | **Message** | One entry in the transcript: from the **user**, from the **assistant** (the AI), or the **output** of a tool call |
-| **Tool call** | A request from the assistant to run a tool. `bash` is the only tool for now |
+| **Tool call** | A request from the assistant to run a tool: `bash`, `search` or `remember` |
+| **Project index** | The chunks of a project's files, kept on disk for `search` and the project map. Built with no AI |
 | **Task** | Everything that happens from one user message to the final answer |
 | **Turn** | One request to the AI and the tool calls it asked for. A task is one or more turns |
 | **Task end** | How the last task ended: done, stopped or failed, and what it took |

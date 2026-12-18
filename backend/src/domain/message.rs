@@ -31,7 +31,7 @@ pub struct AssistantMessage {
     pub reasoning: Vec<Value>,
 }
 
-/// A request from the AI to run a tool. `bash` is the only tool for now.
+/// A request from the AI to run a tool: `bash`, `search` or `remember`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
@@ -40,6 +40,23 @@ pub struct ToolCall {
     /// Like `reasoning`, for providers that sign each call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signatures: Vec<String>,
+}
+
+impl ToolCall {
+    /// One line for the app: the command, the queries, or the folder.
+    pub fn label(&self) -> String {
+        let text = |key: &str| self.input.get(key).and_then(Value::as_str).unwrap_or_default().to_owned();
+        match self.tool.as_str() {
+            "bash" => text("command"),
+            "search" => {
+                let queries = self.input.get("queries").and_then(Value::as_array).into_iter().flatten();
+                let queries: Vec<&str> = queries.filter_map(Value::as_str).collect();
+                format!("search: {}", queries.join(" | "))
+            }
+            "remember" => format!("remember: {}", text("folder")),
+            other => other.to_owned(),
+        }
+    }
 }
 
 /// A message without the lines that Codez added at its end for the AI, such as the usage.

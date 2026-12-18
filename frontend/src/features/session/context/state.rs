@@ -100,8 +100,8 @@ impl Kind {
 /// Estimates how many of the `tokens` each kind takes, from the length of the texts. The parts add up
 /// to `tokens` exactly.
 pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
-    /// About the length of the backend's `prompt.md` and its description of the bash tool.
-    const SYSTEM_PROMPT_LENGTH: usize = 3_600;
+    /// About the length of the backend's `prompt.md`, its project map (up to 6,000) and its three tools.
+    const SYSTEM_PROMPT_LENGTH: usize = 11_000;
 
     let (mut user, mut replies, mut output) = (0, 0, 0);
     for entry in entries {

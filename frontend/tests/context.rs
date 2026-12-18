@@ -39,7 +39,7 @@ fn context_details_add_up() {
     let command = Command {
         call_id: "1".into(),
         text: "ls".into(),
-        output: "a line of output\n".repeat(500),
+        output: "a line of output\n".repeat(1000),
         result: Some(CommandResult::Exit { code: 0, seconds: 0.1 }),
         ..Command::default()
     };
