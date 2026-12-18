@@ -30,6 +30,8 @@ pub struct FakeAi {
 pub struct FakeReply {
     status: u16,
     body: String,
+    /// More header lines, each ending with `\r\n`.
+    headers: String,
 }
 
 impl FakeAi {
@@ -75,11 +77,11 @@ async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>
     }
     seen.lock().unwrap().push(serde_json::from_slice(&request[body_start..]).unwrap());
 
-    let FakeReply { status, body } = reply;
+    let FakeReply { status, body, headers } = reply;
     let kind = if status == 200 { "text/event-stream" } else { "application/json" };
     let length = body.len();
     let response = format!(
-        "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\n\
+        "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\ncontent-length: {length}\r\n{headers}\
          connection: close\r\n\r\n{body}"
     );
     stream.write_all(response.as_bytes()).await.unwrap();
@@ -91,19 +93,31 @@ pub fn error(status: u16, message: &str) -> FakeReply {
 }
 
 pub fn error_body(status: u16, body: Value) -> FakeReply {
-    FakeReply { status, body: body.to_string() }
+    FakeReply { status, body: body.to_string(), headers: String::new() }
+}
+
+/// A rate limit that asks to wait `seconds`.
+pub fn rate_limited(seconds: u64) -> FakeReply {
+    FakeReply { headers: format!("retry-after: {seconds}\r\n"), ..error(429, "rate limited") }
 }
 
 /// A reply in Anthropic's format: some thinking, then text, then bash commands.
 pub fn anthropic(text: &str, commands: &[&str]) -> FakeReply {
-    anthropic_reply(text, commands, if commands.is_empty() { "end_turn" } else { "tool_use" })
+    let inputs: Vec<String> =
+        commands.iter().map(|command| json!({ "command": command }).to_string()).collect();
+    anthropic_reply(text, &inputs, if commands.is_empty() { "end_turn" } else { "tool_use" })
 }
 
 pub fn anthropic_cut_off(text: &str) -> FakeReply {
     anthropic_reply(text, &[], "max_tokens")
 }
 
-fn anthropic_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeReply {
+/// A reply cut off by the length limit while the AI wrote a bash call: `partial` is the start of its input.
+pub fn anthropic_cut_in_call(text: &str, partial: &str) -> FakeReply {
+    anthropic_reply(text, &[partial.to_owned()], "max_tokens")
+}
+
+fn anthropic_reply(text: &str, inputs: &[String], stop_reason: &str) -> FakeReply {
     let mut events = vec![json!({ "type": "message_start", "message": { "usage": {
         "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200,
         "output_tokens": 1 } } })];
@@ -126,8 +140,7 @@ fn anthropic_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeRepl
         json!({ "type": "text", "text": "" }),
         vec![json!({ "type": "text_delta", "text": first }), json!({ "type": "text_delta", "text": second })],
     );
-    for (number, command) in commands.iter().enumerate() {
-        let input = json!({ "command": command }).to_string();
+    for (number, input) in inputs.iter().enumerate() {
         block(
             number + 2,
             json!({ "type": "tool_use", "id": new_call_id(), "name": "bash", "input": {} }),
@@ -142,7 +155,7 @@ fn anthropic_reply(text: &str, commands: &[&str], stop_reason: &str) -> FakeRepl
         .iter()
         .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
         .collect();
-    FakeReply { status: 200, body }
+    FakeReply { status: 200, body, headers: String::new() }
 }
 
 /// A reply in OpenAI's chat format: text, then one call of the given tool.
@@ -163,7 +176,7 @@ pub fn openai(text: &str, tool: &str, input: &str) -> FakeReply {
     ];
     let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
     body.push_str("data: [DONE]\n\n");
-    FakeReply { status: 200, body }
+    FakeReply { status: 200, body, headers: String::new() }
 }
 
 /// Real providers give every call its own id.

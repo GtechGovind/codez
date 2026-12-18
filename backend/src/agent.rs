@@ -20,6 +20,9 @@ use crate::{
 const PROMPT: &str = include_str!("../prompt.md");
 /// The output of a tool call that did not run.
 const NOT_RUN: &str = "[stopped by the user before this command ran]";
+/// The output of a tool call whose input the length limit cut off.
+const CUT_OFF: &str = "[codez] Your reply was cut off by the length limit while you wrote this call, so it \
+    did not run. Write it again shorter, for example a long file in several smaller steps.";
 
 /// Works on one user message until the AI replies without a tool call. Returns that final answer, or
 /// `None` if the task was stopped.
@@ -61,15 +64,15 @@ pub async fn run_task(
         session.transcript.push(Message::Assistant(reply.message.clone()));
 
         // 3. Run the tools it asked for.
-        run_tools(tools, session, &reply.message.tool_calls, stop, on_event).await;
+        run_tools(tools, session, &reply.message.tool_calls, reply.cut_off, stop, on_event).await;
         session.info.usage.seconds += turn_started.elapsed().as_secs_f64();
         on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
 
         // 4. No tools and a complete reply: this is the final answer.
-        if reply.message.tool_calls.is_empty() {
-            if !reply.cut_off {
-                return Ok(Some(reply.message.text));
-            }
+        if reply.message.tool_calls.is_empty() && !reply.cut_off {
+            return Ok(Some(reply.message.text));
+        }
+        if reply.cut_off {
             session.transcript.add_note("[codez] Your reply was cut off by the length limit. Continue.");
         }
         session.transcript.add_note(&session.info.usage.status_line());
@@ -85,12 +88,17 @@ async fn run_tools(
     tools: &Tools,
     session: &mut Session,
     calls: &[ToolCall],
+    cut_off: bool,
     stop: &CancellationToken,
     on_event: &(dyn Fn(Event) + Send + Sync),
 ) {
     for (index, call) in calls.iter().enumerate() {
+        // Only the last call can be cut off, and its input is then not an object.
+        let is_cut = cut_off && index + 1 == calls.len() && call.input.get("invalid").is_some();
         let output = if stop.is_cancelled() {
             NOT_RUN.into()
+        } else if is_cut {
+            CUT_OFF.into()
         } else {
             on_event(Event::ToolStarted { call: call.clone() });
             session.info.usage.commands += 1;

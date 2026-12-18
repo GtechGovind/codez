@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     domain::Message,
-    files::{read_json, write},
+    files::{read_json, without_bom, write},
 };
 
 pub struct Transcript {
@@ -27,11 +27,17 @@ pub struct Transcript {
     saved_count: usize,
     /// Set while an edit is on trial: how many messages there were when it was taken in.
     trial_start: Option<usize>,
+    /// Goes up at each write. An edit of an older version would drop the turns written since, so it is
+    /// put aside instead.
+    revision: u64,
 }
 
 /// The content of `transcript.json`.
 #[derive(Serialize, Deserialize)]
 struct Content {
+    /// Missing in files of older versions, and in a file the AI wrote anew: then the edit is taken in.
+    #[serde(default)]
+    revision: Option<u64>,
     messages: Vec<Message>,
 }
 
@@ -44,7 +50,13 @@ impl Transcript {
             saved_text: String::new(),
             saved_count: 0,
             trial_start: None,
+            revision: 0,
         }
+    }
+
+    /// Where an edit that could not be taken in is kept, so that the work in it is not lost.
+    pub fn rejected_file(&self) -> PathBuf {
+        self.file.with_file_name("transcript.rejected.json")
     }
 
     /// Opens a saved transcript, including an edit made while it was closed.
@@ -52,8 +64,10 @@ impl Transcript {
         let mut transcript = Self::new(session_folder);
         let saved_text = fs::read_to_string(&transcript.last_good_file)
             .with_context(|| format!("could not read {}", transcript.last_good_file.display()))?;
-        let content: Content = serde_json::from_str(&saved_text).context("the transcript is damaged")?;
+        let content: Content =
+            serde_json::from_str(without_bom(&saved_text)).context("the transcript is damaged")?;
         transcript.saved_count = content.messages.len();
+        transcript.revision = content.revision.unwrap_or(0);
         transcript.messages = content.messages;
         transcript.saved_text = saved_text;
         transcript.take_in_edit()?;
@@ -100,9 +114,15 @@ impl Transcript {
     /// Takes in an edit of the file, if there is one, and then writes the file.
     pub fn sync(&mut self) -> Result<()> {
         self.take_in_edit()?;
-        let text = to_text(&self.messages)?;
+        self.write_file(!self.is_on_trial())
+    }
+
+    /// Writes the messages as a new revision, and also as the last good version if `is_good`.
+    fn write_file(&mut self, is_good: bool) -> Result<()> {
+        self.revision += 1;
+        let text = to_text(&self.messages, self.revision)?;
         write(&self.file, &text)?;
-        if !self.is_on_trial() {
+        if is_good {
             write(&self.last_good_file, &text)?;
         }
         self.saved_text = text;
@@ -117,21 +137,34 @@ impl Transcript {
         if text == self.saved_text {
             return Ok(());
         }
-        let edited = serde_json::from_str::<Content>(&text);
-        self.saved_text = text; // Seen now: the same edit must not be taken in twice.
-        let edited = match edited {
-            Ok(edited) => edited,
-            Err(error) => {
-                self.add_note(&format!("[codez] Your edit of the transcript was ignored: {error}"));
-                return Ok(());
-            }
+        let edited = serde_json::from_str::<Content>(without_bom(&text));
+        let rejected = match &edited {
+            Err(error) => Some(error.to_string()),
+            Ok(Content { revision: Some(revision), .. }) if *revision != self.revision => Some(format!(
+                "it was made from an older version of the file (revision {revision}, now {}), so it would \
+                 drop the messages written since",
+                self.revision
+            )),
+            Ok(_) => None,
         };
+        if let Some(reason) = rejected {
+            // The next write replaces the file, so the edit is kept aside for the user.
+            write(&self.rejected_file(), &text)?;
+            self.saved_text = text; // Seen now: the same edit must not be taken in twice.
+            self.add_note(&format!(
+                "[codez] Your edit of the transcript was ignored: {reason}. It was kept in {}.",
+                self.rejected_file().display()
+            ));
+            return Ok(());
+        }
+        let edited = edited.expect("an error is rejected above");
+        self.saved_text = text;
 
         if !self.is_on_trial() {
-            write(&self.last_good_file, &to_text(&self.messages)?)?;
+            write(&self.last_good_file, &to_text(&self.messages, self.revision)?)?;
         }
         // Keep what happened since the file was written: usually the turn that made the edit.
-        let newer = self.messages.split_off(self.saved_count);
+        let newer = self.messages.split_off(self.saved_count.min(self.messages.len()));
         let before = self.saved_count;
         let after = edited.messages.len();
         self.saved_count = after;
@@ -174,14 +207,17 @@ impl Transcript {
              was restored. Reason: {reason}"
         ));
         self.messages.extend(newer);
-        Ok(())
+        // The file still holds the refused edit: write what is in memory now, so that the file, the
+        // messages and what was last seen agree again.
+        self.write_file(false)
     }
 }
 
-fn to_text(messages: &[Message]) -> Result<String> {
+fn to_text(messages: &[Message], revision: u64) -> Result<String> {
     #[derive(Serialize)]
     struct Content<'a> {
+        revision: u64,
         messages: &'a [Message],
     }
-    Ok(serde_json::to_string_pretty(&Content { messages })?)
+    Ok(serde_json::to_string_pretty(&Content { revision, messages })?)
 }

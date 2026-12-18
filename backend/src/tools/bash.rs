@@ -205,7 +205,9 @@ impl Process {
 
     /// Kills the command and everything it started.
     async fn kill(&mut self) -> Result<()> {
-        self.child.start_kill()?;
+        // Fails when it has just ended (macOS answers EPERM for a group of only a zombie): waiting
+        // then finishes at once.
+        let _ = self.child.start_kill();
         self.wait().await?;
         Ok(())
     }

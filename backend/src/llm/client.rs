@@ -25,6 +25,8 @@ use crate::{
 
 /// Waits before each new try, in seconds.
 const RETRY_WAITS: [u64; 5] = [1, 2, 4, 8, 16];
+/// The longest wait that a provider's `retry-after` can ask for.
+const MAX_RETRY_AFTER_S: u64 = 120;
 /// A connection that stays silent this long is treated as broken.
 const SILENCE_LIMIT: Duration = Duration::from_secs(600);
 /// How often the app hears that the AI is still writing a tool call.
@@ -82,6 +84,8 @@ impl AiClient {
         for wait_s in RETRY_WAITS {
             match self.try_send(prompt, messages, on_event).await {
                 Err(error) if error.kind == ErrorKind::Temporary => {
+                    // A rate limit often lasts a minute, longer than all our own waits together.
+                    let wait_s = wait_s.max(error.retry_after_s.unwrap_or(0).min(MAX_RETRY_AFTER_S));
                     on_event(Event::Retrying { reason: error.to_string(), wait_s });
                     sleep(Duration::from_secs(wait_s)).await;
                 }
@@ -192,6 +196,13 @@ impl AiClient {
             }
         }
 
+        let cut_off = matches!(end.captured_stop_reason, Some(StopReason::MaxTokens(_)));
+        if cut_off && message.text.trim().is_empty() && message.tool_calls.is_empty() {
+            // It used all its room for thinking. Keep the turn so that it can continue, without the
+            // thinking, which a provider may refuse when it has no text after it.
+            message.reasoning.clear();
+            message.text = "[cut off while thinking]".into();
+        }
         if message.text.trim().is_empty() && message.tool_calls.is_empty() {
             let reason = match end.captured_stop_reason {
                 Some(StopReason::ContentFilter(reason)) => {
@@ -213,7 +224,7 @@ impl AiClient {
                 cache_write: count(details.cache_creation_tokens),
                 output: count(usage.completion_tokens),
             },
-            cut_off: matches!(end.captured_stop_reason, Some(StopReason::MaxTokens(_))),
+            cut_off,
         })
     }
 }

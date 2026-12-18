@@ -131,3 +131,48 @@ async fn an_edit_drops_old_reasoning() {
     assert!(ai.requests()[0].to_string().contains("signed"));
     assert!(!ai.requests()[1].to_string().contains("signed"));
 }
+
+#[tokio::test]
+async fn an_edit_of_an_older_version_is_kept_aside() {
+    let mut setup = Setup::new().await;
+    // The user opens the file in an editor, then a task writes more turns.
+    let old = fs::read_to_string(setup.file()).unwrap();
+    setup.run("Next question", vec![anthropic("Answer.", &[])]).await;
+    fs::write(setup.file(), old.replace(LONG, "short")).unwrap();
+
+    let ai = setup.run("And now?", vec![anthropic("Still here.", &[])]).await;
+    let sent = ai.requests()[0]["messages"].to_string();
+    assert!(sent.contains(LONG) && sent.contains("Next question"), "nothing is lost: {sent}");
+    assert!(sent.contains("made from an older version of the file"));
+    let kept = fs::read_to_string(setup.session.transcript.rejected_file()).unwrap();
+    assert!(kept.contains("short"));
+}
+
+#[tokio::test]
+async fn an_edit_with_a_byte_order_mark_is_used() {
+    let setup = Setup::new().await;
+    let edited = fs::read_to_string(setup.file()).unwrap().replace(LONG, "short");
+    fs::write(setup.file(), format!("\u{feff}{edited}")).unwrap();
+
+    let session = setup.store.open(&setup.session.info.id).unwrap();
+    assert_eq!(session.transcript.messages()[0], Message::User { text: "short".into() });
+}
+
+#[tokio::test]
+async fn an_edit_after_a_refused_one_is_taken_in() {
+    let mut setup = Setup::new().await;
+    // The AI's edit adds messages, the provider refuses it, then the file is edited again.
+    let grow = format!(
+        "python3 -c \"import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['messages']=d['messages']*3; \
+         json.dump(d,open(p,'w'))\" '{}'",
+        bash_path(&setup.file())
+    );
+    let replies = vec![anthropic("Growing.", &[&grow]), error(400, "bad message"), anthropic("Done.", &[])];
+    setup.run("Grow it", replies).await;
+    assert!(fs::read_to_string(setup.file()).unwrap().contains("refused your edited transcript"));
+
+    let edited = fs::read_to_string(setup.file()).unwrap().replace(LONG, "short");
+    fs::write(setup.file(), edited).unwrap();
+    setup.session.save().unwrap();
+    assert_eq!(setup.session.transcript.messages()[0], Message::User { text: "short".into() });
+}

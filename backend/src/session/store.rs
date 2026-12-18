@@ -84,8 +84,15 @@ impl SessionStore {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(error) => return Err(error).context("could not read the sessions folder"),
         };
-        let mut sessions: Vec<SessionInfo> =
-            entries.filter_map(|entry| read_json(&info_file(&entry.ok()?.path())).ok()).collect();
+        // A copied session folder has the id of the original inside. It is left out, or deleting it
+        // would delete the original.
+        let mut sessions: Vec<SessionInfo> = entries
+            .filter_map(|entry| {
+                let entry = entry.ok()?;
+                let info: SessionInfo = read_json(&info_file(&entry.path())).ok()?;
+                (entry.file_name() == info.id.as_str()).then_some(info)
+            })
+            .collect();
         sessions.sort_by_key(|session| Reverse(session.updated_at));
         Ok(sessions)
     }
