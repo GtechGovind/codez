@@ -17,25 +17,25 @@ sequenceDiagram
     autonumber
     actor You
     participant App as Window (GPUI)
-    participant Loop as Agent loop
+    participant Agent as Agent loop
     participant AI as Model provider
     participant Tools as Tools (bash, search, process, agent)
     You->>App: task, pictures, files
-    App->>Loop: Backend::send
+    App->>Agent: Backend::send
     loop until a reply has no tool calls
-        Loop->>Loop: save, take in transcript edits and waiting messages
-        Loop->>AI: prompt + transcript (cached)
+        Agent->>Agent: save, take in transcript edits and waiting messages
+        Agent->>AI: prompt + transcript (cached)
         AI-->>App: text streams in
-        AI-->>Loop: tool calls
-        Loop->>Tools: reads 4 at a time, writes one by one
+        AI-->>Agent: tool calls
+        Agent->>Tools: reads 4 at a time, writes one by one
         opt a big task
             Tools-)Tools: agent starts up to 6 subchats, each with its own loop
         end
         Tools-->>App: live output
-        Tools-->>Loop: output, start and end within 16 KB
-        You-)Loop: a message sent while it works waits for the next step
+        Tools-->>Agent: output, start and end within 16 KB
+        You-)Agent: a message sent while it works waits for the next step
     end
-    Loop-->>App: Done, with the answer and its cost
+    Agent-->>App: Done, with the answer and its cost
 ```
 
 ## One task, step by step
