@@ -10,8 +10,7 @@ fn main() -> anyhow::Result<()> {
     let mut args = env::args().skip(1);
     let folder = std::path::absolute(args.next().unwrap_or_else(|| ".".into()))?;
     let queries: Vec<String> = args.collect();
-    let store = env::temp_dir().join("codez-index-example");
-    let project = Project::new(&folder, &store);
+    let project = Project::new(&folder);
 
     let started = Instant::now();
     let refreshed = project.refresh()?;

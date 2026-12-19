@@ -151,6 +151,8 @@ back to the last good version.
 
 Everything is in `.codez` in your home folder, except the API keys.
 
+The index of a project is the exception: it is kept in a `.codez` folder inside that project, with a `.gitignore` that keeps it out of git. You can delete it at any time, and Codez builds it again.
+
 | File | Content |
 |---|---|
 | `settings.json` | Model, endpoint and limits |

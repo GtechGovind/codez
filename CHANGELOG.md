@@ -12,6 +12,10 @@ and versions follow [Semantic Versioning](https://semver.org).
   tool, and gives each file to one agent only. Subchats are listed under their session, and you can open any of
   them to watch it work.
 
+### Changed
+
+- The index of a project is kept in a `.codez` folder inside the project, not in `.codez` in the home folder. It ignores itself in git.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

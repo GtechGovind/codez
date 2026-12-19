@@ -1,7 +1,7 @@
 //! A small index of each project, so the agent does not have to explore the code at every task.
 //!
 //! It is built without any AI: files are cut into chunks by symbol ([`outline`]), and kept in
-//! `<home>/projects/<folder hash>/index.json`. The first open reads every file. After that only the files
+//! `<project>/.codez/index.json`. The first open reads every file. After that only the files
 //! whose size or time changed are read again. The agent gets a [`map`] in its prompt and asks the index
 //! with the `search` tool ([`search`]). What it learns about a module it keeps with `remember`.
 //!
@@ -29,13 +29,15 @@ use serde::{Deserialize, Serialize};
 use crate::files::{read_json, write};
 use outline::Chunk;
 
+/// The folder inside a project where its index is kept.
+const STORE: &str = ".codez";
 /// Change this when the stored format changes. An index with another version is built again.
 const VERSION: u32 = 2;
 const MAX_FILE_BYTES: u64 = 1_000_000;
 /// More files than this are not indexed, so that a folder such as the home folder stays usable.
 const MAX_FILES: usize = 50_000;
 /// Folders that are never code, also without a `.gitignore`.
-const SKIPPED_FOLDERS: &[&str] = &[".git", ".codez", "node_modules", "__pycache__", ".venv", "venv"];
+const SKIPPED_FOLDERS: &[&str] = &[".git", STORE, "node_modules", "__pycache__", ".venv", "venv"];
 /// A file changed less than this long ago may change again within the same time stamp, so it is read again
 /// at the next refresh, the way git does.
 const RACY: Duration = Duration::from_secs(2);
@@ -112,12 +114,11 @@ pub struct Project {
 }
 
 impl Project {
-    /// `store` is the folder for all indexes, `<home>/projects`. Nothing is read yet.
-    pub fn new(folder: &Path, store: &Path) -> Self {
-        let name = format!("{:016x}", fnv(folder.to_string_lossy().as_bytes()));
+    /// The index is kept in `.codez` inside the project. Nothing is read yet.
+    pub fn new(folder: &Path) -> Self {
         Self {
             folder: folder.into(),
-            file: store.join(name).join("index.json"),
+            file: folder.join(STORE).join("index.json"),
             index: Mutex::new(None),
             ready: AtomicBool::new(false),
         }
@@ -225,6 +226,11 @@ impl Project {
     fn save(&self, index: &mut Index) -> Result<()> {
         let folder = self.file.parent().expect("the file is in a folder");
         fs::create_dir_all(folder).with_context(|| format!("could not create {}", folder.display()))?;
+        // The index is a cache, so it stays out of git without touching the project's own `.gitignore`.
+        let ignore = folder.join(".gitignore");
+        if !ignore.exists() {
+            fs::write(&ignore, "*\n").with_context(|| format!("could not write {}", ignore.display()))?;
+        }
         write(&self.file, &serde_json::to_string(index)?)?;
         (index.dirty, index.saved) = (false, Some(Instant::now()));
         Ok(())
@@ -232,15 +238,13 @@ impl Project {
 
     /// Files that git would track: `.gitignore` is followed, hidden files such as `.github` are kept.
     fn walk(&self) -> Vec<(String, PathBuf)> {
-        // The indexes themselves, if the Codez home is inside the project.
-        let store = self.file.parent().and_then(Path::parent).map(Path::to_path_buf);
         let walker = ignore::WalkBuilder::new(&self.folder)
             .hidden(false)
             .require_git(false)
-            .filter_entry(move |entry| {
+            .filter_entry(|entry| {
                 let is_folder = entry.file_type().is_some_and(|kind| kind.is_dir());
                 let skipped = SKIPPED_FOLDERS.iter().any(|name| entry.file_name() == *name);
-                !(is_folder && skipped) && store.as_deref() != Some(entry.path())
+                !(is_folder && skipped)
             })
             .build();
         walker
@@ -362,19 +366,19 @@ impl Drop for Project {
 }
 
 /// The open projects, one index for each folder.
+#[derive(Default)]
 pub struct Projects {
-    store: PathBuf,
     open: Mutex<HashMap<PathBuf, Arc<Project>>>,
 }
 
 impl Projects {
-    pub fn new(store: PathBuf) -> Self {
-        Self { store, open: Mutex::default() }
+    pub fn new() -> Self {
+        Self { open: Mutex::default() }
     }
 
     pub fn get(&self, folder: &Path) -> Arc<Project> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        open.entry(folder.into()).or_insert_with(|| Arc::new(Project::new(folder, &self.store))).clone()
+        open.entry(folder.into()).or_insert_with(|| Arc::new(Project::new(folder))).clone()
     }
 
     /// Brings the index up to date on another thread. Does nothing if that is already happening.

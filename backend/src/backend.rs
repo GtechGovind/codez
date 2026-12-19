@@ -41,7 +41,7 @@ impl Backend {
         Self {
             settings_file: home.join("settings.json"),
             sessions: SessionStore::new(home.join("sessions")),
-            projects: Arc::new(Projects::new(home.join("projects"))),
+            projects: Arc::new(Projects::new()),
             keys,
             running: RunningTasks::default(),
         }
