@@ -85,6 +85,10 @@ impl Sidebar {
             .when(!costs.is_free, |card| {
                 card.child(div().flex().items_end().gap(px(2.0)).w(px(44.0)).h(px(BAR_HEIGHT)).children(bars))
             })
-            .child(div().text_caption().font_weight(FontWeight::SEMIBOLD).child(dollars(costs.today())))
+            .child(div().text_caption().font_weight(FontWeight::SEMIBOLD).child(if costs.is_free {
+                "Free".into()
+            } else {
+                dollars(costs.today())
+            }))
     }
 }
