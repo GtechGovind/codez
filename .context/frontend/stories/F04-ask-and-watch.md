@@ -8,7 +8,9 @@
 
 **Backend:** `send`, `stop` and the event channel (story 6).
 
-**Later:** Queuing a follow-up while a task runs, and attaching files. Not shown until they work.
+**Later:** Pictures, files and sending while a task runs are backend stories
+[11](../../backend/stories/11-show-it-a-picture.md), [12](../../backend/stories/12-add-files-and-context.md) and
+[13](../../backend/stories/13-send-while-it-works.md). Not shown until they work.
 
 ## Acceptance criteria
 
