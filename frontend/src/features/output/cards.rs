@@ -142,7 +142,7 @@ impl OutputPane {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .w(px(18.0))
+                    .w(scaled(20.0))
                     .h(scaled(20.0))
                     .justify_end()
                     .children(chevron),

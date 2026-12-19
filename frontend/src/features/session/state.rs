@@ -191,6 +191,10 @@ impl SessionState {
 
     /// The user sent a message. Shown at once, before the backend answers.
     pub fn start(&mut self, draft: &Draft, now: Instant) {
+        // Try again goes on from the failure, so its card makes way for what comes now.
+        if draft.is_empty() && matches!(self.entries.last(), Some(Entry::Ending(Ending::Failed { .. }))) {
+            self.entries.pop();
+        }
         if self.info.title.is_empty() {
             self.info.title = title_of(&draft.title_text());
         }

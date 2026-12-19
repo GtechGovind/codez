@@ -88,6 +88,10 @@ impl Render for ContextMeter {
         let app = self.app.read(cx);
         let Some(session) = app.session() else { return div() };
         let fill = ContextFill::new(&session.info.usage, app.model());
+        // Nothing was sent yet and the window is unknown: the pill would have nothing to say.
+        if fill.tokens == 0 && fill.window.is_none() {
+            return div();
+        }
         let is_open = app.overlay == Some(Overlay::Context);
         // Of this session: the details of another one do not fade out with these numbers.
         let details_id = ("details", session.info.id.clone());

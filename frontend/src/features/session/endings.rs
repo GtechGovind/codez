@@ -23,7 +23,12 @@ pub fn ending_row(
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
-    let is_last = page.app.read(cx).session().is_some_and(|session| entry + 1 == session.entries.len());
+    // Its ways out go once a retry runs.
+    let is_last = page
+        .app
+        .read(cx)
+        .session()
+        .is_some_and(|session| entry + 1 == session.entries.len() && !session.is_working());
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
             done_line(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)

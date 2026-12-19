@@ -138,12 +138,7 @@ impl Summary {
         self.cached_tokens += usage.cached_tokens;
         self.output_tokens += usage.output_tokens;
         // A local model has no price because it is free, which the note above the table says already.
-        let is_local = |model: &str| crate::models::provider_of(model) == Some(crate::models::OLLAMA);
-        let is_free = match usage.by_model.is_empty() {
-            true => session.model.as_deref().is_some_and(is_local),
-            false => usage.by_model.keys().all(|model| is_local(model)),
-        };
-        self.without_price += usize::from(usage.cost_usd.is_none() && !is_free);
+        self.without_price += usize::from(usage.cost_usd.is_none() && !is_free(session));
         self.commands += usage.commands;
         for (name, part) in &usage.by_model {
             self.add_model(without_level(name), part);
@@ -257,6 +252,15 @@ fn without_level(model: &str) -> &str {
     }
     // "max" can also be a part of the name itself, as in `qwen3.8-max`.
     model.strip_suffix("-max").filter(|name| price(name).is_some()).unwrap_or(model)
+}
+
+/// The session used only local models.
+pub fn is_free(session: &SessionInfo) -> bool {
+    let is_local = |model: &str| provider_of(model) == Some(OLLAMA);
+    match session.usage.by_model.is_empty() {
+        true => session.model.as_deref().is_some_and(is_local),
+        false => session.usage.by_model.keys().all(|model| is_local(model)),
+    }
 }
 
 pub fn dollars(usd: f64) -> String {

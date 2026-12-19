@@ -1,12 +1,13 @@
 //! The layout of the window: sidebar, sheet, output pane, and what opens above them.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use anyhow::Result;
 use gpui_kit::{
-    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity,
-    ExternalPaths, MouseButton, MouseDownEvent, Pixels, Stateful, Task, TaskExt, Window, WindowBounds,
-    WindowOptions, canvas, component::TitleBar, deferred, div, point, prelude::*, px, size,
+    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, DragMoveEvent,
+    EmptyView, Entity, ExternalPaths, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Stateful, Task,
+    TaskExt, Window, WindowBounds, WindowOptions, canvas, component::TitleBar, deferred, div, point,
+    prelude::*, px, size,
 };
 
 use crate::{
@@ -82,6 +83,8 @@ pub struct Workspace {
     toasts: Vec<ShownToast>,
     /// While the output pane is resized: how far from its edge the mouse holds it.
     edge_grip: Option<f32>,
+    /// The files being dragged over the window, for a drop that GPUI does not deliver.
+    dragged: Vec<PathBuf>,
     onboarding: Entity<Onboarding>,
     sidebar: Entity<Sidebar>,
     session: Entity<SessionView>,
@@ -217,6 +220,7 @@ impl Workspace {
             pane_over: false,
             toasts: Vec::new(),
             edge_grip: None,
+            dragged: Vec::new(),
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
@@ -640,13 +644,22 @@ impl Render for Workspace {
             match action {
                 UserAction::ToggleSidebar if is_narrow => workspace.is_peeking = !workspace.is_peeking,
                 UserAction::Stop if workspace.is_peeking => workspace.is_peeking = false,
-                UserAction::Stop if workspace.pane_over && workspace.is_pane_wanted(cx) => {
-                    workspace.close_pane(cx)
-                }
                 _ => return,
             }
             cx.stop_propagation();
             cx.notify();
+        });
+        // After everything above it had its turn: a menu, a list or a large picture closes first.
+        let close_pane = cx.listener(|workspace, Run(action): &Run, _, cx| {
+            let app = workspace.app.read(cx);
+            let is_above = app.popup.is_some() || app.overlay.is_some();
+            if *action == UserAction::Stop && !is_above && workspace.pane_over && workspace.is_pane_wanted(cx)
+            {
+                workspace.close_pane(cx);
+            } else {
+                // An action stops here unless it is let through.
+                cx.propagate();
+            }
         });
         // Files dropped anywhere, the sidebar too, go to the message box. Its frame takes them first.
         let drop = cx.listener(|workspace, dropped: &ExternalPaths, window, cx| {
@@ -655,8 +668,37 @@ impl Render for Workspace {
                 SessionView::add_dropped(&workspace.session, paths, window, cx);
             }
         });
+        // Right after a key press GPUI sees no element under the mouse, so no `on_drop` runs. The drop is
+        // caught here instead, with the paths of the last drag move.
+        let drag = cx.listener(|workspace, drag: &DragMoveEvent<ExternalPaths>, _, cx| {
+            workspace.dragged = drag.drag(cx).paths().to_vec();
+        });
+        let this = cx.entity();
+        let catch = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    let is_lost = phase == DispatchPhase::Capture
+                        && cx.has_active_drag()
+                        && window.last_input_was_keyboard();
+                    if !is_lost {
+                        return;
+                    }
+                    let paths = this.update(cx, |workspace, _| std::mem::take(&mut workspace.dragged));
+                    let workspace = this.read(cx);
+                    let (session, route) = (workspace.session.clone(), workspace.app.read(cx).route);
+                    if !paths.is_empty() && route == Route::Session {
+                        cx.stop_active_drag(window);
+                        SessionView::add_dropped(&session, paths, window, cx);
+                    }
+                });
+            },
+        );
         div()
             .capture_action(peek)
+            .on_drag_move(drag)
+            .child(catch.absolute().size_0())
+            .on_action(close_pane)
             .on_drop(drop)
             .relative()
             .flex()

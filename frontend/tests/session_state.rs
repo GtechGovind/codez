@@ -165,12 +165,12 @@ fn an_error_offers_a_way_out() {
     assert_eq!(title, "OpenAI rejected the API key");
     assert_eq!(words::failure_reason(message), "Error 401: invalid x-api-key.");
 
-    // "Try again" goes on without a new message, and the reply comes after the error.
+    // "Try again" goes on without a new message, and the reply takes the place of the error.
     session.start(&Draft::default(), now);
     assert!(session.is_working());
     apply(&mut session, [text("Fixed.")], now);
-    assert_eq!(session.entries.len(), 3);
-    assert_eq!(session.entries[2], Entry::Reply("Fixed.".into()));
+    assert_eq!(session.entries.len(), 2);
+    assert_eq!(session.entries[1], Entry::Reply("Fixed.".into()));
 }
 
 #[test]
