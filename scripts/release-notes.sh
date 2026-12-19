@@ -10,7 +10,12 @@ changes=$(awk -v head="## [$version]" '
     index($0, head) == 1 { found = 1; next }
     found && /^## \[/ { exit }
     found { print }
-' CHANGELOG.md | sed '/./,$!d')
+' CHANGELOG.md | sed '/./,$!d' | awk '
+    # GitHub shows every line break in release notes, so each point of the changelog becomes one line.
+    /^  +[^ -]/ && last != "" { sub(/^ +/, ""); last = last " " $0; next }
+    { if (started) print last; last = $0; started = 1 }
+    END { if (started) print last }
+')
 # The changelog's ### headings go one level below "What's new".
 changes=$'\n'$changes
 changes=${changes//$'\n'### /$'\n'#### }
