@@ -26,7 +26,7 @@ curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/inst
 
 </div>
 
-![Codez gets the task to run the tests, runs them in its terminal, and explains the result](docs/images/demo.gif)
+![Codez fixes failing tests with two subagents working at the same time, then runs all the tests again](docs/images/demo.gif)
 
 **Describe the task. Watch it ship.** Codez explores your code, writes the change, runs your build and your tests, reads
 the errors and fixes them, in one autonomous loop. Every command streams live into a terminal beside the chat, so you
