@@ -166,7 +166,7 @@ impl TranscriptView {
         let inset = title_bar::header_inset(self.app.read(cx).preferences.sidebar_open, window);
         let is_working = self.shown.as_ref().is_some_and(|shown| shown.is_working);
         let line = match is_working {
-            true => "Codez is working. New messages show here when it is done",
+            true => "Codez is working. New messages show here when it is done.",
             false => "The AI sees exactly this on its next turn. Changes you save in the file show here.",
         };
         let close = ui::round_button("close-transcript", IconName::Close, cx)
@@ -193,7 +193,11 @@ impl TranscriptView {
             .border_b_1()
             .border_color(colors(cx).line)
             .child(text)
-            .child(edit)
+            .child(
+                div().id("edit-file-place").child(edit).when(is_working, |place| {
+                    place.tooltip(ui::tooltip("Can't edit while Codez is working"))
+                }),
+            )
             .child(close)
     }
 

@@ -6,14 +6,16 @@
 use std::ops::Range;
 
 use gpui_kit::{
-    AnyElement, App, ElementId, HighlightStyle, IntoElement, ListAlignment, ListState, SharedString,
-    base::SelectableText, component::scroll::ScrollableElement, div, list, prelude::*, px,
+    AnyElement, App, ElementId, HighlightStyle, IntoElement, ListAlignment, ListOffset, ListState, Pixels,
+    SharedString, base::SelectableText, component::scroll::ScrollableElement, div, list, prelude::*, px,
 };
 
 use crate::theme::{TextStyles, code::Highlights, tokens::scaled};
 
 /// More than a screen, so that one can select a screen of text at once.
 const CHUNK_LINES: usize = 100;
+/// Of a line of text, before the text size setting.
+const LINE_HEIGHT: f32 = 20.0;
 /// How far beyond the edge of the screen the rows are ready.
 pub const OVERDRAW: f32 = 600.0;
 
@@ -58,7 +60,7 @@ pub fn chunk_text(
         .id(id)
         .w_full()
         .text_code()
-        .line_height(scaled(20.0))
+        .line_height(scaled(LINE_HEIGHT))
         .cursor_text()
         .when(!wraps, |lines| lines.whitespace_nowrap().overflow_x_scroll().restrict_scroll_to_axis())
         .child(SelectableText::new("text", text).highlights(marks))
@@ -88,6 +90,16 @@ impl LongText {
         self.chunks = chunks(shown, marks);
         self.text = text;
         self.list.reset(self.chunks.len());
+    }
+
+    /// Scrolls to a line, from 1, with two lines above it. `rem` is the size of a rem in the window. A line
+    /// that wraps above it makes the place a bit less exact.
+    pub fn scroll_to_line(&mut self, line: usize, rem: Pixels) {
+        let line = line.saturating_sub(1).min(self.line_count.saturating_sub(1));
+        let (item_ix, inside) = (line / CHUNK_LINES, line % CHUNK_LINES);
+        let line_height = rem * (LINE_HEIGHT / 16.0);
+        self.list
+            .scroll_to(ListOffset { item_ix, offset_in_item: line_height * inside.saturating_sub(2) as f32 });
     }
 
     pub fn toggle_wrap(&mut self) {

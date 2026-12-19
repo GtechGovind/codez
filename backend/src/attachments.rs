@@ -18,6 +18,7 @@ use image::{DynamicImage, ImageFormat, imageops::FilterType};
 
 use crate::{
     domain::{Attached, Attachment, Picture},
+    files::write_bytes,
     project::SKIPPED_FOLDERS,
 };
 
@@ -69,7 +70,7 @@ pub fn picture(bytes: &[u8]) -> Result<Picture> {
         true => image.resize(MAX_SIDE, MAX_SIDE, FilterType::Lanczos3),
         false => image,
     };
-    encode(&image)
+    fitting(image)
 }
 
 /// The width and height of a stored picture, read from its header.
@@ -120,7 +121,7 @@ pub async fn fetch_page(url: &str) -> Result<Attachment> {
         "only http and https pages can be added"
     );
     let client = reqwest::Client::builder().timeout(PAGE_TIMEOUT).build()?;
-    let response = client.get(url).send().await.with_context(|| format!("{url} could not be reached"))?;
+    let mut response = client.get(url).send().await.with_context(|| format!("{url} could not be reached"))?;
     let status = response.status();
     ensure!(status.is_success(), "{url} answered {status}");
     let kind = response.headers().get("content-type").and_then(|kind| kind.to_str().ok()).unwrap_or("");
@@ -131,8 +132,12 @@ pub async fn fetch_page(url: &str) -> Result<Attachment> {
     if response.content_length().is_some_and(|length| length > MAX_PAGE_BYTES as u64) {
         bail!("{url} is too large");
     }
-    let bytes = response.bytes().await.with_context(|| format!("{url} could not be read"))?;
-    ensure!(bytes.len() <= MAX_PAGE_BYTES, "{url} is too large");
+    // Read in pieces, because a page without a length could be endless.
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.with_context(|| format!("{url} could not be read"))? {
+        bytes.extend_from_slice(&chunk);
+        ensure!(bytes.len() <= MAX_PAGE_BYTES, "{url} is too large");
+    }
     let body = String::from_utf8_lossy(&bytes);
     let text = if is_html { page_text(&body) } else { body.trim().to_owned() };
     ensure!(!text.is_empty(), "{url} has no text");
@@ -197,14 +202,16 @@ pub(crate) fn attach(
                     file: store_file(store, &picture.bytes, picture.extension())?,
                 });
             }
-            let bytes = read_start(path, MAX_FILE_BYTES)?;
+            // A text file sends at most `MAX_TEXT_BYTES`, so only a little more is read.
+            let bytes = read_start(path, MAX_TEXT_BYTES as u64 + 1)?;
             if is_pdf(&bytes) {
-                ensure!(metadata.len() <= MAX_FILE_BYTES, "{} is too large", name_of(path));
                 ensure!(reads_pdf, "this model cannot read PDFs, so {} cannot be sent", name_of(path));
+                let bytes = read_at_most(path, MAX_FILE_BYTES)?;
                 return Ok(Attached::Pdf { name: name_of(path), file: store_file(store, &bytes, "pdf")? });
             }
             ensure!(is_text(&bytes), "{shown} is not a text file");
-            Attached::File { text: cut(&String::from_utf8_lossy(&bytes), &shown), path: shown }
+            let is_whole = bytes.len() as u64 >= metadata.len();
+            Attached::File { text: cut(&String::from_utf8_lossy(&bytes), is_whole, &shown), path: shown }
         }
     })
 }
@@ -217,16 +224,16 @@ fn store_file(store: &Path, bytes: &[u8], extension: &str) -> Result<String> {
     let file = store.join(&name);
     if !file.exists() {
         fs::create_dir_all(store)?;
-        let new = file.with_extension(format!("{}.new", std::process::id()));
-        fs::write(&new, bytes).and_then(|()| fs::rename(&new, &file)).context("could not store the file")?;
+        write_bytes(&file, bytes).context("could not store the file")?;
     }
     Ok(name)
 }
 
-/// The start of a long text, with a note on how to read the rest.
-fn cut(text: &str, path: &str) -> String {
+/// The start of a long text, with a note on how to read the rest. `is_whole` is false when `text` is only
+/// the start of the file, so that its lines are not all counted.
+fn cut(text: &str, is_whole: bool, path: &str) -> String {
     let lines = text.lines().count();
-    if lines <= MAX_LINES && text.len() <= MAX_TEXT_BYTES {
+    if is_whole && lines <= MAX_LINES && text.len() <= MAX_TEXT_BYTES {
         return text.to_owned();
     }
     let mut end = text.match_indices('\n').nth(MAX_LINES - 1).map_or(text.len(), |(end, _)| end);
@@ -234,8 +241,9 @@ fn cut(text: &str, path: &str) -> String {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
+    let count = if is_whole { format!("{lines}") } else { format!("more than {lines}") };
     format!(
-        "{}\n[codez] This is the start of {path}, which has {lines} lines. Read the rest with your tools.",
+        "{}\n[codez] This is the start of {path}, which has {count} lines. Read the rest with your tools.",
         &text[..end]
     )
 }
@@ -287,7 +295,7 @@ fn page_text(html: &str) -> String {
         });
         if let Some(tag) = skipped {
             let close = format!("</{tag}");
-            rest = match rest.to_ascii_lowercase().find(&close) {
+            rest = match find_ignoring_case(rest, &close) {
                 Some(end) => rest[end..].find('>').map_or("", |gt| &rest[end + gt + 1..]),
                 None => "",
             };
@@ -319,6 +327,13 @@ fn page_text(html: &str) -> String {
         }
     }
     lines.join("\n").trim().to_owned()
+}
+
+/// Where `needle`, which is ASCII, first is in `text`, in any case. The place is a char boundary, because
+/// `needle` starts with an ASCII byte.
+fn find_ignoring_case(text: &str, needle: &str) -> Option<usize> {
+    let needle = needle.as_bytes();
+    text.as_bytes().windows(needle.len()).position(|window| window.eq_ignore_ascii_case(needle))
 }
 
 fn between<'a>(text: &'a str, start: &str, end: &str) -> Option<&'a str> {
@@ -367,6 +382,25 @@ fn decode(text: &str) -> String {
     }
     decoded.push_str(rest);
     decoded
+}
+
+/// The picture, stored again until it is at most [`MAX_PICTURE_BYTES`]: first as it is, then as a JPEG,
+/// which has no transparency but is much smaller, and then smaller and smaller.
+fn fitting(image: DynamicImage) -> Result<Picture> {
+    let picture = encode(&image)?;
+    if picture.bytes.len() <= MAX_PICTURE_BYTES {
+        return Ok(picture);
+    }
+    let mut image = DynamicImage::ImageRgb8(image.to_rgb8());
+    loop {
+        let picture = encode(&image)?;
+        if picture.bytes.len() <= MAX_PICTURE_BYTES {
+            return Ok(picture);
+        }
+        let (width, height) = (image.width() * 3 / 4, image.height() * 3 / 4);
+        ensure!(width.max(height) >= 100, "this picture is too large");
+        image = image.resize(width, height, FilterType::Triangle);
+    }
 }
 
 fn encode(image: &DynamicImage) -> Result<Picture> {
@@ -432,6 +466,26 @@ fn name_of(path: &Path) -> String {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_large_transparent_picture_is_made_to_fit() {
+        // Noise does not compress, so as a PNG it is far over the limit.
+        let mut seed = 1u32;
+        let image = image::RgbaImage::from_fn(1500, 1500, |_, _| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            image::Rgba(seed.to_le_bytes())
+        });
+        let picture = fitting(DynamicImage::ImageRgba8(image)).unwrap();
+        assert!(picture.bytes.len() <= MAX_PICTURE_BYTES);
+        assert_eq!(picture.mime, "image/jpeg");
+    }
+
+    #[test]
+    fn skipped_tags_are_found_in_any_case() {
+        let html = "<p>a</p><SCRIPT>x</Script><p>ü</p><Style>y</STYLE><p>b</p>";
+        assert_eq!(page_text(html), "a\n\nü\n\nb");
+        assert_eq!(find_ignoring_case("éa</SVG>", "</svg"), Some(3));
+    }
+
     fn png(width: u32, height: u32) -> Vec<u8> {
         let image = DynamicImage::new_rgb8(width, height);
         let mut bytes = Vec::new();
@@ -496,6 +550,17 @@ mod tests {
         assert_eq!(path, "long.txt");
         assert!(text.contains("line 2000\n[codez] This is the start of long.txt, which has 5000 lines"));
         assert!(!text.contains("line 2001"));
+    }
+
+    #[test]
+    fn a_file_larger_than_what_is_read_has_more_lines() {
+        let folder = tempfile::tempdir().unwrap();
+        let text = "x\n".repeat(MAX_TEXT_BYTES);
+        fs::write(folder.path().join("huge.txt"), &text).unwrap();
+        let store = folder.path().join("store");
+        let attached = attach(&Attachment::Path("huge.txt".into()), folder.path(), &store, true).unwrap();
+        let Attached::File { text, .. } = attached else { panic!("{attached:?}") };
+        assert!(text.contains("which has more than 100001 lines"), "{}", &text[text.len() - 200..]);
     }
 
     #[test]

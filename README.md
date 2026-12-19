@@ -44,7 +44,7 @@ always see exactly what happens.
 | **🧭 Knows your project** | Each folder gets a small index on disk, built with no AI. Every session starts with a map, so the agent finds code in one step. |
 | **👥 Works in parallel** | Reads run up to 4 at a time, servers keep running in the background, and a big task can split over up to 6 subchats. |
 | **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
-| **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 40 KB that matter, and the full log is one click away. |
+| **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away. |
 
 **And it can be free.** Point Codez at a local model with Ollama, and your code never leaves your computer.
 
@@ -99,7 +99,7 @@ on 19 December 2026, with the project index, background processes and subchats i
 |---|---|
 | Sent to the model before your message: prompt and all tools | **1,897 tokens** (7.9 KB), 0.19% of a window of 1 million |
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
-| A command that prints 100 MB | **40 KB** reach the model. All of it stays in a file |
+| A command that prints 100 MB | **16 KB** reach the model. All of it stays in a file |
 | Memory with the app open | **288 MB** |
 | Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
 | Automatic tests | **256**, none needs a key or costs money |

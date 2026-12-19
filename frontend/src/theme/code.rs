@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, ops::Range};
 
 use gpui_kit::{
-    App, HighlightStyle, Hsla, SharedString,
+    App, HighlightStyle, Hsla,
     base::text::TextViewDefaults,
     component::{
         Rope,
@@ -32,9 +32,13 @@ pub fn install(colors: &Colors, is_dark: bool, cx: &mut App) {
         .install(cx);
 }
 
-/// The colours of a file. `language` is the ending of its name.
+/// The colours of a file. `language` is the ending of its name. A `.diff` or `.patch` gets red and green
+/// lines, as in the chat.
 pub fn highlights(language: &str, code: &str, colors: &Colors, is_dark: bool) -> Highlights {
-    syntax_highlights(language, code, &syntax_theme(colors, is_dark))
+    match is_diff(language, code) {
+        true => DiffColors::of(colors).highlights(code),
+        false => syntax_highlights(language, code, &syntax_theme(colors, is_dark)),
+    }
 }
 
 /// GPUI Kit takes these colours only in the form of a theme file.
@@ -114,7 +118,7 @@ fn grammar_of(language: &str) -> String {
 }
 
 /// The AI does not always name the language of a patch.
-fn is_diff(language: &SharedString, code: &str) -> bool {
+fn is_diff(language: &str, code: &str) -> bool {
     match language.to_lowercase().as_str() {
         "diff" | "patch" => true,
         "" => code.starts_with("diff --git ") || (code.starts_with("--- ") && code.contains("\n+++ ")),
@@ -200,10 +204,10 @@ mod tests {
 
     #[test]
     fn a_patch_without_a_language_is_found() {
-        assert!(is_diff(&"".into(), DIFF));
-        assert!(is_diff(&"Patch".into(), ""));
-        assert!(!is_diff(&"".into(), "- one\n- two"));
-        assert!(!is_diff(&"yaml".into(), "--- \n+++ "));
+        assert!(is_diff("", DIFF));
+        assert!(is_diff("Patch", ""));
+        assert!(!is_diff("", "- one\n- two"));
+        assert!(!is_diff("yaml", "--- \n+++ "));
     }
 
     #[test]

@@ -19,3 +19,5 @@ The Rust library in `backend/`. The words it uses are in [../domain.md](../domai
 | 11 | [Show it a picture](stories/11-show-it-a-picture.md) | Done, manual TCs left |
 | 12 | [Add files and context to my message](stories/12-add-files-and-context.md) | Done, manual TCs left |
 | 13 | [Send while it works](stories/13-send-while-it-works.md) | Done, manual TCs left |
+| 14 | [Keep the prompt small with skills](stories/14-keep-the-prompt-small.md) | Done, uncommitted; manual TCs left |
+| 15 | [Keep the history small](stories/15-keep-the-history-small.md) | Not started |

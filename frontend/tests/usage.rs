@@ -90,7 +90,14 @@ fn usage_by_model() {
             &[("claude-opus-5-5-high", part(600, Some(0.25))), ("claude-opus-5-5", part(400, Some(0.5)))],
         ),
         with(8, &[("claude-opus-5-5-max", part(800, Some(1.0))), ("ollama::qwen3.8-max", part(200, None))]),
-        with(1, &[("gpt-6.2-sol", part(500, Some(3.0))), ("gpt-unknown-low", part(500, None))]),
+        with(
+            1,
+            &[
+                ("gpt-6.2-sol", part(500, Some(3.0))),
+                ("gpt-unknown-low", part(500, None)),
+                ("gpt-unknown-medium", part(300, Some(0.5))),
+            ],
+        ),
         session(NOW, Some(1.0)),
     ];
     let summary = Summary::new(&sessions, Range::Week, NOW, 0);
@@ -101,7 +108,8 @@ fn usage_by_model() {
     let expected = [
         ("gpt-6.2-sol", 500, "$3.00"),
         ("claude-opus-5-5", 1_800, "$1.75"),
-        ("gpt-unknown", 500, "–"),
+        // Part of its use had no price.
+        ("gpt-unknown", 800, "≥ $0.50"),
         ("ollama::qwen3.8-max", 200, "Free"),
     ];
     assert_eq!(rows, expected.map(|(name, input, cost)| (name, input, cost.to_owned())));

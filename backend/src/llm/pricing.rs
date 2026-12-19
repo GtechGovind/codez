@@ -1,10 +1,13 @@
 //! What a turn costs. Prices change, so this table must be kept up to date by hand.
 
-use super::model::{without_effort, without_provider};
+use super::model::{is_local, without_effort, without_provider};
 use crate::domain::Tokens;
 
-/// US dollars per million tokens: input, read from cache, written to cache, output.
+/// US dollars per million tokens: input, read from cache, written to cache for 5 minutes, output.
 type Rates = [f64; 4];
+
+/// Writing to the cache for an hour costs this many times the input price. Only Anthropic offers it.
+const HOUR_WRITE_FACTOR: f64 = 2.0;
 
 struct Price {
     model: &'static str,
@@ -40,8 +43,11 @@ const PRICES: &[Price] = &[
     price("deepseek-v4.1-flash", [0.15, 0.003, 0.15, 0.60]),
 ];
 
-/// `None` if the model is not in the table.
+/// `None` if the model is not in the table. Local models through Ollama cost nothing.
 pub fn cost_usd(model: &str, tokens: Tokens) -> Option<f64> {
+    if is_local(model) {
+        return Some(0.0);
+    }
     let name = without_provider(without_effort(model));
     let price = PRICES.iter().find(|price| price.model == name)?;
     let [input, cached, cache_write, output] = match price.long {
@@ -50,9 +56,11 @@ pub fn cost_usd(model: &str, tokens: Tokens) -> Option<f64> {
     };
 
     let new_input = tokens.input.saturating_sub(tokens.cached + tokens.cache_write);
+    let hour_write = tokens.cache_write_1h.min(tokens.cache_write);
     let total = new_input as f64 * input
         + tokens.cached as f64 * cached
-        + tokens.cache_write as f64 * cache_write
+        + (tokens.cache_write - hour_write) as f64 * cache_write
+        + hour_write as f64 * input * HOUR_WRITE_FACTOR
         + tokens.output as f64 * output;
     Some(total / 1_000_000.0)
 }
@@ -65,8 +73,25 @@ mod tests {
 
     #[test]
     fn each_kind_of_token_has_its_own_price() {
-        let tokens = Tokens { input: 3 * MILLION, cached: MILLION, cache_write: MILLION, output: MILLION };
+        let tokens = Tokens {
+            input: 3 * MILLION,
+            cached: MILLION,
+            cache_write: MILLION,
+            output: MILLION,
+            ..Tokens::default()
+        };
         assert_eq!(cost_usd("claude-opus-5-5", tokens), Some(4.0 + 0.20 + 5.0 + 20.0));
+    }
+
+    #[test]
+    fn writing_to_the_cache_for_an_hour_costs_twice_the_input() {
+        let tokens = Tokens {
+            input: 3 * MILLION,
+            cache_write: 3 * MILLION,
+            cache_write_1h: MILLION,
+            ..Tokens::default()
+        };
+        assert_eq!(cost_usd("claude-opus-5-5", tokens), Some(2.0 * 5.0 + 2.0 * 4.0));
     }
 
     #[test]
@@ -83,7 +108,14 @@ mod tests {
 
     #[test]
     fn an_unknown_model_has_no_cost() {
-        assert_eq!(cost_usd("my-local-model", Tokens::default()), None);
+        assert_eq!(cost_usd("groq::my-model", Tokens::default()), None);
         assert_eq!(cost_usd("claude-opus-5-9", Tokens::default()), None);
+    }
+
+    #[test]
+    fn a_local_model_is_free() {
+        let tokens = Tokens { input: MILLION, output: MILLION, ..Tokens::default() };
+        assert_eq!(cost_usd("ollama::llama4", tokens), Some(0.0));
+        assert_eq!(cost_usd("my-local-model", tokens), Some(0.0));
     }
 }

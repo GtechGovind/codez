@@ -238,6 +238,31 @@ fn the_text_of_a_written_file_is_in_the_files_tab() {
 }
 
 #[test]
+fn files_with_the_same_name_in_other_folders_are_apart() {
+    let mut session = session();
+    let commands = [
+        ("a", "cd frontend && sed -i s/a/b/ src/main.rs"),
+        ("b", "cd backend && sed -i s/a/b/ src/main.rs"),
+        ("c", "cat > a.rs <<'EOF'\nx\nEOF"),
+        // The same file as the one above.
+        ("d", "cd src && sed -i s/x/y/ ../a.rs"),
+        // Only the shell knows where `cd -` leads.
+        ("e", "cd - && sed -i s/x/y/ b.rs"),
+    ];
+    for (id, command) in commands {
+        start(&mut session, id, command);
+        finish(&mut session, id, "[exit 0, 0.1s]");
+    }
+    let files = written_files(&session);
+    let names: Vec<_> = files.iter().map(|file| (file.name.as_str(), file.is_new)).collect();
+    let main = |folder: &str| PathBuf::from("C:/project").join(folder).join("src").join("main.rs");
+    let expected = [main("frontend"), main("backend")];
+    assert_eq!(files[..2].iter().map(|file| file.path.clone()).collect::<Vec<_>>(), expected);
+    assert_eq!(names[2..], [("a.rs", true), ("b.rs", false)], "the path is plain, and the name is short");
+    assert_eq!(files[2].path, PathBuf::from("C:/project/a.rs"));
+}
+
+#[test]
 fn results_are_short() {
     let result = |output: &str| {
         let mut session = session();

@@ -1,24 +1,116 @@
 //! Loads pictures from the web. GPUI asks for them, but brings no client of its own.
+//!
+//! A picture in a reply must not reach this computer or the local network, such as a router's page. The
+//! address of each request, of each redirect, and of each name the client looks up is checked for that.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    net::{IpAddr, SocketAddr, ToSocketAddrs},
+    sync::Arc,
+    time::Duration,
+};
 
-use anyhow::ensure;
+use anyhow::{bail, ensure};
 use futures::{FutureExt, future::BoxFuture};
 use gpui_kit::http_client::{AsyncBody, HttpClient, Request, Response, Url, http::HeaderValue};
+use reqwest::{
+    dns::{Addrs, Name, Resolve, Resolving},
+    redirect::{Attempt, Policy},
+};
 use tokio::runtime::Handle;
 
 /// GPUI takes no larger picture either.
 const LARGEST: usize = 32 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(30);
+const REDIRECTS: usize = 10;
+const LOCAL: &str = "the address is on this computer or the local network";
 
 struct WebClient {
     client: reqwest::Client,
     tokio: Handle,
+    allows_local: bool,
 }
 
+/// Reaches public addresses only.
 pub fn client(tokio: Handle) -> anyhow::Result<Arc<dyn HttpClient>> {
+    let client = reqwest::Client::builder()
+        .user_agent("codez")
+        .timeout(TIMEOUT)
+        .dns_resolver(PublicOnly)
+        .redirect(Policy::custom(follow_if_public))
+        .build()?;
+    Ok(Arc::new(WebClient { client, tokio, allows_local: false }))
+}
+
+/// For tests: also reaches this computer, where their server is.
+pub fn local_client(tokio: Handle) -> anyhow::Result<Arc<dyn HttpClient>> {
     let client = reqwest::Client::builder().user_agent("codez").timeout(TIMEOUT).build()?;
-    Ok(Arc::new(WebClient { client, tokio }))
+    Ok(Arc::new(WebClient { client, tokio, allows_local: true }))
+}
+
+/// Whether an address can be on the public internet. False for this computer, the local network, and
+/// addresses that are reserved.
+pub fn is_public(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(ip) => {
+            let [first, second, ..] = ip.octets();
+            // 0.0.0.0/8 is this network, and 100.64.0.0/10 is shared by a provider's customers.
+            let is_reserved = first == 0 || (first == 100 && second & 0xC0 == 64);
+            !(ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || ip.is_broadcast()
+                || ip.is_documentation()
+                || ip.is_multicast()
+                || is_reserved)
+        }
+        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+            Some(ip) => is_public(ip.into()),
+            None => {
+                !(ip.is_loopback()
+                    || ip.is_unspecified()
+                    || ip.is_unique_local()
+                    || ip.is_unicast_link_local()
+                    || ip.is_multicast())
+            }
+        },
+    }
+}
+
+/// A web address whose host is not a local IP address. A name is checked when it is looked up.
+fn is_allowed(url: &reqwest::Url) -> bool {
+    let Some(host) = url.host_str() else { return false };
+    let host = host.trim_start_matches('[').trim_end_matches(']');
+    matches!(url.scheme(), "http" | "https") && host.parse::<IpAddr>().ok().is_none_or(is_public)
+}
+
+fn follow_if_public(attempt: Attempt) -> reqwest::redirect::Action {
+    if attempt.previous().len() >= REDIRECTS {
+        return attempt.error("too many redirects");
+    }
+    match is_allowed(attempt.url()) {
+        true => attempt.follow(),
+        false => attempt.error(LOCAL),
+    }
+}
+
+/// Looks up names as the system does, and keeps only the public addresses.
+struct PublicOnly;
+
+impl Resolve for PublicOnly {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let found = tokio::task::spawn_blocking(move || {
+                (host.as_str(), 0).to_socket_addrs().map(Iterator::collect::<Vec<SocketAddr>>)
+            });
+            let public: Vec<SocketAddr> =
+                found.await??.into_iter().filter(|address| is_public(address.ip())).collect();
+            if public.is_empty() {
+                return Err(LOCAL.into());
+            }
+            Ok(Box::new(public.into_iter()) as Addrs)
+        })
+    }
 }
 
 impl HttpClient for WebClient {
@@ -32,8 +124,13 @@ impl HttpClient for WebClient {
 
     /// Only the address is used, because a picture needs no more.
     fn send(&self, request: Request<AsyncBody>) -> BoxFuture<'static, anyhow::Result<Response<AsyncBody>>> {
-        let request = self.client.get(request.uri().to_string());
+        let address = request.uri().to_string();
+        let request = self.client.get(&address);
+        let allows_local = self.allows_local;
         let answer = self.tokio.spawn(async move {
+            if !allows_local && !reqwest::Url::parse(&address).is_ok_and(|url| is_allowed(&url)) {
+                bail!(LOCAL);
+            }
             let mut answer = request.send().await?;
             let status = answer.status();
             let mut body = Vec::new();

@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::{
     actions::UserAction,
-    app::{AppState, Overlay, Route, folder_name},
+    app::{AppState, Overlay, Route, folder_name, title_of},
     platform::KEY_GAP,
     theme::{TextStyles, colors, motion, tokens},
     ui::{IconName, icon},
@@ -275,7 +275,7 @@ fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
         }
         Item::ShowUsage => (IconName::Dollar, state::USAGE.into(), "".into()),
         Item::OpenSession(session) => {
-            let title = if session.title.is_empty() { "Untitled" } else { &session.title };
+            let title = title_of(&session.title);
             (IconName::Chat, title.to_owned().into(), folder_name(&session.folder).into())
         }
     }
@@ -288,6 +288,12 @@ fn action_icon(action: UserAction) -> IconName {
         UserAction::OpenFolder => IconName::Folder,
         UserAction::ToggleOutputPane => IconName::PanelRight,
         UserAction::EditTranscript => IconName::Edit,
+        UserAction::FindInSession => IconName::Search,
+        UserAction::RenameSession => IconName::Pen,
+        UserAction::ToggleSidebar => IconName::PanelLeft,
+        UserAction::PreviousSession => IconName::ArrowUp,
+        UserAction::NextSession => IconName::ArrowDown,
+        UserAction::Stop => IconName::Stop,
         _ => IconName::Gear,
     }
 }

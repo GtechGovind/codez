@@ -7,5 +7,5 @@ mod pricing;
 
 pub use client::{AiClient, Reply};
 pub use error::{AiError, ErrorKind};
-pub use model::{check_model, provider_of, without_effort};
+pub use model::{check_model, key_variable, provider_of, reads_pdf, without_effort};
 pub use pricing::cost_usd;

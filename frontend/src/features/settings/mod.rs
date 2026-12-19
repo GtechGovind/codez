@@ -171,6 +171,9 @@ impl SettingsView {
         if self.is_shown && !was_shown {
             self.refresh(window, cx);
         }
+        if self.is_shown {
+            self.open_wanted_key(&app, window, cx);
+        }
         // The model can also be changed in the composer.
         let current: SharedString = app.read(cx).settings.model.clone().into();
         if self.model.read(cx).selected_value() != Some(&current) {
@@ -180,6 +183,16 @@ impl SettingsView {
             });
         }
         cx.notify();
+    }
+
+    /// Opens the key field that another view asked for, such as the model picker for a model whose
+    /// provider has no key. The providers are the first page, so they are in view already.
+    fn open_wanted_key(&mut self, app: &Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(provider) = app.update(cx, |app, _| app.key_wanted.take()) else { return };
+        let form = self.key_forms.iter().find(|form| form.read(cx).provider == provider);
+        if let Some(form) = form.cloned() {
+            form.update(cx, |form, cx| form.open(window, cx));
+        }
     }
 
     /// Looks again at what can change elsewhere, and forgets what was typed but not saved.

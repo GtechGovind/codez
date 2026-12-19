@@ -6,12 +6,12 @@ On a Mac use <kbd>⌘</kbd>. On Windows and Linux use <kbd>Ctrl</kbd>.
 |---|---|
 | <kbd>⌘</kbd> <kbd>K</kbd> | Search and actions |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New session |
-| <kbd>Esc</kbd> | Stop the agent (first it closes a large picture or the `@` list) |
+| <kbd>Esc</kbd> | Close what is open (a large picture, the `@` list, a menu or the palette). On Settings, Usage or the transcript, go back to the session. Otherwise stop the agent |
 | <kbd>⌘</kbd> <kbd>M</kbd> | Switch model |
 | <kbd>⌘</kbd> <kbd>O</kbd> | Open a folder |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Show or hide the side panel |
 | <kbd>⌘</kbd> <kbd>E</kbd> | Edit the transcript |
-| <kbd>⌘</kbd> <kbd>↑</kbd> | Previous session |
+| <kbd>⌘</kbd> <kbd>↑</kbd> | Previous session (from Home: the last session) |
 | <kbd>⌘</kbd> <kbd>↓</kbd> | Next session |
 | <kbd>F2</kbd> | Rename the session |
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings |

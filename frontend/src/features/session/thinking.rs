@@ -39,15 +39,23 @@ const WORDS: &[&str] = &[
     "Percolating",
 ];
 
+/// The countdown to the next try. Once the time is up, the request is on its way, so no "0 s" stays.
+fn retry_text(at: Instant, now: Instant) -> String {
+    let seconds = at.saturating_duration_since(now).as_secs_f64().ceil();
+    match seconds > 0.0 {
+        true => format!("· Trying again in {seconds} s"),
+        false => "· Trying again…".into(),
+    }
+}
+
 /// Shows that we wait for the AI, that it writes a command, or when a failed request is sent again.
 pub fn thinking_row(task: &RunningTask, now: Instant, cx: &App) -> Div {
     let secondary = colors(cx).secondary;
     let row = div().flex().items_center().gap(px(6.0)).h(px(25.0)).text_body().text_color(secondary);
     if let Some(retry) = &task.retry {
-        let seconds = retry.at.saturating_duration_since(now).as_secs_f64().ceil();
         let reason = words::failure_reason(&retry.reason).trim_end_matches('.').to_owned();
         let reason = div().min_w_0().truncate().child(reason);
-        return row.child(reason).child(div().flex_none().child(format!("· Trying again in {seconds} s")));
+        return row.child(reason).child(div().flex_none().child(retry_text(retry.at, now)));
     }
     // It counts from the start of the task, because the AI also thinks between two commands.
     let text = match task.command_characters {
@@ -122,5 +130,12 @@ mod tests {
         assert_eq!(at(4_600), "Pondering");
         assert!(at(12_000).chars().nth(10) == Some(' '), "a space stays");
         assert_eq!(at(4_000 * WORDS.len() as u64 + 700), "Thinking", "it starts again");
+    }
+
+    #[test]
+    fn the_countdown_ends_without_zero() {
+        let now = Instant::now();
+        assert_eq!(retry_text(now + Duration::from_millis(1_200), now), "· Trying again in 2 s");
+        assert_eq!(retry_text(now, now + Duration::from_secs(1)), "· Trying again…");
     }
 }

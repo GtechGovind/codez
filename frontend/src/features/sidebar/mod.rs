@@ -4,7 +4,10 @@ pub mod clock;
 pub mod cost_card;
 pub mod folders;
 mod rename;
+mod selecting;
+pub mod selection;
 pub mod session_row;
+pub mod subchats;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -14,13 +17,13 @@ use std::{
 
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FontWeight, Hsla, ScrollHandle,
-    SharedString, Stateful, Window, div, prelude::*, px, white,
+    AnyElement, App, ClickEvent, Context, Div, ElementId, Entity, FocusHandle, FontWeight, Hsla,
+    KeyDownEvent, ScrollHandle, SharedString, Stateful, Window, div, prelude::*, px, white,
 };
 
 use crate::{
     actions::{Run, UserAction, shortcut_of},
-    app::{AppState, FolderGroup, Overlay, folder_name, group_by_folder},
+    app::{AppState, FolderGroup, Overlay, Route, folder_name, group_by_folder},
     platform::KEY_GAP,
     theme::{
         TextStyles, colors, motion, radius,
@@ -33,6 +36,7 @@ use folders::archived;
 pub use folders::folders_by_age;
 use rename::Rename;
 use session_row::slot;
+use subchats::Folded;
 
 const FOLDER_HEIGHT: f32 = 32.0;
 /// Above a folder, and above the row that shows more of them.
@@ -56,6 +60,11 @@ pub struct Sidebar {
     /// The ids of the sessions in the list, to notice a new one.
     known: HashSet<String>,
     arrival: Option<Arrival>,
+    /// The open session when the list was drawn last, to notice that another one was opened.
+    current: Option<String>,
+    /// Takes the keys while chats are picked: Backspace, Delete and ⌘A.
+    focus: FocusHandle,
+    was_selecting: bool,
 }
 
 /// A session that was just created, or that came back from the archive. Its row slides in.
@@ -85,12 +94,15 @@ impl Sidebar {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_in(&app, window, |sidebar, _, window, cx| {
             sidebar.notice_arrival(cx);
+            sidebar.follow_current(cx);
             sidebar.follow_rename(window, cx);
+            sidebar.follow_selection(window, cx);
             cx.notify();
         })
         .detach();
         keep_ages_fresh(cx);
         let known = listed(&app.read(cx).sessions).map(|session| session.id.clone()).collect();
+        let current = app.read(cx).current.clone();
         Self {
             app,
             folded: HashSet::new(),
@@ -101,7 +113,42 @@ impl Sidebar {
             scroll: ScrollHandle::new(),
             known,
             arrival: None,
+            current,
+            focus: cx.focus_handle(),
+            was_selecting: false,
         }
+    }
+
+    /// Picking chats, also from the menu, gives the keys to the list.
+    fn follow_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let app = self.app.read(cx);
+        // The picked chats went another way, such as archived from their menu.
+        if app.selection.as_ref().is_some_and(|selection| selection.is_empty(&app.sessions)) {
+            self.app.update(cx, |app, cx| app.end_selection(cx));
+        }
+        let is_selecting = self.app.read(cx).selection.is_some();
+        if is_selecting && !self.was_selecting {
+            window.focus(&self.focus, cx);
+        }
+        self.was_selecting = is_selecting;
+    }
+
+    /// A session that is opened, such as from the search, unfolds its folder so that its row shows. Once it
+    /// is open, folding its folder hides it too. Its subchats show, or those of its parent if it is one.
+    fn follow_current(&mut self, cx: &mut Context<Self>) {
+        let app = self.app.read(cx);
+        if app.current == self.current {
+            return;
+        }
+        self.current = app.current.clone();
+        let current = app.current.as_deref();
+        let Some(session) = app.sessions.iter().find(|session| Some(session.id.as_str()) == current) else {
+            return;
+        };
+        self.folded.remove(&session.folder);
+        // So that the open chat shows its subchats, and an open subchat its row.
+        let session = session.clone();
+        cx.default_global::<Folded>().open_for(&session);
     }
 
     fn notice_arrival(&mut self, cx: &Context<Self>) {
@@ -161,8 +208,27 @@ impl Sidebar {
 
     /// The open chat, and the one that gets a new name.
     fn is_always_shown(&self, id: &str, cx: &App) -> bool {
-        let is_renamed = self.rename.as_ref().is_some_and(|rename| rename.id == id);
-        is_renamed || self.app.read(cx).current.as_deref() == Some(id)
+        self.is_renamed(id) || self.app.read(cx).current.as_deref() == Some(id)
+    }
+
+    fn is_renamed(&self, id: &str) -> bool {
+        self.rename.as_ref().is_some_and(|rename| rename.id == id)
+    }
+
+    /// Whether the row of a chat shows besides the ones in its folder's limit: the open chat does, unless
+    /// its folder is folded, and the one that gets a new name always does.
+    fn is_forced(&self, id: &str, is_open: bool, cx: &App) -> bool {
+        self.is_renamed(id) || (is_open && self.is_always_shown(id, cx))
+    }
+
+    /// The open chat, if it is in this folder and the folder is folded: then its ring is on the folder.
+    fn hidden_open(&self, group: &FolderGroup, cx: &App) -> bool {
+        let app = self.app.read(cx);
+        let is_chat_shown = matches!(app.route, Route::Session | Route::Transcript);
+        let current = app.current.as_deref();
+        is_chat_shown
+            && self.folded.contains(group.path)
+            && group.sessions.iter().any(|session| Some(session.id.as_str()) == current)
     }
 
     /// The last used folders, and those with a chat that is always shown.
@@ -170,10 +236,12 @@ impl Sidebar {
         place < FOLDERS_SHOWN || group.sessions.iter().any(|session| self.is_always_shown(&session.id, cx))
     }
 
-    /// Every row the list can have, by its key, and whether it shows now. The open chat always shows, also
-    /// if its folder is folded.
+    /// Every row the list can have, by its key, and whether it shows now. The open chat shows besides the
+    /// folder's limit, but not in a folded folder: then its ring is on the folder.
     fn rows_to_show(&self, cx: &App) -> Vec<(SharedString, bool)> {
-        let sessions = &self.app.read(cx).sessions;
+        let app = self.app.read(cx);
+        let (sessions, current) = (&app.sessions, app.current.as_deref());
+        let folded_subchats = cx.try_global::<Folded>();
         let mut rows = Vec::new();
         let mut has_hidden_folders = false;
         for (place, group) in group_by_folder(sessions).iter().enumerate() {
@@ -187,15 +255,19 @@ impl Sidebar {
             // Subchats come with their parent, and do not count.
             let (mut place, mut is_parent_shown) = (0, false);
             for session in &group.sessions {
+                let is_forced = self.is_forced(&session.id, is_open, cx);
                 let is_shown = match group.is_subchat(session) {
-                    true => is_parent_shown,
+                    true => {
+                        is_parent_shown
+                            && !folded_subchats.is_some_and(|folded| folded.hides(group, session, current))
+                    }
                     false => {
                         place += 1;
-                        is_parent_shown = is_open && (shows_all || place <= CHATS_SHOWN);
+                        is_parent_shown = (is_open && (shows_all || place <= CHATS_SHOWN)) || is_forced;
                         is_parent_shown
                     }
                 };
-                let is_shown = is_shown || self.is_always_shown(&session.id, cx);
+                let is_shown = is_shown || is_forced;
                 has_hidden_chats |= !is_shown;
                 rows.push((session.id.clone().into(), is_shown));
             }
@@ -243,7 +315,8 @@ impl Sidebar {
         let row_of = |session: &SessionInfo| shown.get(session.id.as_str()).copied();
         let is_working_unseen =
             group.sessions.iter().any(|session| row_of(session).is_none() && app.is_working(&session.id));
-        let folder = folder_row(group, order, is_folded, is_working_unseen, cx);
+        let ring = self.hidden_open(group, cx).then(|| (folder_key(group.path), ui::folder_color(order)));
+        let folder = folder_row(group, order, is_folded, is_working_unseen, ring, cx);
         let mut rows = vec![slot(folder, FOLDER_GAP + FOLDER_HEIGHT, *open)];
         rows.extend(group.sessions.iter().filter_map(|session| {
             Some(self.session_row(session, ui::folder_color(order), row_of(session)?, clock, cx))
@@ -260,7 +333,7 @@ impl Sidebar {
             });
             let (sign, label) = match shows_all {
                 true => (IconName::ChevronUp, "Show fewer".to_owned()),
-                false => (IconName::ChevronDown, format!("Show all {}", group.sessions.len())),
+                false => (IconName::ChevronDown, format!("Show all {}", group.chats())),
             };
             let row = more_row(key, sign, label, cx).on_click(show);
             rows.push(slot(row, CHAT_HEIGHT, *open));
@@ -292,7 +365,7 @@ impl Sidebar {
         });
         let tile = ui::color_tile(tokens::tile::GREY, 20.0).child(ui::icon(IconName::Archive, 12.0, white()));
         let count = quiet_text(sessions.len().to_string(), cx);
-        let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, cx);
+        let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, None, cx);
         let mut rows = vec![archive.on_click(toggle).into_any_element()];
         let color = tokens::hex(tokens::tile::GREY);
         rows.extend(sessions.iter().filter_map(|session| {
@@ -349,6 +422,7 @@ fn folder_row(
     order: usize,
     is_folded: bool,
     is_working_unseen: bool,
+    ring: Option<ui::Open>,
     cx: &Context<Sidebar>,
 ) -> Stateful<Div> {
     let folder = group.path.to_path_buf();
@@ -370,8 +444,8 @@ fn folder_row(
         .gap(px(9.0))
         .when(is_working_unseen, |end| end.child(ui::working_dot("hidden-work", cx)))
         .child(add)
-        .when(is_folded, |end| end.child(quiet_text(group.sessions.len().to_string(), cx)));
-    fold_row(id, tile, name, end, is_folded, cx).on_click(cx.listener(move |sidebar, _, _, cx| {
+        .when(is_folded, |end| end.child(quiet_text(group.chats().to_string(), cx)));
+    fold_row(id, tile, name, end, is_folded, ring, cx).on_click(cx.listener(move |sidebar, _, _, cx| {
         if !sidebar.folded.remove(&folder) {
             sidebar.folded.insert(folder.clone());
         }
@@ -387,6 +461,7 @@ fn fold_row(
     name: String,
     end: Div,
     is_folded: bool,
+    ring: Option<ui::Open>,
     cx: &App,
 ) -> Stateful<Div> {
     let colors = colors(cx);
@@ -408,7 +483,7 @@ fn fold_row(
         .font_weight(FontWeight::SEMIBOLD)
         .hover(move |row| row.bg(hovered))
         .active(move |row| row.bg(pressed))
-        .child(tile.relative().child(ui::thread_start(None)))
+        .child(tile.relative().child(ui::thread_start(ring)))
         .child(div().flex_1().min_w_0().truncate().child(name))
         .child(end)
         .child(chevron)
@@ -507,14 +582,24 @@ impl Render for Sidebar {
             .children(rows)
             .children(shown.get(MORE_FOLDERS).map(|open| self.more_folders(more, *open, cx)))
             .children(self.archive_rows(&shown, clock, cx));
+        let is_selecting = self.app.read(cx).selection.is_some();
         div()
             .flex()
             .flex_col()
             .size_full()
             .px(px(8.0))
+            // Only then, so that a click in the list does not take the keys from the message box.
+            .when(is_selecting, |sidebar| {
+                sidebar.track_focus(&self.focus).on_key_down(
+                    cx.listener(|sidebar, event: &KeyDownEvent, _, cx| sidebar.on_selection_key(event, cx)),
+                )
+            })
             .child(self.header(cx))
             .child(self.search(cx))
             .child(list)
-            .child(self.bottom(clock, cx))
+            .child(match is_selecting {
+                true => self.selection_bar(cx),
+                false => self.bottom(clock, cx),
+            })
     }
 }

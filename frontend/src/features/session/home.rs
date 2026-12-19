@@ -307,7 +307,17 @@ impl Home {
 
     /// Three ways to start. The first one only if there is a session to continue.
     fn cards(&self, cx: &mut Context<Self>) -> Div {
-        let last = self.app.read(cx).sessions.iter().find(|session| !session.is_archived).cloned();
+        // A subchat is a part of another task, not a session to continue. Only the chosen folder counts, as
+        // for the two other cards.
+        let app = self.app.read(cx);
+        let folder = app.folder();
+        let last = app
+            .sessions
+            .iter()
+            .find(|session| {
+                !session.is_archived && session.parent.is_none() && Some(session.folder.as_path()) == folder
+            })
+            .cloned();
         let fill = |prompt: &'static str| {
             cx.listener(move |home: &mut Self, _: &ClickEvent, _, cx| {
                 home.app.update(cx, |_, cx| cx.emit(AppEvent::FillComposer(prompt.into())));

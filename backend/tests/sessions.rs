@@ -105,7 +105,8 @@ fn each_model_has_its_own_usage() {
     let a = ModelUsage { input_tokens: 20, cached_tokens: 8, output_tokens: 10, cost_usd: Some(1.0) };
     let b = ModelUsage { input_tokens: 10, cached_tokens: 4, output_tokens: 5, cost_usd: None };
     assert_eq!(usage.by_model, [("a".into(), a), ("b".into(), b)].into());
-    assert_eq!((usage.input_tokens, usage.cost_usd), (30, None));
+    // A turn of a model with no price is counted apart, and the known cost goes on adding up.
+    assert_eq!((usage.input_tokens, usage.cost_usd, usage.unpriced_turns), (30, Some(1.0), 1));
 }
 
 #[test]

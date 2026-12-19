@@ -5,7 +5,7 @@ mod support;
 use codez_backend::{
     domain::{Event, Message, Tokens},
     llm::{AiClient, AiError, ErrorKind, Reply},
-    tools::{bash, remember, search},
+    tools::{bash, remember, search, team},
 };
 use serde_json::json;
 use support::{EventLog, FakeAi, anthropic, error, error_body, openai, rate_limited};
@@ -36,13 +36,54 @@ async fn reads_an_anthropic_reply() {
     assert_eq!(reply.message.text, "I will look.");
     assert_eq!(reply.message.tool_calls[0].tool, "bash");
     assert_eq!(reply.message.tool_calls[0].input, json!({ "command": "ls -la" }));
-    assert_eq!(reply.tokens, Tokens { input: 1300, cached: 1000, cache_write: 200, output: 50 });
+    assert_eq!(
+        reply.tokens,
+        Tokens { input: 1300, cached: 1000, cache_write: 200, output: 50, ..Tokens::default() }
+    );
 
     let request = &ai.requests()[0];
     assert_eq!(request["model"], ANTHROPIC);
     assert_eq!(request["tools"][0]["name"], "bash");
     assert!(request["system"].to_string().contains("the prompt"));
     assert!(request["messages"].to_string().contains("cache_control"));
+}
+
+/// The cache marks of an Anthropic request: (where, ttl), in order.
+fn cache_marks(request: &serde_json::Value) -> Vec<(String, String)> {
+    let mut marks = Vec::new();
+    for (place, part) in [("system", &request["system"]), ("messages", &request["messages"])] {
+        let text = part.to_string();
+        for (index, _) in text.match_indices("\"cache_control\"") {
+            let rest = &text[index..];
+            let end = rest.find('}').unwrap();
+            let ttl = rest[..end].split("\"ttl\":\"").nth(1).map_or("5m", |ttl| &ttl[..2]);
+            marks.push((place.to_owned(), ttl.to_owned()));
+        }
+    }
+    marks
+}
+
+#[tokio::test]
+async fn the_prompt_stays_cached_for_an_hour_and_the_conversation_for_5_minutes() {
+    let ai = FakeAi::start(vec![anthropic("Done.", &[])]).await;
+    let reply = send(&ai, ANTHROPIC, &hello(), &EventLog::default()).await.unwrap();
+
+    let request = &ai.requests()[0];
+    assert!(request["system"].to_string().contains("the prompt"));
+    assert_eq!(cache_marks(request), [("system".into(), "1h".into()), ("messages".into(), "5m".into())]);
+    assert_eq!(reply.tokens.cache_write_1h, 0, "without a split, the writes are of the conversation");
+}
+
+#[tokio::test]
+async fn a_session_with_subchats_keeps_all_its_cache_for_an_hour() {
+    let ai = FakeAi::start(vec![anthropic("Done.", &[])]).await;
+    let client = AiClient::new(&ai.settings(ANTHROPIC), Some("test-key".into())).unwrap();
+    let tools = [bash::spec(), team::spec()];
+    let reply = client.send("the prompt", &hello(), &tools, &|_| {}).await.unwrap();
+
+    let marks = cache_marks(&ai.requests()[0]);
+    assert_eq!(marks, [("system".into(), "1h".into()), ("messages".into(), "1h".into())]);
+    assert_eq!(reply.tokens.cache_write_1h, reply.tokens.cache_write);
 }
 
 #[tokio::test]
@@ -54,7 +95,10 @@ async fn reads_an_openai_reply() {
     assert_eq!(log.text(), "I will look.");
     assert_eq!(reply.message.text, "I will look.");
     assert_eq!(reply.message.tool_calls[0].input, json!({ "command": "ls -la" }));
-    assert_eq!(reply.tokens, Tokens { input: 1300, cached: 1000, cache_write: 0, output: 50 });
+    assert_eq!(
+        reply.tokens,
+        Tokens { input: 1300, cached: 1000, cache_write: 0, output: 50, ..Tokens::default() }
+    );
     assert_eq!(ai.requests()[0]["model"], "my-model");
 }
 

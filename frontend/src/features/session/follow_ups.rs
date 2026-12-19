@@ -111,11 +111,14 @@ pub fn only_looks(command: &str) -> bool {
     plain_words(command).is_some_and(|words| [READ, LISTED, SEARCHED].contains(&words.verb))
 }
 
-/// `word` in `text`, not as the end of a longer word: `vite` is not in `invite`.
+/// `word` in `text`, not as a part of a longer word: `vite` is not in `invite`, and `tox` is not in
+/// `toxiproxy`. A word that ends with a space, such as `npm t `, ends there anyway.
 pub fn contains_word(text: &str, word: &str) -> bool {
     text.match_indices(word).any(|(at, _)| {
         let before = text[..at].chars().next_back();
-        !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-')
+        let after = text[at + word.len()..].chars().next();
+        let goes_on = !word.ends_with(' ') && after.is_some_and(|c| c.is_alphanumeric() || c == '_');
+        !before.is_some_and(|c| c.is_alphanumeric() || c == '_' || c == '-') && !goes_on
     })
 }
 
@@ -133,4 +136,18 @@ fn redirects_to_a_file(command: &str) -> bool {
         let is_name = target.starts_with(|first: char| first.is_alphabetic() || "./~\"'$_".contains(first));
         !matches!(before, Some('-' | '=' | '<')) && is_name && !target.starts_with("/dev/")
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::contains_word;
+
+    #[test]
+    fn a_word_is_not_a_part_of_a_longer_one() {
+        assert!(contains_word("tox -e py312", "tox"));
+        assert!(contains_word("npm run test:unit", "npm run test"));
+        assert!(contains_word("npm t -- --watch", "npm t "));
+        assert!(!contains_word("toxiproxy-cli list", "tox"));
+        assert!(!contains_word("echo invite", "vite"));
+    }
 }

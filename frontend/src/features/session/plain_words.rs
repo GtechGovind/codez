@@ -15,6 +15,8 @@ pub struct PlainWords {
     pub what: Vec<String>,
     /// Where the content of the written file stands in the command.
     pub content: Option<Range<usize>>,
+    /// The folder of a `cd folder &&` before it. The names in `what` are in that folder.
+    pub folder: Option<String>,
 }
 
 /// What one step, or several joined by pipes, did.
@@ -47,8 +49,9 @@ pub fn plain_words(command: &str) -> Option<PlainWords> {
         return None;
     }
     let mut lines: Vec<&[Step]> = steps.chunk_by(|_, next| next.is_piped).collect();
+    let mut folder = None;
     if lines.len() > 1 && is_change_of_folder(lines[0]) {
-        lines.remove(0);
+        folder = Some(lines.remove(0)[0].words[1].clone());
     }
     lines.retain(|line| !does_nothing(line));
     let mut deeds = lines.into_iter().map(|line| deed_of(line, command)).collect::<Option<Vec<_>>>()?;
@@ -66,7 +69,7 @@ pub fn plain_words(command: &str) -> Option<PlainWords> {
             what.push(thing);
         }
     }
-    is_one_thing.then_some(PlainWords { verb, what, content })
+    is_one_thing.then_some(PlainWords { verb, what, content, folder })
 }
 
 /// A program can fail although the whole command went well, as in `cat missing; ls`. Then it says so.
@@ -275,14 +278,14 @@ fn is_plain_substitution(script: &str) -> bool {
 /// `"fn chat" in src`
 fn search(arguments: &[String], flags: &str, with_value: &str) -> Option<Vec<String>> {
     let mut words = arguments.iter();
-    let mut pattern = None;
+    let mut pattern: Option<&str> = None;
     let mut places = Vec::new();
     let mut only_operands = false;
     while let Some(word) = words.next() {
         if word == "--" && !only_operands {
             only_operands = true;
         } else if only_operands || !word.starts_with('-') || word == "-" {
-            if pattern.is_none() { pattern = Some(word) } else { places.push(word.as_str()) }
+            if pattern.is_none() { pattern = Some(word.as_str()) } else { places.push(word.as_str()) }
         } else if let Some(long) = word.strip_prefix("--") {
             let name = long.split_once('=').map_or(long, |(name, _)| name);
             const KNOWN: [&str; 12] = [
@@ -306,10 +309,12 @@ fn search(arguments: &[String], flags: &str, with_value: &str) -> Option<Vec<Str
             }
         } else {
             match option(word, flags, with_value)? {
-                Some('e') if pattern.is_none() => pattern = Some(words.next()?),
-                Some('e') => return None,
-                Some(_) => drop(words.next()?),
-                None => {}
+                Value::Next('e') | Value::Attached('e', _) if pattern.is_some() => return None,
+                Value::Next('e') => pattern = Some(words.next()?.as_str()),
+                // `-efoo` searches for `foo`.
+                Value::Attached('e', text) => pattern = Some(text),
+                Value::Next(_) => drop(words.next()?),
+                Value::Attached(..) | Value::None => {}
             }
         }
     }
@@ -325,26 +330,39 @@ fn operands(arguments: &[String], flags: &str, with_value: &str) -> Option<Vec<S
     while let Some(word) = words.next() {
         if !word.starts_with('-') {
             files.push(word.clone());
-        } else if option(word, flags, with_value)?.is_some() {
+        } else if let Value::Next(_) = option(word, flags, with_value)? {
             words.next()?;
         }
     }
     Some(files)
 }
 
-/// Reads `-rn` or `-A3`. Gives the letter whose value is the next word, if there is one.
-fn option(word: &str, flags: &str, with_value: &str) -> Option<Option<char>> {
+/// The value of an option, see [`option`].
+#[derive(Debug, PartialEq)]
+enum Value<'a> {
+    /// Only flags, as in `-rn`.
+    None,
+    /// The value of this letter is the next word, as in `-A 3`.
+    Next(char),
+    /// The value of this letter follows it in the same word, as in `-A3`.
+    Attached(char, &'a str),
+}
+
+/// Reads `-rn`, `-A 3` or `-A3`. `None` if a letter is not known.
+fn option<'a>(word: &'a str, flags: &str, with_value: &str) -> Option<Value<'a>> {
     let mut letters = word.strip_prefix('-').filter(|letters| !letters.is_empty())?.chars();
     while let Some(letter) = letters.next() {
         if with_value.contains(letter) {
-            let is_next_word = letters.as_str().is_empty();
-            return Some(is_next_word.then_some(letter));
+            return Some(match letters.as_str() {
+                "" => Value::Next(letter),
+                rest => Value::Attached(letter, rest),
+            });
         }
         if !flags.contains(letter) {
             return None;
         }
     }
-    Some(None)
+    Some(Value::None)
 }
 
 /// Leaves out the `-40` of `head -40 file`.
@@ -354,4 +372,24 @@ fn without_line_count(arguments: &[String]) -> Vec<String> {
         !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
     };
     arguments.iter().filter(|word| !is_count(word)).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_pattern_can_follow_its_option() {
+        let words = plain_words("grep -efoo src").unwrap();
+        assert_eq!(words.what, ["\"foo\" in src"]);
+        assert_eq!(plain_words("rg -n -efoo -e bar src").unwrap().verb, RAN);
+        assert_eq!(option("-A3", "n", "A"), Some(Value::Attached('A', "3")));
+    }
+
+    #[test]
+    fn the_folder_of_a_cd_is_kept() {
+        let words = plain_words("cd frontend && sed -i 's/a/b/' src/main.rs").unwrap();
+        assert_eq!((words.verb, words.folder.as_deref()), (EDITED, Some("frontend")));
+        assert_eq!(plain_words("sed -i 's/a/b/' src/main.rs").unwrap().folder, None);
+    }
 }

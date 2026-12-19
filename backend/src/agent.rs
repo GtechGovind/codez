@@ -1,12 +1,17 @@
 //! The main loop: ask the AI, run what it asks for, repeat until it gives a final answer.
 
-use std::{fs, time::Instant};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Instant,
+};
 
 use anyhow::Result;
 use futures::{StreamExt, stream};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
+    catalog,
     domain::{Event, Message, ToolCall},
     files::write,
     llm::{AiClient, ErrorKind, cost_usd, without_effort},
@@ -15,15 +20,18 @@ use crate::{
     tools::{
         Tools,
         bash::{Control, bash_path},
-        team::{PARENT_NOTE, SUBCHAT_NOTE},
+        team::SUBCHAT_NOTE,
     },
 };
 
-const PROMPT: &str = include_str!("../prompt.md");
+/// The rules for every turn. What only some tasks need is in the skills of the [`catalog`].
+const PROMPT: &str = include_str!("../prompts/system_prompt.md");
 /// The most tool calls that run at the same time.
 const AT_ONCE: usize = 4;
 /// The output of a tool call that did not run.
 const NOT_RUN: &str = "[stopped by the user before this command ran]";
+/// The output of a tool call that was cut short by an internal error of Codez.
+pub const FAILED: &str = "[codez] This command did not finish, because Codez hit an internal error.";
 /// The output of a tool call whose input the length limit cut off.
 const CUT_OFF: &str = "[codez] Your reply was cut off by the length limit while you wrote this call, so it \
     did not run. Write it again shorter, for example a long file in several smaller steps.";
@@ -54,6 +62,7 @@ pub async fn run_task(
 
         // 1. Save. This also takes in an edit of the transcript file. Messages that wait come after it, so
         //    that going back from a refused edit keeps them.
+        answer_open_calls(session, NOT_RUN);
         session.save()?;
         take_in(session, std::mem::take(&mut held).into_iter().chain(waiting()).collect(), on_event);
 
@@ -133,6 +142,9 @@ async fn run_tools(
             return (NOT_RUN.to_owned(), false);
         }
         if is_cut {
+            // Shown as a finished command, so that the line of the call that was being written ends.
+            on_event(Event::ToolStarted { call: call.clone() });
+            on_event(Event::ToolFinished { call_id: call.id.clone(), output: CUT_OFF.to_owned() });
             return (CUT_OFF.to_owned(), false);
         }
         on_event(Event::ToolStarted { call: call.clone() });
@@ -156,19 +168,58 @@ async fn run_tools(
     }
 }
 
-async fn prompt(session: &Session, tools: &Tools) -> String {
-    let team = match (tools.has_team(), &session.info.parent) {
-        (true, _) => format!("{PARENT_NOTE}\n\n"),
-        (false, Some(_)) => format!("{SUBCHAT_NOTE}\n\n"),
-        (false, None) => String::new(),
+/// Gives every call of the last assistant message that has no output yet the output `note`, if the
+/// transcript ends with that message and its outputs. Providers refuse a call without an output, so a task
+/// that failed while its tools ran would block every later request.
+pub fn answer_open_calls(session: &mut Session, note: &str) {
+    let messages = session.transcript.messages();
+    let Some(start) = messages.iter().rposition(|message| !matches!(message, Message::Output { .. })) else {
+        return;
     };
+    let Message::Assistant(assistant) = &messages[start] else { return };
+    let answered: Vec<&str> = messages[start + 1..]
+        .iter()
+        .filter_map(|message| match message {
+            Message::Output { call_id, .. } => Some(call_id.as_str()),
+            _ => None,
+        })
+        .collect();
+    let open: Vec<String> = assistant
+        .tool_calls
+        .iter()
+        .map(|call| call.id.clone())
+        .filter(|id| !answered.contains(&id.as_str()))
+        .collect();
+    for call_id in open {
+        session.transcript.push(Message::Output { call_id, text: note.to_owned() });
+    }
+}
+
+async fn prompt(session: &Session, tools: &Tools) -> String {
+    // How to lead subchats is in the description of the `agent` tool, which only a parent has.
+    let team = match &session.info.parent {
+        Some(_) => format!("{SUBCHAT_NOTE}\n\n"),
+        None => String::new(),
+    };
+    let home = home_of(session);
+    // Without the files, the list still shows, and reading a skill fails with a clear error.
+    drop(catalog::install(&home));
+    let catalog = catalog::list(&home, &session.info.folder);
     // A Windows checkout can have \r\n line ends.
     PROMPT
         .replace("\r\n", "\n")
-        .replace("{team}\n", &team)
+        .replace("{team}", &team)
         .replace("{folder}", &bash_path(&session.info.folder))
         .replace("{transcript}", &bash_path(session.transcript.file()))
+        .replace("{catalog}", &catalog)
         .replace("{project}", &project_map(session, tools).await)
+}
+
+/// The folder of Codez's settings and sessions: a session's files are in `<home>/sessions/<id>`.
+fn home_of(session: &Session) -> PathBuf {
+    let file = session.map_file();
+    let home = file.parent().and_then(Path::parent).and_then(Path::parent);
+    home.map(Path::to_path_buf).unwrap_or_default()
 }
 
 /// Made at the first task of a session and then kept. If the index is not ready, the next task tries again.
@@ -190,5 +241,53 @@ async fn project_map(session: &Session, tools: &Tools) -> String {
         }
         Ok(Err(error)) => format!("The project index could not be read: {error:#}. Use grep."),
         Err(error) => format!("The project index could not be read: {error}. Use grep."),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+    use crate::{domain::AssistantMessage, session::SessionStore};
+
+    fn call(id: &str) -> ToolCall {
+        ToolCall { id: id.into(), tool: "bash".into(), input: json!({}), signatures: Vec::new() }
+    }
+
+    #[test]
+    fn the_system_prompt_stays_small() {
+        // About 4 letters a token. What only some tasks need goes into a skill of the catalog instead.
+        let tokens = PROMPT.len() / 4;
+        assert!(tokens < 800, "the system prompt has about {tokens} tokens: move a part into a skill");
+        for part in ["{folder}", "{team}#", "{catalog}", "{project}", "{transcript}"] {
+            assert!(PROMPT.contains(part), "{part} is missing");
+        }
+    }
+
+    #[test]
+    fn calls_without_an_output_get_the_note() {
+        let home = tempfile::tempdir().unwrap();
+        let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
+        let calls = vec![call("a"), call("b"), call("c")];
+        let assistant = AssistantMessage {
+            model: "m".into(),
+            text: String::new(),
+            tool_calls: calls,
+            reasoning: Vec::new(),
+        };
+        session.transcript.push(Message::user("go"));
+        session.transcript.push(Message::Assistant(assistant));
+        session.transcript.push(Message::Output { call_id: "a".into(), text: "done".into() });
+        answer_open_calls(&mut session, FAILED);
+        answer_open_calls(&mut session, FAILED);
+        let outputs: Vec<_> = session.transcript.messages()[2..]
+            .iter()
+            .map(|message| match message {
+                Message::Output { call_id, text } => (call_id.as_str(), text.as_str()),
+                other => panic!("not an output: {other:?}"),
+            })
+            .collect();
+        assert_eq!(outputs, [("a", "done"), ("b", FAILED), ("c", FAILED)]);
     }
 }

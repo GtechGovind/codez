@@ -1,8 +1,14 @@
 //! The Files tab: the files that Codez wrote in this session, as they are now.
 
-use std::{fs, path::Path, time::Duration};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
-use gpui_kit::{ClickEvent, Context, Div, FontWeight, SharedString, Stateful, Task, div, prelude::*, px};
+use gpui_kit::{
+    ClickEvent, Context, Div, FontWeight, Pixels, SharedString, Stateful, Task, div, prelude::*, px,
+};
 
 use super::{
     OutputPane,
@@ -10,6 +16,7 @@ use super::{
     text::LongText,
 };
 use crate::{
+    app::SessionState,
     theme::{TextStyles, Theme, code, colors, radius},
     ui::{self, Button, ButtonStyle, IconName, round_button},
 };
@@ -25,65 +32,140 @@ const PAUSE: Duration = Duration::from_millis(80);
 pub(super) struct Files {
     text: LongText,
     all: Vec<WrittenFile>,
-    /// The name of the file the user clicked. `None` follows the one that changed last.
-    picked: Option<String>,
-    /// What is in the text area, or on its way there.
-    read: Option<WrittenFile>,
-    /// It cannot be read, for example because it was deleted.
+    /// What `all` was made from, so that it is not made again on every render.
+    made_from: Option<Commands>,
+    /// Of the session when `made_from` was checked. The same revision has the same commands.
+    revision: Option<u64>,
+    /// The path of the file the user clicked. `None` follows the one that changed last.
+    picked: Option<PathBuf>,
+    /// A file of the folder that a link in a reply showed, which Codez did not write.
+    linked: Option<WrittenFile>,
+    /// The line to scroll to, from 1, once the file is read.
+    line: Option<usize>,
+    /// The line that the link asked for, shown in the note.
+    shown_line: Option<usize>,
+    /// The path and the command of the file in the text area, or on its way there.
+    read: Option<(PathBuf, usize)>,
+    /// Why the text area does not show the file as it is now, for example because it was deleted.
+    note: Option<&'static str>,
+    /// It cannot be read, and Codez did not write its text.
     is_missing: bool,
     is_dark: bool,
     reading: Option<Task<()>>,
 }
 
+/// The session, how many commands it has, how many of them ended, and the length of their text. The files
+/// change only when one of these does.
+type Commands = (String, usize, usize, usize);
+
 impl Files {
-    pub(super) fn pick(&mut self, name: String) {
-        self.picked = Some(name);
+    /// Shows the file at this full path.
+    pub(super) fn pick(&mut self, path: impl Into<PathBuf>) {
+        self.picked = Some(path.into());
+        (self.line, self.shown_line) = (None, None);
+    }
+
+    /// Shows a file of the folder at a line, also one that Codez did not write. `folder` is the one of the
+    /// session, for the name.
+    pub(super) fn pick_at(&mut self, path: PathBuf, line: Option<usize>, folder: Option<&Path>) {
+        if !self.all.iter().any(|file| file.path == path) {
+            let name = folder.and_then(|folder| path.strip_prefix(folder).ok()).unwrap_or(&path);
+            let name = name.display().to_string();
+            self.linked = Some(WrittenFile {
+                name,
+                path: path.clone(),
+                is_new: false,
+                command: usize::MAX,
+                content: None,
+            });
+        }
+        self.picked = Some(path);
+        (self.line, self.shown_line) = (line, line);
     }
 
     fn shown(&self) -> Option<&WrittenFile> {
-        let picked = self.all.iter().find(|file| Some(&file.name) == self.picked.as_ref());
-        picked.or(self.all.last())
+        let picked = self.all.iter().find(|file| Some(&file.path) == self.picked.as_ref());
+        let linked = self.linked.as_ref().filter(|file| Some(&file.path) == self.picked.as_ref());
+        picked.or(linked).or(self.all.last())
+    }
+
+    /// Whether the file was not written by Codez, but shown from a link.
+    fn is_linked(file: &WrittenFile) -> bool {
+        file.command == usize::MAX
     }
 }
 
-/// The file as it is now, or what Codez wrote if it is gone.
-fn content_of(file: &WrittenFile) -> Option<String> {
-    let is_small =
-        |path: &Path| fs::metadata(path).is_ok_and(|about| about.is_file() && about.len() <= LARGEST);
-    let now = is_small(&file.path).then(|| fs::read_to_string(&file.path).ok()).flatten();
-    now.or_else(|| file.content.clone())
+/// The file as it is now, or what Codez wrote with a note why.
+fn content_of(file: &WrittenFile) -> Option<(String, Option<&'static str>)> {
+    let about = fs::metadata(&file.path).ok().filter(|about| about.is_file());
+    let note = match about.map(|about| about.len()) {
+        None => "Deleted or moved. This is what Codez wrote.",
+        Some(bytes) if bytes > LARGEST => "Too large to show here, use Open. This is what Codez wrote.",
+        Some(_) => match fs::read_to_string(&file.path) {
+            Ok(text) => return Some((text, None)),
+            Err(_) => "Not text. This is what Codez wrote.",
+        },
+    };
+    file.content.clone().map(|content| (content, Some(note)))
+}
+
+fn commands_of(session: &SessionState) -> Commands {
+    let ended = session.commands().filter(|command| command.result.is_some()).count();
+    let bytes = session.commands().map(|command| command.text.len()).sum();
+    (session.info.id.clone(), session.commands().count(), ended, bytes)
 }
 
 impl OutputPane {
     /// Reads the shown file again after each command that changed it.
-    pub(super) fn update_files(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn update_files(&mut self, rem: Pixels, cx: &mut Context<Self>) {
         if self.tab != super::Tab::Files {
             return;
         }
-        self.files.all = self.app.read(cx).session().map(written_files).unwrap_or_default();
+        let session = self.app.read(cx).session();
+        let revision = session.map(SessionState::revision);
+        let made_from = match revision.is_some() && revision == self.files.revision {
+            true => self.files.made_from.clone(),
+            false => session.map(commands_of),
+        };
+        self.files.revision = revision;
+        if made_from != self.files.made_from {
+            self.files.all = session.map(written_files).unwrap_or_default();
+            self.files.made_from = made_from;
+        }
         let is_dark = cx.global::<Theme>().is_dark;
         let shown = self.files.shown().cloned();
-        if shown == self.files.read && is_dark == self.files.is_dark {
+        let read = shown.as_ref().map(|file| (file.path.clone(), file.command));
+        if read == self.files.read && is_dark == self.files.is_dark {
+            if self.files.reading.is_none()
+                && let Some(line) = self.files.line.take()
+            {
+                self.files.text.scroll_to_line(line, rem);
+            }
             return;
         }
-        (self.files.read, self.files.is_dark) = (shown.clone(), is_dark);
+        (self.files.read, self.files.is_dark) = (read, is_dark);
         let Some(file) = shown else { return };
         let colors = colors(cx).clone();
         self.files.reading = Some(cx.spawn(async move |pane, cx| {
             cx.background_executor().timer(PAUSE).await;
             let read = cx.background_executor().spawn(async move {
-                let text = content_of(&file)?;
+                let (text, note) = content_of(&file)?;
                 let ending = file.path.extension().and_then(|ending| ending.to_str()).unwrap_or_default();
                 // A tab has no width in a list of lines.
                 let shown = text.replace('\t', "    ");
                 let marks = code::highlights(ending, &shown, &colors, is_dark);
-                Some((text, shown, marks))
+                Some((text, shown, marks, note))
             });
             let read = read.await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.files.is_missing = read.is_none();
-                let (text, shown, marks) = read.unwrap_or_default();
+                let (text, shown, marks, note) = read.unwrap_or_default();
+                pane.files.note = note;
                 pane.files.text.show(text, &shown, &marks);
+                pane.files.reading = None;
+                if let Some(line) = pane.files.line.take() {
+                    pane.files.text.scroll_to_line(line, rem);
+                }
                 cx.notify();
             });
         }));
@@ -141,11 +223,18 @@ impl OutputPane {
     }
 
     fn file_tools(&self, file: &WrittenFile, cx: &Context<Self>) -> Div {
-        let kind = if file.is_new { "Written in full" } else { "Changed file" };
+        let kind = match (Files::is_linked(file), self.files.shown_line) {
+            (true, Some(line)) => format!("Line {line}"),
+            (true, None) => "From the chat".to_owned(),
+            (false, Some(line)) if self.files.picked.as_ref() == Some(&file.path) => format!("Line {line}"),
+            (false, _) if file.is_new => "Written in full".to_owned(),
+            (false, _) => "Changed file".to_owned(),
+        };
         let text = &self.files.text;
-        let note = match self.files.is_missing {
-            true => kind.to_owned(),
-            false => format!("{kind} · {}", lines_text(text.line_count)),
+        let note = match (self.files.is_missing, self.files.note) {
+            (true, _) => kind.clone(),
+            (false, None) => format!("{kind} · {}", lines_text(text.line_count)),
+            (false, Some(note)) => format!("{kind} · {note}"),
         };
         let wrap_label = if text.wraps { "Do not wrap long lines" } else { "Wrap long lines" };
         let wrap = small_button("wrap-file", IconName::Wrap, wrap_label, cx).on_click(cx.listener(
@@ -170,6 +259,7 @@ impl OutputPane {
                     .truncate()
                     .text_caption()
                     .text_color(colors(cx).secondary)
+                    .when(self.files.shown_line.is_some(), |note| note.debug_selector(|| "file-line".into()))
                     .child(note),
             )
             .child(wrap)
@@ -184,7 +274,7 @@ impl OutputPane {
         let rows: Vec<_> = others
             .enumerate()
             .map(|(index, file)| {
-                let name = file.name.clone();
+                let (name, path) = (file.name.clone(), file.path.clone());
                 div()
                     .id(("file", index))
                     .flex()
@@ -197,15 +287,7 @@ impl OutputPane {
                     .cursor_pointer()
                     .hover(move |row| row.bg(hovered))
                     .active(move |row| row.bg(pressed))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_ellipsis_start()
-                            .text_code()
-                            .child(name.clone()),
-                    )
+                    .child(div().flex_1().min_w_0().truncate().text_ellipsis_start().text_code().child(name))
                     .child(
                         div().flex_none().text_caption().text_color(colors.secondary).child(if file.is_new {
                             "New"
@@ -214,7 +296,7 @@ impl OutputPane {
                         }),
                     )
                     .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                        pane.files.pick(name.clone());
+                        pane.files.pick(path.clone());
                         cx.notify();
                     }))
             })
@@ -243,64 +325,58 @@ fn small_button(
     round_button(id, name, cx).size(px(28.0)).tooltip(ui::tooltip(label))
 }
 
-/// Files that the system runs when they are opened, or that are programs or installers.
-pub(crate) fn opens_as_program(path: &std::path::Path) -> bool {
-    const PROGRAMS: &[&str] = &[
-        "app",
-        "command",
-        "tool",
-        "terminal",
-        "workflow",
-        "pkg",
-        "mpkg",
-        "dmg",
-        "scpt",
-        "applescript",
-        "jar",
-        "exe",
-        "com",
-        "bat",
-        "cmd",
-        "ps1",
-        "vbs",
-        "vbe",
-        "js",
-        "jse",
-        "wsf",
-        "wsh",
-        "msi",
-        "msc",
-        "scr",
-        "lnk",
-        "url",
-        "hta",
-        "cpl",
-        "reg",
-        "pif",
-        "sh",
-        "bash",
-        "zsh",
-        "desktop",
-        "appimage",
-        "run",
-        "bin",
-        "deb",
-        "rpm",
+/// Whether "Open" should show the file in its folder instead of opening it. Only documents, pictures and
+/// source files that no system runs open in their app: anything else could be a script, a program, an
+/// installer or a link that runs what the AI wrote.
+pub(crate) fn opens_as_program(path: &Path) -> bool {
+    #[rustfmt::skip]
+    const DOCUMENTS: &[&str] = &[
+        // Text and data.
+        "txt", "md", "markdown", "rst", "log", "csv", "tsv", "json", "jsonl", "toml", "yaml", "yml", "xml",
+        "ini", "cfg", "conf", "lock", "diff", "patch",
+        // Pages and styles, which open in a browser.
+        "html", "htm", "css", "scss",
+        // Source files that are not run when they are opened.
+        "rs", "c", "h", "cc", "cpp", "hpp", "go", "java", "kt", "swift", "ts", "tsx", "jsx", "cs", "sql",
+        "dart", "zig", "hs", "ml", "scala", "vue", "svelte",
+        // Pictures, sound and video.
+        "png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "heic", "ico", "svg", "mp3", "wav",
+        "flac", "ogg", "m4a", "mp4", "mov", "webm", "mkv",
+        // Office documents without macros.
+        "pdf", "rtf", "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub",
     ];
-    let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
-    // No extension: on Linux and macOS this is often a program.
-    extension.is_none_or(|extension| PROGRAMS.contains(&extension.as_str())) || path.is_dir()
+    let is_program = |path: &Path| {
+        let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
+        // No extension: on Linux and macOS this is often a program.
+        !extension.is_some_and(|extension| DOCUMENTS.contains(&extension.as_str())) || path.is_dir()
+    };
+    // A link named `notes.md` can lead to a program.
+    is_program(path) || fs::canonicalize(path).is_ok_and(|target| is_program(&target))
 }
 
 #[cfg(test)]
 mod tests {
     #[test]
     fn programs_are_shown_and_not_run() {
-        for file in ["run.command", "a.BAT", "setup.exe", "x.sh", "tool", "Codez.app"] {
+        let programs = ["run.command", "a.BAT", "setup.exe", "x.sh", "tool", "Codez.app", "a.py", "b.xlsm"];
+        for file in
+            programs.into_iter().chain(["x.desktop", "tool.AppImage", "a.appref-ms", "s.fish", "a.js"])
+        {
             assert!(super::opens_as_program(std::path::Path::new(file)), "{file}");
         }
-        for file in ["plan.png", "notes.md", "index.html", "report.pdf"] {
+        for file in ["plan.png", "notes.md", "index.html", "report.pdf", "main.RS", "fix.patch"] {
             assert!(!super::opens_as_program(std::path::Path::new(file)), "{file}");
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_program_is_a_program() {
+        let folder = tempfile::tempdir().unwrap();
+        let program = folder.path().join("setup.command");
+        std::fs::write(&program, "").unwrap();
+        let link = folder.path().join("notes.md");
+        std::os::unix::fs::symlink(&program, &link).unwrap();
+        assert!(super::opens_as_program(&link));
     }
 }

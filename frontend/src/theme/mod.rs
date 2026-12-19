@@ -142,7 +142,7 @@ fn style_controls(theme: &mut component::Theme, colors: &Colors, text_size: f32)
     theme.font_family = tokens::FONT.into();
     theme.mono_font_family = tokens::CODE_FONT.into();
     theme.font_size = rem_size(text_size);
-    theme.mono_font_size = px(12.5 * text_size / tokens::NORMAL_TEXT_SIZE);
+    theme.mono_font_size = px(tokens::text_size::CODE * text_size / tokens::NORMAL_TEXT_SIZE);
     theme.radius = radius::ROW;
     theme.radius_lg = radius::GROUP;
 

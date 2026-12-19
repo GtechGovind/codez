@@ -194,15 +194,23 @@ impl SettingsView {
         );
         // A rejected key always shows its field, so there is nothing to open.
         let is_rejected = status == KeyStatus::Rejected;
-        let initial = div().font_weight(FontWeight::SEMIBOLD).child(&provider.name[..1]);
+        let initial = div().font_weight(FontWeight::SEMIBOLD).child(first_letter(provider.name));
         let field = has_field.then(|| form.clone());
         let detail = div().child(div().text_color(color).child(detail)).children(field);
         let text = with_tile(initial, provider.name, detail, cx).flex_1();
         // With a field below the name, the tile stays beside the name.
         let text = text.when(has_field, |text| text.items_start());
+        let remove = (has_key && !is_open).then(|| {
+            Button::new(("remove-key", form.entity_id()), "Remove", ButtonStyle::Secondary).small().on_click(
+                cx.listener(move |view, _, _, cx| {
+                    view.app.update(cx, |app, cx| app.remove_key(provider, cx))
+                }),
+            )
+        });
+        let controls = div().flex().flex_none().items_center().gap(px(6.0)).children(remove);
         let row = match is_rejected {
-            true => ui::row(text, div().hidden()),
-            false => ui::row(text, toggle),
+            true => ui::row(text, controls),
+            false => ui::row(text, controls.child(toggle)),
         };
         Some(self.highlight(provider_row(provider), row).into_any_element())
     }
@@ -314,4 +322,20 @@ fn with_tile(sign: impl IntoElement, title: &'static str, detail: Div, cx: &App)
     let detail = detail.text_caption().line_height(scaled(19.4));
     let text = div().flex().flex_col().flex_1().min_w_0().gap(px(3.0)).child(title).child(detail);
     div().flex().items_center().gap(px(14.0)).min_w_0().child(tile).child(text)
+}
+
+/// The first letter of a name, for its tile. Whole, even if it takes more than one byte.
+fn first_letter(name: &str) -> String {
+    name.chars().next().map(String::from).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_letter_is_whole() {
+        assert_eq!(first_letter("Élan"), "É");
+        assert_eq!(first_letter(""), "");
+    }
 }

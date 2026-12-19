@@ -30,6 +30,9 @@ pub struct Chunk {
     pub terms: HashMap<String, u32>,
     #[serde(skip)]
     pub name_terms: Vec<String>,
+    /// The terms of [`Chunk::doc`]: they say what the code does.
+    #[serde(skip)]
+    pub doc_terms: Vec<String>,
     #[serde(skip)]
     pub length: u32,
 }
@@ -48,6 +51,7 @@ impl Chunk {
             }
         }
         self.name_terms = split(&self.name);
+        self.doc_terms = split(&self.doc);
         self.length = self.terms.values().sum();
     }
 }
@@ -130,6 +134,7 @@ fn make(lines: &[&str], start: usize, end: usize, kind: &str, name: &str, doc: &
         idents,
         terms: HashMap::new(),
         name_terms: Vec::new(),
+        doc_terms: Vec::new(),
         length: 0,
     };
     chunk.fill_terms();

@@ -72,6 +72,9 @@ pub struct TranscriptState {
     pub filter: Filter,
     pub is_unfolded: bool,
     fold: Option<Fold>,
+    /// The text of each item with its output, in lower case, so that a search does not make it again on
+    /// each key.
+    lower: Vec<String>,
 }
 
 impl TranscriptState {
@@ -81,6 +84,7 @@ impl TranscriptState {
         if items == self.items && messages.len() == self.messages {
             return false;
         }
+        self.lower = items.iter().map(Item::lower_text).collect();
         self.items = items;
         self.messages = messages.len();
         self.big_outputs = self.items.iter().filter(|item| item.has_big_output()).count();
@@ -94,10 +98,12 @@ impl TranscriptState {
         let fold = self.fold.filter(|_| search.is_empty() && self.filter == Filter::All);
         let first_message = fold.filter(|_| !self.is_unfolded).map_or(0, |fold| fold.messages);
 
-        let is_shown = |item: &Item| {
-            item.message >= first_message && self.filter.accepts(item) && item.contains(&search)
+        let is_shown = |index: usize, item: &Item| {
+            let has_search =
+                search.is_empty() || self.lower.get(index).is_some_and(|text| text.contains(&search));
+            item.message >= first_message && self.filter.accepts(item) && has_search
         };
-        let shown = self.items.iter().enumerate().filter(|(_, item)| is_shown(item));
+        let shown = self.items.iter().enumerate().filter(|(index, item)| is_shown(*index, item));
         let mut rows: Vec<Row> = fold.map(Row::Fold).into_iter().collect();
         rows.extend(shown.map(|(index, _)| Row::Item(index)));
         rows
@@ -118,14 +124,11 @@ impl Item {
         self.output.as_ref().is_some_and(|output| output.is_big)
     }
 
-    /// `search` is in lower case.
-    fn contains(&self, search: &str) -> bool {
-        let output = self.output.as_ref().map(|output| &output.text);
-        search.is_empty()
-            || [Some(&self.text), output]
-                .into_iter()
-                .flatten()
-                .any(|text| text.to_lowercase().contains(search))
+    /// The text and the output in lower case, for the search. A line between them keeps a search from
+    /// matching across the two.
+    fn lower_text(&self) -> String {
+        let output = self.output.as_ref().map_or("", |output| output.text.as_str());
+        format!("{}\n\u{0}\n{}", self.text, output).to_lowercase()
     }
 }
 

@@ -2,11 +2,14 @@
 //! tool that reads or stops them.
 //!
 //! They belong to a session, not to a task: a server started in one task is still there in the next. They
-//! end when the user presses Stop, deletes the session or quits the app.
+//! end when the user presses Stop, deletes the session or quits the app. When the bash of one ends by
+//! itself, what it left running is killed at once, as for any command (see [`super::bash`]).
+//! [`watch`] makes sure this is seen soon.
 
 use std::{
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard, PoisonError, Weak},
+    time::Duration,
 };
 
 use anyhow::{Result, bail, ensure};
@@ -24,6 +27,8 @@ use crate::domain::{BackgroundProcess, ProcessState};
 const MOST_RUNNING: usize = 8;
 /// How much of the end of its output the app gets.
 const SHOWN_END: u64 = 16 * 1024;
+/// How often [`watch`] looks whether a process has ended.
+const WATCH_PERIOD: Duration = Duration::from_millis(250);
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
@@ -33,7 +38,7 @@ pub fn spec() -> ToolSpec {
         input: json!({
             "type": "object",
             "properties": {
-                "id": { "type": "integer" },
+                "id": { "type": "integer", "description": "The process to read or stop. Needed to stop one" },
                 "stop": { "type": "boolean" }
             },
             "additionalProperties": false
@@ -73,7 +78,8 @@ impl Background {
         let running = jobs.iter().filter(|job| job.state == ProcessState::Running).count();
         ensure!(running < MOST_RUNNING, "{MOST_RUNNING} background processes run already. Stop one first.");
         let process = start()?;
-        jobs.push(Job { command: command.into(), file: file.into(), process, state: ProcessState::Running });
+        let state = ProcessState::Running;
+        jobs.push(Job { command: command.into(), file: file.into(), process, state });
         Ok(jobs.len())
     }
 
@@ -89,7 +95,7 @@ impl Background {
         jobs.iter().enumerate().map(about).collect()
     }
 
-    /// Stops one. Does nothing if it is not running.
+    /// Stops one, with what it started. Does nothing if it was stopped already.
     pub fn stop(&self, id: usize) -> Result<()> {
         let mut jobs = self.lock();
         let Some(job) = id.checked_sub(1).and_then(|index| jobs.get_mut(index)) else {
@@ -122,7 +128,7 @@ impl Background {
         ))
     }
 
-    /// Learns which ones ended by themselves.
+    /// Learns which ones ended by themselves. [`Process::try_wait`] kills what those left running.
     fn lock(&self) -> MutexGuard<'_, Vec<Job>> {
         let mut jobs = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         for job in jobs.iter_mut() {
@@ -135,7 +141,20 @@ impl Background {
     }
 }
 
+/// Looks every moment whether process `id` has ended, until it has or `background` is gone, so that what
+/// it left running is killed soon.
+pub(crate) async fn watch(background: Weak<Background>, id: usize) {
+    loop {
+        tokio::time::sleep(WATCH_PERIOD).await;
+        let Some(background) = background.upgrade() else { return };
+        if background.state(id) != Some(ProcessState::Running) {
+            return;
+        }
+    }
+}
+
 impl Job {
+    /// Kills its group, if bash still runs. Once bash has ended, the rest was killed already.
     fn stop(&mut self) {
         if self.state == ProcessState::Running {
             self.process.start_kill();
@@ -156,6 +175,7 @@ fn state_text(state: ProcessState) -> String {
 /// Runs the `process` tool.
 pub fn call(background: &Background, input: &Value, limit: usize) -> Result<String> {
     let input = Input::deserialize(input)?;
+    ensure!(input.id.is_some() || !input.stop, "give the id of the process to stop");
     let Some(id) = input.id else {
         let all = background.list();
         if all.is_empty() {

@@ -1,7 +1,10 @@
 //! Runs bash commands.
 //!
-//! Output goes to a file instead of a pipe. That keeps the full output for later, and lets a
-//! command leave a background job running (`nohup server > log 2>&1 &`) without blocking us.
+//! Output goes to a file instead of a pipe. That keeps the full output for later, and a process the
+//! command leaves behind cannot keep us waiting for the end of a pipe.
+//!
+//! When bash ends, everything it started and left running is killed too. A server must be started with
+//! `background: true`, see [`super::background`].
 
 use std::{
     env,
@@ -21,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ToolSpec,
-    background::Background,
+    background::{Background, watch},
     output::{LiveOutput, read_trimmed},
 };
 use crate::domain::{ProcessState, Settings};
@@ -36,13 +39,13 @@ pub fn spec() -> ToolSpec {
         name: "bash",
         description: "Run a bash command in the project folder. Returns stdout and stderr together, \
             and the exit code. The command and everything it started is killed after timeout_s \
-            seconds. For a server or a watcher, set background: true: it keeps running with no time \
+            seconds, or when bash ends. For a server or a watcher, set background: true: it keeps running with no time \
             limit, you get its id and first output, and the process tool reads or stops it later.",
         input: json!({
             "type": "object",
             "properties": {
                 "command": { "type": "string" },
-                "timeout_s": { "type": "integer", "description": "Seconds before the command is killed" },
+                "timeout_s": { "type": "integer", "description": "Seconds before the command is killed. Without it, or with 0: the limit set in the settings" },
                 "background": { "type": "boolean", "description": "Keep it running and go on" }
             },
             "required": ["command"],
@@ -109,7 +112,7 @@ impl Bash {
         if input.background {
             return self.start_in_background(&input.command, output_file, control).await;
         }
-        let time_limit = input.timeout_s.map(Duration::from_secs);
+        let time_limit = input.timeout_s.filter(|&seconds| seconds > 0).map(Duration::from_secs);
         let result = self.run(&input.command, time_limit, output_file, control).await?;
         Ok(result.to_text())
     }
@@ -168,6 +171,7 @@ impl Bash {
     ) -> Result<String> {
         let started = Instant::now();
         let id = self.background.start(command, output_file, || self.start(command, output_file))?;
+        tokio::spawn(watch(Arc::downgrade(&self.background), id));
         tokio::select! {
             () = sleep(FIRST_LOOK) => {}
             () = control.stop.cancelled() => self.background.stop(id)?,
@@ -205,7 +209,7 @@ impl Bash {
         process.wrap(process_wrap::tokio::ProcessGroup::leader());
 
         let child = process.spawn().with_context(|| format!("could not start {}", self.program.display()))?;
-        Ok(Process { child, finished: false })
+        Ok(Process { child, ended: None })
     }
 }
 
@@ -229,35 +233,50 @@ impl BashResult {
 /// A running command. Dropping it before it finishes kills it.
 pub(crate) struct Process {
     child: Box<dyn ChildWrapper>,
-    finished: bool,
+    /// The exit code once bash has ended. Inside `Some`, `None` means it was killed.
+    ended: Option<Option<i32>>,
 }
 
 impl Process {
-    /// Waits for bash alone (`inner_mut`). Waiting for the group would also wait for background jobs.
+    /// Waits for bash alone (`inner_mut`): waiting for the group would also wait for what it left running.
     async fn wait(&mut self) -> Result<Option<i32>> {
+        if let Some(code) = self.ended {
+            return Ok(code);
+        }
         let status = self.child.inner_mut().wait().await?;
-        self.finished = true;
-        Ok(status.code())
+        Ok(self.end(status.code()))
     }
 
     /// The exit code if bash has ended, without waiting. Inside `Some`, `None` means it was killed.
     pub(crate) fn try_wait(&mut self) -> Option<Option<i32>> {
-        let status = self.child.inner_mut().try_wait().ok()??;
-        self.finished = true;
-        Some(status.code())
+        if self.ended.is_none() {
+            let status = self.child.inner_mut().try_wait().ok()??;
+            self.end(status.code());
+        }
+        self.ended
     }
 
-    /// Kills the command and everything it started, without waiting for it.
-    pub(crate) fn start_kill(&mut self) {
-        // Fails only when it has just ended.
+    /// Notes that bash has ended, and kills what it left running, such as `server &`. This happens only
+    /// once and right away: when the group is empty, its id can soon belong to another program.
+    fn end(&mut self, code: Option<i32>) -> Option<i32> {
+        // Fails when nothing is left (macOS answers EPERM for an empty group).
         let _ = self.child.start_kill();
+        self.ended = Some(code);
+        code
+    }
+
+    /// Kills the command and everything it started, without waiting for it. Does nothing once bash has
+    /// ended, as [`Self::end`] killed the rest then.
+    pub(crate) fn start_kill(&mut self) {
+        if self.try_wait().is_none() {
+            // Fails only when it has just ended.
+            let _ = self.child.start_kill();
+        }
     }
 
     /// Kills the command and everything it started.
     async fn kill(&mut self) -> Result<()> {
-        // Fails when it has just ended (macOS answers EPERM for a group of only a zombie): waiting
-        // then finishes at once.
-        let _ = self.child.start_kill();
+        self.start_kill();
         self.wait().await?;
         Ok(())
     }
@@ -265,10 +284,8 @@ impl Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        if !self.finished {
-            // Nothing more can be done here if it fails.
-            let _ = self.child.start_kill();
-        }
+        // Nothing more can be done here if it fails.
+        self.start_kill();
     }
 }
 

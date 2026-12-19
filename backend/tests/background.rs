@@ -101,3 +101,25 @@ async fn at_most_eight_run_at_once() {
     }
     background.stop_all();
 }
+
+#[tokio::test]
+async fn what_a_process_leaves_running_is_killed_when_its_bash_ends() {
+    let (project, background) = (tempfile::tempdir().unwrap(), Arc::<Background>::default());
+    start(&project, &background, "(while true; do echo c >> c.txt; sleep 0.1; done) & sleep 1.5", 1).await;
+    assert_eq!(background.list()[0].state, ProcessState::Running);
+
+    // No one looks at the list in between: the watcher sees bash end.
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    let before = fs::read(project.path().join("c.txt")).unwrap();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(fs::read(project.path().join("c.txt")).unwrap(), before, "it no longer runs");
+    assert_eq!(background.list()[0].state, ProcessState::Exited { code: Some(0) });
+    background.stop(1).unwrap();
+    assert_eq!(background.list()[0].state, ProcessState::Exited { code: Some(0) }, "not marked stopped");
+}
+
+#[test]
+fn stopping_needs_an_id() {
+    let error = background::call(&Background::default(), &json!({ "stop": true }), 10_000).unwrap_err();
+    assert!(error.to_string().contains("give the id"), "{error}");
+}

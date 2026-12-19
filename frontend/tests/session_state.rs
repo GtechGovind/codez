@@ -122,7 +122,7 @@ fn esc_stops_the_task() {
     let Entry::Command(command) = &session.entries[1] else { panic!("the command is gone") };
     assert_eq!(command.result, Some(CommandResult::Stopped));
     assert_eq!(session.entries[2], Entry::Ending(Ending::Stopped { seconds: 41.0 }));
-    assert_eq!(words::stopped_line(41.0, true), "You stopped it at 0:41. The running command was ended.");
+    assert_eq!(words::stopped_line(41.0, true), "Stopped after 0:41. The running command was ended.");
     assert!(!session.is_working(), "the composer can send again");
     assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Entry(2)]);
 }
@@ -411,6 +411,8 @@ fn a_missing_model_is_told_apart() {
     let message = r#"The model "x" does not exist at Anthropic. Pick another model."#;
     assert_eq!(Failure::of(message), Failure::NoSuchModel);
     assert_eq!(words::failure_title(Failure::NoSuchModel, None), "This model does not exist");
+    // A 404 alone can be a wrong address too.
+    assert_eq!(Failure::of("HTTP 404 Not Found: <html>"), Failure::Other);
 }
 
 #[test]

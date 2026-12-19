@@ -62,4 +62,4 @@ The design and the ideas taken from Microsoft (LazyGraphRAG, and agentic retriev
 Try it on any folder: `cargo run --release --example index -- FOLDER "query one" "query two"`. On this repo
 (295 files) the first build takes 67 ms, a refresh with no changes 2 ms, and a search 6 ms.
 
-**Code:** `backend/src/project/`, `backend/src/tools/search.rs`, `backend/src/tools/remember.rs`, `backend/prompt.md`
+**Code:** `backend/src/project/`, `backend/src/tools/search.rs`, `backend/src/tools/remember.rs`, `backend/prompts/system_prompt.md`

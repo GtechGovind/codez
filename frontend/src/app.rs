@@ -18,13 +18,16 @@ use codez_backend::domain::{Event, SearchHit, SessionDetails, SessionInfo, Setti
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
 };
+use tokio::sync::mpsc::UnboundedReceiver;
 
 pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status, Waiting,
 };
 use crate::features::session::{attachments::Draft, words};
-pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
-pub use session_actions::SessionPopup;
+pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder, title_of};
+pub use crate::features::sidebar::selection::Selection;
+use crate::features::sidebar::subchats::{Folded, next_shown_session};
+pub use session_actions::{Pick, SessionPopup, chats};
 
 use background::BackgroundList;
 
@@ -73,6 +76,10 @@ pub enum AppEvent {
     ShowCommands(Range<usize>),
     /// Show this file in the side panel. The name is the one in the command.
     ShowFile(String),
+    /// Show the file at this full path in the side panel, at this line (from 1), from a link in a reply.
+    ShowFileAt(PathBuf, Option<usize>),
+    /// Run this command in the terminal of the side panel. The user said yes to it.
+    RunInTerminal(String),
     /// Open the find bar over the chat.
     FindInSession,
 }
@@ -87,6 +94,8 @@ pub struct Toast {
     pub is_hovered: bool,
     /// Shows Undo, which brings back this session from the archive.
     pub archived: Option<String>,
+    /// More sessions that were archived with it, which Undo brings back too.
+    pub archived_too: Vec<String>,
 }
 
 const TOAST_TIME: Duration = Duration::from_secs(4);
@@ -98,6 +107,8 @@ pub struct AppState {
     pub overlay: Option<Overlay>,
     /// The menu of a session, or what it opened.
     pub popup: Option<SessionPopup>,
+    /// The chats picked in the sidebar, while the user picks some.
+    pub selection: Option<Selection>,
     pub preferences: Preferences,
     pub settings: Settings,
     /// The last used first.
@@ -116,13 +127,22 @@ pub struct AppState {
     pub ollama_models: Option<Vec<String>>,
     /// Where Ollama answered the last time, such as a custom address.
     pub ollama_address: Option<String>,
-    /// Goes up when a key is saved, so that an older check of the keys does not undo it.
+    /// Goes up when a key is saved or removed, so that an older check of the keys does not undo it.
     key_generation: u64,
+    /// The provider whose key field the settings open when they show next.
+    pub key_wanted: Option<Provider>,
+    /// How many checks of the providers have answered, so that a view can wait for the next one.
+    pub checks_done: u64,
     pub toasts: Vec<Toast>,
     next_toast: usize,
     background: BackgroundList,
     /// The key of the last message sent while a task ran.
     last_waiting: u64,
+    /// Sessions whose task the backend has not started yet, with the keys of the messages that wait for it.
+    /// The backend refuses them until the task is there.
+    starting: HashMap<String, Vec<u64>>,
+    /// Goes up when the list is changed here, so that an older read of the list does not undo it.
+    list_generation: u64,
 }
 
 impl EventEmitter<AppEvent> for AppState {}
@@ -145,6 +165,7 @@ impl AppState {
             bridge,
             overlay: None,
             popup: None,
+            selection: None,
             preferences,
             settings,
             sessions,
@@ -154,12 +175,16 @@ impl AppState {
             connected: None,
             rejected: HashSet::new(),
             key_generation: 0,
+            checks_done: 0,
+            key_wanted: None,
             ollama_models: None,
             ollama_address: None,
             toasts: Vec::new(),
             next_toast: 0,
             background: BackgroundList::default(),
             last_waiting: 0,
+            starting: HashMap::new(),
+            list_generation: 0,
         }
     }
 
@@ -202,7 +227,12 @@ impl AppState {
     // ---- Actions and screens ----
 
     pub fn run(&mut self, action: UserAction, cx: &mut Context<Self>) {
+        // The setup asks for what the settings would, and no other screen can show yet. Settings, also from
+        // the menu of a Mac, says why it does not open.
         if self.route == Route::Onboarding {
+            if action == UserAction::OpenSettings {
+                self.toast("The settings open once the setup is done", cx);
+            }
             return;
         }
         match action {
@@ -229,6 +259,7 @@ impl AppState {
             }
             UserAction::FindInSession => {}
             UserAction::Stop if self.overlay.is_some() => self.close_overlay(cx),
+            UserAction::Stop if self.selection.is_some() => self.end_selection(cx),
             UserAction::Stop if self.route != Route::Session => self.show(Route::Session, cx),
             UserAction::Stop => self.stop(cx),
         }
@@ -344,6 +375,8 @@ impl AppState {
                 }
                 match opened {
                     Ok(details) => match app.open.get_mut(&id) {
+                        // A task that started after the read has newer messages than these.
+                        Some(session) if session.is_working() => {}
                         Some(session) => session.messages = details.messages,
                         None => {
                             let attachments = app.attachments_of(&id);
@@ -369,9 +402,10 @@ impl AppState {
         self.bridge.run(cx, move |backend| backend.search_sessions(&text).unwrap_or_default())
     }
 
-    /// Opens the session `step` places further in the list.
+    /// Opens the session `step` places further in the list. Folded subchats are passed by.
     fn step_session(&mut self, step: isize, cx: &mut Context<Self>) {
-        if let Some(id) = next_session(&self.sessions, self.current.as_deref(), step) {
+        let folded = cx.try_global::<Folded>();
+        if let Some(id) = next_shown_session(&self.sessions, folded, self.current.as_deref(), step) {
             let id = id.to_owned();
             self.open_session(&id, cx);
         }
@@ -388,16 +422,20 @@ impl AppState {
         }
         let Some(id) = self.current.clone().or_else(|| self.create_session(cx)) else { return false };
         self.route = Route::Session;
-        self.send_to(&id, draft, cx);
-        true
+        self.send_to(&id, draft, cx)
     }
 
-    fn send_to(&mut self, id: &str, draft: Draft, cx: &mut Context<Self>) {
+    /// False if the session is still read from disk, so the message stays in the composer.
+    fn send_to(&mut self, id: &str, draft: Draft, cx: &mut Context<Self>) -> bool {
         match self.open.get(id) {
             Some(session) if session.is_working() => self.add_to_task(id, draft, cx),
             Some(_) => self.start_task(id, draft, cx),
-            None => {}
+            None => {
+                self.toast("The session is still loading", cx);
+                return false;
+            }
         }
+        true
     }
 
     /// "Try again" after a failed or stopped task: the AI goes on from the transcript, with no new message.
@@ -408,32 +446,13 @@ impl AppState {
             return;
         }
         session.start(&Draft::default(), Instant::now());
+        self.starting.insert(id.clone(), Vec::new());
         cx.notify();
         let started = self.bridge.run(cx, {
             let id = id.clone();
             move |backend| backend.retry(&id)
         });
-        cx.spawn(async move |app, cx| {
-            let mut events = match started.await {
-                Ok(events) => events,
-                Err(error) => {
-                    let _ = app.update(cx, |app, cx| {
-                        if let Some(session) = app.open.get_mut(&id) {
-                            session.undo_start();
-                        }
-                        app.toast(format!("{error:#}"), cx);
-                        cx.notify();
-                    });
-                    return;
-                }
-            };
-            while let Some(batch) = next_events(&mut events).await {
-                if app.update(cx, |app, cx| app.take_events(&id, batch, cx)).is_err() {
-                    return;
-                }
-            }
-        })
-        .detach();
+        self.follow_task(id, started, |app, error, cx| app.toast(format!("{error:#}"), cx), cx);
     }
 
     fn start_task(&mut self, id: &str, draft: Draft, cx: &mut Context<Self>) {
@@ -444,39 +463,59 @@ impl AppState {
         if let Some(listed) = self.sessions.iter_mut().find(|listed| listed.id == id) {
             listed.title = title;
         }
+        self.starting.insert(id.to_owned(), Vec::new());
         cx.notify();
 
         let started = self.bridge.run(cx, {
             let (id, prompt) = (id.to_owned(), draft.prompt());
             move |backend| backend.send(&id, prompt)
         });
-        let id = id.to_owned();
+        // Such as a file that is gone: nothing was sent, so the message goes back to the composer, to fix
+        // it, and the chat looks as before.
+        let (id, failed) = (id.to_owned(), id.to_owned());
+        let on_error = move |app: &mut Self, error: anyhow::Error, cx: &mut Context<Self>| {
+            let id = failed;
+            let Some(session) = app.open.get(&id) else { return };
+            let problem = format!("Not sent: {}", words::failure_reason(&format!("{error:#}")));
+            // A session made for this message only goes away again, and the message goes back to Home.
+            let back_to = match session.entries.is_empty() && session.waiting.is_empty() {
+                true => {
+                    app.forget_new_session(&id);
+                    None
+                }
+                false => Some(id),
+            };
+            cx.emit(AppEvent::NotSent(back_to, draft, problem));
+        };
+        self.follow_task(id, started, on_error, cx);
+    }
+
+    /// Waits for the backend to start a task, and then shows its events. If it did not start, what it
+    /// showed is taken out, and `on_error` says why.
+    fn follow_task(
+        &self,
+        id: String,
+        started: Task<Result<UnboundedReceiver<Event>>>,
+        on_error: impl FnOnce(&mut Self, anyhow::Error, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn(async move |app, cx| {
             let mut events = match started.await {
                 Ok(events) => events,
-                // Such as a file that is gone: nothing was sent, so the message goes back to the composer,
-                // to fix it, and the chat looks as before.
                 Err(error) => {
                     let _ = app.update(cx, |app, cx| {
-                        let Some(session) = app.open.get_mut(&id) else { return };
-                        session.undo_start();
-                        let problem = format!("Not sent: {}", words::failure_reason(&format!("{error:#}")));
-                        // A session made for this message only goes away again, and the message goes back
-                        // to Home.
-                        let back_to = match session.entries.is_empty() && session.waiting.is_empty() {
-                            true => {
-                                app.forget_new_session(&id);
-                                None
-                            }
-                            false => Some(id.clone()),
-                        };
-                        cx.emit(AppEvent::NotSent(back_to, draft, problem));
+                        app.has_started(&id, false, cx);
+                        app.undo_start(&id);
+                        on_error(app, error, cx);
                         app.after_task(&id, cx);
                         cx.notify();
                     });
                     return;
                 }
             };
+            if app.update(cx, |app, cx| app.has_started(&id, true, cx)).is_err() {
+                return;
+            }
             while let Some(batch) = next_events(&mut events).await {
                 if app.update(cx, |app, cx| app.take_events(&id, batch, cx)).is_err() {
                     return;
@@ -484,6 +523,36 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Takes out what a task that could not start showed, also its title in the list.
+    fn undo_start(&mut self, id: &str) {
+        let Some(session) = self.open.get_mut(id) else { return };
+        session.undo_start();
+        let title = session.info.title.clone();
+        if let Some(listed) = self.sessions.iter_mut().find(|listed| listed.id == id) {
+            listed.title = title;
+        }
+    }
+
+    /// The backend has answered the start of a task. The messages that waited for it go to the task now, or
+    /// wait for the next one if it did not start.
+    fn has_started(&mut self, id: &str, is_running: bool, cx: &mut Context<Self>) {
+        let held = self.starting.remove(id).unwrap_or_default();
+        for key in held {
+            let Some(session) = self.open.get_mut(id) else { return };
+            // Taken back meanwhile.
+            let Some(waiting) = session.waiting.iter_mut().find(|waiting| waiting.key == key) else {
+                continue;
+            };
+            match is_running {
+                true => {
+                    let draft = waiting.draft.clone();
+                    self.send_waiting(id, key, draft, cx);
+                }
+                false => waiting.is_pending = false,
+            }
+        }
     }
 
     /// Deletes a session that never got a message, and shows Home in its place.
@@ -495,6 +564,7 @@ impl AppState {
             self.current = None;
         }
         self.sessions.retain(|session| session.id != id);
+        self.changed_list();
         self.open.remove(id);
     }
 
@@ -505,7 +575,16 @@ impl AppState {
         let key = self.last_waiting;
         session.waiting.push(Waiting { key, id: None, is_pending: true, draft: draft.clone() });
         cx.notify();
+        // The backend would refuse it before its task is there.
+        if let Some(held) = self.starting.get_mut(id) {
+            held.push(key);
+            return;
+        }
+        self.send_waiting(id, key, draft, cx);
+    }
 
+    /// Gives a message that waits to the running task.
+    fn send_waiting(&mut self, id: &str, key: u64, draft: Draft, cx: &mut Context<Self>) {
         let added = self.bridge.run(cx, {
             let (id, prompt) = (id.to_owned(), draft.prompt());
             move |backend| (backend.add_to_task(&id, prompt), backend.is_working(&id))
@@ -600,6 +679,7 @@ impl AppState {
             Ok(details) => {
                 let id = details.info.id.clone();
                 self.sessions.insert(0, details.info.clone());
+                self.changed_list();
                 let attachments = self.attachments_of(&id);
                 self.open.insert(id.clone(), SessionState::new(details, attachments));
                 self.current = Some(id.clone());
@@ -635,7 +715,10 @@ impl AppState {
             let info = session.info.clone();
             match self.sessions.iter_mut().find(|listed| listed.id == *id) {
                 Some(listed) => *listed = info,
-                None => self.sessions.insert(0, info),
+                None => {
+                    self.sessions.insert(0, info);
+                    self.changed_list();
+                }
             }
         }
         for id in &changed {
@@ -668,9 +751,18 @@ impl AppState {
     /// The agent of a session started a subchat, or sent one a follow-up. Returns its id.
     fn start_subchat(&mut self, details: SessionDetails, text: &str) -> String {
         let id = details.info.id.clone();
+        let draft = Draft { text: text.into(), items: Vec::new() };
+        // A follow-up goes on in the subchat as it is open, with what it shows.
+        if let Some(session) = self.open.get_mut(&id) {
+            if !session.is_working() {
+                session.messages = details.messages;
+            }
+            session.start(&draft, Instant::now());
+            return id;
+        }
         let attachments = self.attachments_of(&id);
         let mut session = SessionState::new(details, attachments);
-        session.start(&Draft { text: text.into(), items: Vec::new() }, Instant::now());
+        session.start(&draft, Instant::now());
         self.open.insert(id.clone(), session);
         id
     }
@@ -688,10 +780,16 @@ impl AppState {
     /// Reads the list again, for the new dates and order.
     /// Off the window's thread: it reads a file for each session.
     fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
+        let generation = self.list_generation;
         let listed = self.bridge.run(cx, |backend| backend.list_sessions());
         cx.spawn(async move |app, cx| {
             if let Ok(sessions) = listed.await {
                 let _ = app.update(cx, |app, cx| {
+                    // A change to the list during the read, such as a rename or a delete, is newer than what
+                    // the read found, so read again.
+                    if app.list_generation != generation {
+                        return app.refresh_sessions(cx);
+                    }
                     app.sessions = sessions;
                     cx.notify();
                 });
@@ -700,7 +798,6 @@ impl AppState {
         .detach();
     }
 
-    /// Stops the task of the current session. Its last event then says so.
     /// Stops the running task and its background processes. Without a task it does nothing, so a stray Esc
     /// never ends a server the user started on purpose; each has its own Stop button.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
@@ -728,6 +825,24 @@ impl AppState {
     pub fn show_file(&mut self, name: String, cx: &mut Context<Self>) {
         self.open_side_panel(cx);
         cx.emit(AppEvent::ShowFile(name));
+    }
+
+    /// For a link in a reply: shows a file of the folder, at a line.
+    pub fn show_file_at(&mut self, path: PathBuf, line: Option<usize>, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::ShowFileAt(path, line));
+    }
+
+    /// For the ▶ of a shell block in a reply, after the user said yes.
+    pub fn run_in_terminal(&mut self, command: String, cx: &mut Context<Self>) {
+        self.open_side_panel(cx);
+        cx.emit(AppEvent::RunInTerminal(command));
+    }
+
+    /// The state of the window, for parts drawn where only `App` is at hand, such as a code block in a
+    /// reply. `None` before [`Self::start`].
+    pub fn global(cx: &App) -> Option<Entity<Self>> {
+        cx.try_global::<GlobalApp>().map(|app| app.0.clone())
     }
 
     fn open_side_panel(&mut self, cx: &mut Context<Self>) {
@@ -824,10 +939,16 @@ impl AppState {
 
     /// Shows a change the backend has saved, in the list and in the open session.
     fn edit_info(&mut self, id: &str, edit: impl Fn(&mut SessionInfo)) {
+        self.changed_list();
         self.sessions.iter_mut().filter(|session| session.id == id).for_each(&edit);
         if let Some(session) = self.open.get_mut(id) {
             edit(&mut session.info);
         }
+    }
+
+    /// Call after each change to `sessions`: a list that was read before it is older, and is read again.
+    fn changed_list(&mut self) {
+        self.list_generation += 1;
     }
 
     pub fn save_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
@@ -850,6 +971,29 @@ impl AppState {
         self.key_generation += 1;
         cx.notify();
         Ok(())
+    }
+
+    /// Shows the settings with the key field of this provider open.
+    pub fn fix_provider(&mut self, provider: Option<Provider>, cx: &mut Context<Self>) {
+        self.key_wanted = provider;
+        self.show(Route::Settings, cx);
+    }
+
+    /// Deletes the saved key of a provider. A key in its environment variable still works after that.
+    pub fn remove_key(&mut self, provider: Provider, cx: &mut Context<Self>) {
+        if let Err(error) = self.bridge.backend().delete_api_key(provider.key_model) {
+            return self.toast(format!("The key could not be removed: {error:#}"), cx);
+        }
+        self.rejected.remove(provider.id);
+        if let Some(connected) = self.connected.as_mut() {
+            connected.remove(provider.id);
+        }
+        self.key_generation += 1;
+        self.check_providers(cx);
+        match env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty()) {
+            true => self.toast_success(format!("Key removed. {} still has one.", provider.key_variable), cx),
+            false => self.toast_success("Key removed", cx),
+        }
     }
 
     /// Where settings and sessions are.
@@ -887,7 +1031,11 @@ impl AppState {
                 // A key saved or deleted during the check is newer than what the check read.
                 if app.key_generation == generation {
                     app.connected = Some(connected);
+                } else {
+                    // Such as keys given as environment variables, which only the check finds.
+                    app.check_providers(cx);
                 }
+                app.checks_done += 1;
                 let (address, models) = ollama.unzip();
                 app.ollama_models = models;
                 app.ollama_address = address.or(app.ollama_address.take());
@@ -918,7 +1066,14 @@ impl AppState {
     ) {
         self.next_toast += 1;
         let id = self.next_toast;
-        self.toasts.push(Toast { id, text, is_success, is_hovered: false, archived });
+        self.toasts.push(Toast {
+            id,
+            text,
+            is_success,
+            is_hovered: false,
+            archived,
+            archived_too: Vec::new(),
+        });
         cx.notify();
         cx.spawn(async move |app, cx| {
             loop {
@@ -942,8 +1097,9 @@ impl AppState {
     /// Brings back the session that this toast says is archived.
     pub fn undo_archive(&mut self, toast: usize, cx: &mut Context<Self>) {
         let Some(place) = self.toasts.iter().position(|shown| shown.id == toast) else { return };
-        if let Some(session) = self.toasts.remove(place).archived {
-            self.bring_back_session(&session, cx);
+        let toast = self.toasts.remove(place);
+        for session in toast.archived.iter().chain(&toast.archived_too) {
+            self.bring_back_session(session, cx);
         }
     }
 
@@ -954,13 +1110,15 @@ impl AppState {
     }
 }
 
-/// The session `step` places from the current one, in the order of the sidebar. From Home, the first.
+/// The session `step` places from the current one, in the order of the sidebar. From Home, the first going
+/// down, and the last going up.
 pub fn next_session<'a>(sessions: &'a [SessionInfo], current: Option<&str>, step: isize) -> Option<&'a str> {
     let groups = group_by_folder(sessions);
     let ids: Vec<&str> =
         groups.iter().flat_map(|group| &group.sessions).map(|session| session.id.as_str()).collect();
     let next = match ids.iter().position(|id| Some(*id) == current) {
         Some(place) => place.checked_add_signed(step)?,
+        None if step < 0 => ids.len().checked_sub(1)?,
         None => 0,
     };
     ids.get(next).copied()

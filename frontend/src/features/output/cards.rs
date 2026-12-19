@@ -53,7 +53,8 @@ impl OutputPane {
             Row::More { card, label } => self.part(card, cx).pb(px(4.0)).child(self.more(card, label, cx)),
             Row::Lines { card, place, lines: Chunk { text, marks } } => {
                 let marks = marks.into_iter().map(|(range, mark)| (range, mark_style(mark)));
-                let lines = chunk_text(("lines", card << 32 | place), text, marks, self.wraps);
+                let lines =
+                    chunk_text(("lines", (card as u64) << 32 | place as u64), text, marks, self.wraps);
                 self.part(card, cx).text_color(hex(terminal::QUIET)).child(lines)
             }
             Row::Cursor { card } => {
@@ -199,10 +200,17 @@ fn copy_button(
     cx: &Context<OutputPane>,
 ) -> impl IntoElement + use<> {
     let call = command.call_id.clone();
+    // Until the full output is loaded, the card has only a part of a long one.
+    let label = match command.cut() {
+        Some(_) => "Copy the command and the output shown",
+        None => "Copy the command and its output",
+    };
     let copy = cx.listener(move |pane: &mut OutputPane, _: &ClickEvent, _, cx| {
         cx.stop_propagation();
         let session = pane.app.read(cx).session();
-        let command = session.and_then(|session| session.commands().find(|one| one.call_id == call));
+        // The place, because some providers use a call id again.
+        let command =
+            session.and_then(|session| session.commands().nth(card)).filter(|one| one.call_id == call);
         if let Some(text) = command.map(card_text) {
             pane.copy(text, cx);
         }
@@ -223,7 +231,7 @@ fn copy_button(
         .cursor_pointer()
         .on_mouse_down(MouseButton::Left, take_press)
         .on_click(copy)
-        .tooltip(ui::tooltip("Copy the command and its output"))
+        .tooltip(ui::tooltip(label))
         .child(icon(IconName::Copy, 12.0, hex(terminal::QUIET)))
 }
 

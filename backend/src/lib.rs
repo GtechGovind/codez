@@ -9,6 +9,7 @@
 pub mod agent;
 pub mod attachments;
 mod backend;
+pub mod catalog;
 pub mod domain;
 mod files;
 pub mod keys;

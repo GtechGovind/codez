@@ -9,7 +9,7 @@ use codez_backend::{
     domain::{Attached, Attachment, Event, Message, Picture, Prompt},
 };
 use serde_json::Value;
-use support::{FakeAi, FakeReply, anthropic, test_keys};
+use support::{FakeAi, FakeReply, anthropic, error, test_keys};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -237,16 +237,19 @@ fn an_old_transcript_still_loads() {
 
 #[tokio::test]
 async fn try_again_goes_on_without_a_new_message() {
-    let replies = vec![anthropic("First.", &[]), anthropic("Again.", &[])];
+    let replies = vec![error(400, "bad request"), anthropic("Again.", &[])];
     let setup = Setup::new("retry", replies).await;
     let id = setup.new_session();
-    all_events(setup.backend.send(&id, "Fix the build").unwrap()).await;
+    let events = all_events(setup.backend.send(&id, "Fix the build").unwrap()).await;
+    assert!(matches!(events.last(), Some(Event::Failed { .. })), "{events:?}");
 
     let events = all_events(setup.backend.retry(&id).unwrap()).await;
-    assert!(matches!(events.last(), Some(Event::Done { .. })));
+    assert!(matches!(events.last(), Some(Event::Done { .. })), "{events:?}");
     let request = setup.last_request();
     assert_eq!(request.matches("Fix the build").count(), 1, "the message is not sent twice");
     assert!(!request.contains("Continue"));
+    let error = setup.backend.retry(&id).unwrap_err();
+    assert!(error.to_string().contains("already answered"), "nothing to go on with after the answer");
     let fresh = setup.new_session();
     assert!(setup.backend.retry(&fresh).is_err(), "nothing to try again");
 }

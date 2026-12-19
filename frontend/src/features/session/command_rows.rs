@@ -3,6 +3,7 @@
 
 use std::{
     ops::Range,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -16,7 +17,7 @@ use super::{
     words,
 };
 use crate::{
-    features::output::state::lines_text,
+    features::output::state::{lines_text, paths_of},
     theme::{
         TextStyles, colors, mix, motion,
         tokens::{CODE_FONT, scaled},
@@ -27,18 +28,37 @@ use crate::{
 /// How long a finished command shows its check.
 const CHECK_TIME: Duration = Duration::from_secs(1);
 
+/// The line of the command at this entry. It reads the command in the session, so that no frame copies it.
 pub fn command_row(
     page: &SessionPage,
     entry: usize,
-    command: &Command,
     window: &mut Window,
     cx: &mut Context<SessionPage>,
-) -> Div {
-    let line = hints::line(command);
-    // The Files tab has the file, if this command wrote one.
-    let file = deed(command).filter(|words| hints::Deed::of(words).is_file());
-    let file = file.and_then(|words| words.what.last().cloned());
+) -> Option<Div> {
+    let (parts, look, file) = {
+        let session = page.app.read(cx).session()?;
+        let Entry::Command(command) = session.entries.get(entry)? else { return None };
+        command_parts(page, entry, command, &session.info.folder, window, cx)
+    };
     let open = cx.listener(move |page, _, _, cx| page.show_commands(entry..entry + 1, file.clone(), cx));
+    Some(row(command_line(("command", entry), parts, look, window, cx).on_click(open)))
+}
+
+/// What the line of a command shows, and the file that it wrote.
+fn command_parts(
+    page: &SessionPage,
+    entry: usize,
+    command: &Command,
+    folder: &Path,
+    window: &Window,
+    cx: &App,
+) -> (Parts, Look, Option<String>) {
+    let line = hints::line(command);
+    // The Files tab has the file, if this command wrote one. It finds it by its full path, because after
+    // a `cd` two files can have the same name.
+    let file = deed(command)
+        .filter(|words| hints::Deed::of(words).is_file())
+        .and_then(|words| paths_of(folder, &words).pop().map(|path| path.display().to_string()));
     let glow = glow(command, window, cx);
     let (lead, failed, end) = match &command.result {
         None => {
@@ -52,32 +72,33 @@ pub fn command_row(
     let is_timed_out = matches!(command.result, Some(CommandResult::TimedOut { .. }));
     let look =
         Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry, cx), is_timed_out };
-    let parts = Parts { lead, title: line.title, hint: line.hint, failed, end };
-    row(command_line(("command", entry), parts, look, window, cx).on_click(open))
+    (Parts { lead, title: line.title, hint: line.hint, failed, end }, look, file)
 }
 
 /// Several finished commands in a row.
 pub fn group_row(
     page: &SessionPage,
     range: Range<usize>,
-    entries: &[Entry],
     window: &mut Window,
     cx: &mut Context<SessionPage>,
-) -> Div {
-    let commands: Vec<&Command> = entries
-        .iter()
-        .filter_map(|entry| match entry {
-            Entry::Command(command) => Some(command),
-            _ => None,
-        })
-        .collect();
-    let Line { icon: name, title, hint, .. } = hints::group_line(&commands);
-    let lead = icon(name, 14.0, colors(cx).secondary).into_any_element();
-    let parts = Parts { lead, title, hint, failed: words::failed_count(&commands), end: None };
+) -> Option<Div> {
+    let parts = {
+        let entries = page.app.read(cx).session()?.entries.get(range.clone())?;
+        let commands: Vec<&Command> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                Entry::Command(command) => Some(command),
+                _ => None,
+            })
+            .collect();
+        let Line { icon: name, title, hint, .. } = hints::group_line(&commands);
+        let lead = icon(name, 14.0, colors(cx).secondary).into_any_element();
+        Parts { lead, title, hint, failed: words::failed_count(&commands), end: None }
+    };
     let look = Look { is_shown: page.is_shown(range.start, cx), ..Look::default() };
     let id = ("commands", range.start);
     let open = cx.listener(move |page, _, _, cx| page.show_commands(range.clone(), None, cx));
-    row(command_line(id, parts, look, window, cx).on_click(open))
+    Some(row(command_line(id, parts, look, window, cx).on_click(open)))
 }
 
 fn row(line: impl IntoElement) -> Div {

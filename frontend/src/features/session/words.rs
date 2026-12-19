@@ -4,9 +4,6 @@ use serde_json::Value;
 
 use super::state::{Command, CommandResult, Failure};
 
-/// The message that goes on with a task after it was stopped or failed.
-pub const CONTINUE: &str = "Continue";
-
 /// A running timer: `0:41`, `1:02:03`.
 pub fn clock(seconds: f64) -> String {
     let seconds = seconds as u64;
@@ -97,9 +94,10 @@ pub fn done_summary(seconds: f64, command_count: usize, cost_usd: Option<f64>) -
     parts.join(" · ")
 }
 
+/// Not "you stopped it": a task can also be stopped from outside, for example when the app quits.
 pub fn stopped_line(seconds: f64, ended_a_command: bool) -> String {
     let command = if ended_a_command { " The running command was ended." } else { "" };
-    format!("You stopped it at {}.{command}", clock(seconds))
+    format!("Stopped after {}.{command}", clock(seconds))
 }
 
 /// `provider` is `None` if we do not know which one it was.

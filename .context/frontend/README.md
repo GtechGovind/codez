@@ -28,6 +28,10 @@ The window for Codez, built with GPUI. The backend stories live in [../backend](
 | F13 | [Handle problems clearly](stories/F13-handle-problems.md) | Done |
 | F14 | [Feel smooth](stories/F14-feel-smooth.md) | Done, manual checks left |
 | F15 | [Manage my sessions](stories/F15-manage-sessions.md) | Done |
+| F16 | [Select many sessions](stories/F16-select-many-sessions.md) | In progress |
+| F17 | [See subchats under their chat](stories/F17-see-subchats-under-their-chat.md) | Done, uncommitted; archive and rename left |
+| F18 | [Scroll a long chat smoothly](stories/F18-scroll-a-long-chat.md) | Root cause found, fix pending |
+| F19 | [Remove an API key](stories/F19-remove-an-api-key.md) | In progress |
 
 ## Rules for every story
 

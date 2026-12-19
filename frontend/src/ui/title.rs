@@ -1,6 +1,6 @@
 use gpui_kit::{
-    App, FontWeight, IntoElement, Pixels, SharedString, TextRun, Window, canvas, font, point, prelude::*, px,
-    size,
+    App, FontWeight, IntoElement, Pixels, ShapedLine, SharedString, TextRun, Window, canvas, font, point,
+    prelude::*, px, size,
 };
 
 use crate::theme::{
@@ -45,16 +45,15 @@ impl RenderOnce for Title {
             underline: None,
             strikethrough: None,
         };
-        let letters = self.text.chars().count() as f32;
         let mut line =
             window.text_system().shape_line(self.text.clone(), font_size, std::slice::from_ref(&run), None);
-        let width = line.width + font_size * self.spacing * letters;
+        let width = line.width + font_size * self.spacing * glyphs(&line);
         if let Some(widest) = self.widest.filter(|widest| width > *widest && *widest > px(0.0)) {
             font_size *= widest / width;
             line = window.text_system().shape_line(self.text.clone(), font_size, &[run], None);
         }
         let spacing = font_size * self.spacing;
-        let room = size((line.width + spacing * letters).max(px(0.0)), (font_size * 1.21).ceil());
+        let room = size((line.width + spacing * glyphs(&line)).max(px(0.0)), (font_size * 1.21).ceil());
         canvas(
             |_, _, _| {},
             move |bounds, (), window, _| {
@@ -74,4 +73,10 @@ impl RenderOnce for Title {
         .w(room.width)
         .h(room.height)
     }
+}
+
+/// How many glyphs are placed, each with its own spacing. Fewer than the letters where some are joined,
+/// such as "fi".
+fn glyphs(line: &ShapedLine) -> f32 {
+    line.runs.iter().map(|run| run.glyphs.len()).sum::<usize>() as f32
 }

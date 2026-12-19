@@ -7,20 +7,19 @@ use std::{
 
 use codez_backend::{attachments::MAX_PICTURES, domain::Attachment};
 use gpui_kit::{
-    AnchoredPositionMode, App, ClipboardEntry, ClipboardItem, Context, Div, Entity, ExternalPaths,
-    FontWeight, KeyDownEvent, ObjectFit, PathPromptOptions, PromptLevel, Stateful, Window, anchored, black,
-    deferred, div, img, point, prelude::*, px, relative,
+    App, ClipboardEntry, ClipboardItem, Context, Div, Entity, ExternalPaths, FontWeight, PathPromptOptions,
+    PromptLevel, Stateful, Window, deferred, div, prelude::*, px, relative,
 };
 
 use super::{
-    attachments::{Item, ItemState, Kind, LONG_PASTE, WARN_SHARE, find_files, link_in, mention_at},
+    attachments::{Draft, Item, ItemState, Kind, LONG_PASTE, WARN_SHARE, find_files, link_in, mention_at},
     composer::{Composer, Mention},
     context::state::tokens_text,
     recall::Arrow,
-    tiles::{chip, kind_icon, picture_tile},
+    tiles::{ZoomableTile, chip, kind_icon},
 };
 use crate::{
-    actions::{Run, UserAction},
+    app::AppState,
     models,
     theme::{TextStyles, colors, radius, tokens::scaled},
     ui::{self, IconName, icon},
@@ -101,8 +100,12 @@ impl Composer {
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.app.read(cx).folder().map(Path::to_path_buf);
         for path in paths {
-            // The same file twice would only cost twice.
-            if self.items.iter().any(|item| item.file() == Some(path.as_path())) {
+            // The same file twice would only cost twice. Pictures and files that still load count too.
+            let is_added = self
+                .items
+                .iter()
+                .any(|item| item.file() == Some(path.as_path()) || self.sources.get(&item.id) == Some(&path));
+            if is_added {
                 continue;
             }
             let name = path
@@ -110,6 +113,7 @@ impl Composer {
                 .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
             let kind = if is_picture_name(&path) { Kind::Picture } else { Kind::File };
             let Some(id) = self.add_item(Item::loading(kind, name.clone()), cx) else { continue };
+            self.sources.insert(id, path.clone());
             let opened = self.app.read(cx).bridge().run(cx, {
                 let path = path.clone();
                 move |backend| {
@@ -153,7 +157,7 @@ impl Composer {
                     // Said now, not when the message is sent.
                     let model = composer.app.read(cx).model().to_owned();
                     let checked = match item.kind == Kind::Pdf && !models::reads_pdf(&model) {
-                        true => Err(Some(format!("{} cannot read PDFs. Switch the model to send {name}.", models::label(&model)))),
+                        true => Err(Some(no_pdf(&model, &name))),
                         false => Ok(item),
                     };
                     composer.finish_item(id, checked, cx);
@@ -161,6 +165,14 @@ impl Composer {
             })
             .detach();
         }
+    }
+
+    /// Why the draft cannot go to the model as it is now: a PDF that was added with another model, which
+    /// reads PDFs, and the model was changed since.
+    pub(super) fn pdf_problem(&self, draft: &Draft, cx: &App) -> Option<String> {
+        let model = self.app.read(cx).model();
+        let pdf = draft.items.iter().find(|item| item.kind == Kind::Pdf)?;
+        (!models::reads_pdf(model)).then(|| no_pdf(model, &pdf.label))
     }
 
     /// The system's file picker, for files and folders.
@@ -204,19 +216,30 @@ impl Composer {
             }
         };
         let Some(index) = items.iter().position(|item| item.id == id) else { return };
+        let source = self.sources.get(&id);
+        let is_twice = |item: &Item, other: &Item| {
+            (item.file().is_some() && other.file() == item.file())
+                || (other.id != id && source.is_some() && self.sources.get(&other.id) == source)
+        };
         let mut problem = None;
         match checked {
-            Ok(item) if item.file().is_some() && items.iter().any(|other| other.file() == item.file()) => {
+            Ok(item) if items.iter().any(|other| is_twice(&item, other)) => {
                 items.remove(index);
+                self.sources.remove(&id);
             }
             Ok(item) => items[index] = Item { id, ..item },
             Err(error) => {
                 items.remove(index);
+                self.sources.remove(&id);
                 problem = error;
             }
         }
-        if is_here {
-            self.zoomed = None;
+        if !is_here {
+            // The item is in the draft of another session, so its problem cannot wait in the box.
+            if let Some(problem) = problem {
+                self.app.update(cx, |app, cx| app.toast(problem, cx));
+            }
+        } else {
             // Several files dropped at once can each have a reason; all show, up to a few.
             if let Some(problem) = problem {
                 self.problem = Some(match self.problem.take() {
@@ -244,18 +267,17 @@ impl Composer {
         cx.notify();
     }
 
-    fn remove_item(&mut self, index: usize, cx: &mut Context<Self>) {
-        if index < self.items.len() {
-            self.items.remove(index);
-        }
-        self.zoomed = None;
+    fn remove_item(&mut self, id: u64, cx: &mut Context<Self>) {
+        self.items.retain(|item| item.id != id);
+        self.sources.remove(&id);
         self.problem = None;
         cx.notify();
     }
 
     /// A pasted text chip becomes plain text again, where the cursor is.
-    fn unfold_paste(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(text) = self.items.get(index).and_then(Item::pasted_text).map(str::to_owned) else { return };
+    fn unfold_paste(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(index) = self.items.iter().position(|item| item.id == id) else { return };
+        let Some(text) = self.items[index].pasted_text().map(str::to_owned) else { return };
         self.items.remove(index);
         self.input.update(cx, |input, cx| input.insert(text, window, cx));
         cx.notify();
@@ -302,18 +324,39 @@ impl Composer {
         };
         // Each new `@` reads the folder again, so files made since show up.
         let is_new = self.mention.as_ref().is_none_or(|mention| mention.start != start);
-        self.mention = Some(Mention { start, query: query.to_owned(), selected });
+        self.mention = Some(Mention { start, query: query.to_owned(), selected, matches: Vec::new() });
         if is_new {
             self.load_project_files(cx);
+        }
+        self.find_mention_matches();
+    }
+
+    /// Closes the list of files when the cursor left its `@` word without a change of the text, such as
+    /// with an arrow key, Home or a click.
+    pub(super) fn drop_moved_mention(&mut self, cx: &App) {
+        let Some(mention) = &self.mention else { return };
+        let input = self.input.read(cx);
+        let text = input.value();
+        let is_same = mention_at(&text, input.cursor())
+            .is_some_and(|(start, query)| start == mention.start && query == mention.query);
+        if !is_same {
+            self.mention = None;
         }
     }
 
     /// Until the new list is read, the last one of the same folder is shown.
     fn load_project_files(&mut self, cx: &mut Context<Self>) {
-        let Some(folder) = self.app.read(cx).folder().map(Path::to_path_buf) else { return };
+        self.files_asked += 1;
+        let asked = self.files_asked;
+        let Some(folder) = self.app.read(cx).folder().map(Path::to_path_buf) else {
+            self.project_files = None;
+            self.files_loading = false;
+            return;
+        };
         if self.project_files.as_ref().is_none_or(|(loaded, _)| *loaded != folder) {
             self.project_files = Some((folder.clone(), Arc::default()));
         }
+        self.files_loading = true;
         let listed = self.app.read(cx).bridge().run(cx, {
             let folder = folder.clone();
             move |backend| backend.project_files(&folder)
@@ -321,20 +364,33 @@ impl Composer {
         cx.spawn(async move |composer, cx| {
             let files = listed.await;
             let _ = composer.update(cx, |composer, cx| {
-                if composer.project_files.as_ref().is_some_and(|(loaded, _)| *loaded == folder) {
-                    composer.project_files = Some((folder, Arc::new(files)));
-                    cx.notify();
+                // A newer list was asked for since.
+                if composer.files_asked != asked {
+                    return;
                 }
+                composer.project_files = Some((folder, Arc::new(files)));
+                composer.files_loading = false;
+                composer.find_mention_matches();
+                cx.notify();
             });
         })
         .detach();
     }
 
-    pub(super) fn mention_matches(&self) -> Vec<String> {
-        let (Some(mention), Some((_, files))) = (&self.mention, &self.project_files) else {
-            return Vec::new();
+    /// Finds the files that fit the `@` word again, and keeps the selected one inside the list.
+    fn find_mention_matches(&mut self) {
+        let Some(mention) = &mut self.mention else { return };
+        mention.matches = match &self.project_files {
+            Some((_, files)) => {
+                find_files(files, &mention.query, MENTION_ROWS).into_iter().map(str::to_owned).collect()
+            }
+            None => Vec::new(),
         };
-        find_files(files, &mention.query, MENTION_ROWS).into_iter().map(str::to_owned).collect()
+        mention.selected = mention.selected.min(mention.matches.len().saturating_sub(1));
+    }
+
+    pub(super) fn mention_matches(&self) -> &[String] {
+        self.mention.as_ref().map_or(&[], |mention| &mention.matches)
     }
 
     pub(super) fn move_mention(&mut self, arrow: Arrow, cx: &mut Context<Self>) {
@@ -350,11 +406,12 @@ impl Composer {
         cx.notify();
     }
 
-    /// Takes the `@` word out of the text and adds the file as a chip. `None` picks the selected one.
+    /// Adds the file of the `@` word as a chip. The word stays in the sentence, completed to the file's
+    /// name, and the cursor goes behind it. `None` picks the selected one.
     pub(super) fn pick_mention(&mut self, file: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
-        let matches = self.mention_matches();
         let Some(mention) = self.mention.take() else { return };
-        let Some(file) = file.or_else(|| matches.get(mention.selected).cloned()) else {
+        let selected = mention.matches.get(mention.selected).or(mention.matches.first());
+        let Some(file) = file.or_else(|| selected.cloned()) else {
             cx.notify();
             return;
         };
@@ -362,7 +419,7 @@ impl Composer {
         let path = folder.join(file.trim_end_matches('/'));
         // The name stays in the sentence, and the cursor goes behind it and a space.
         let mut end = mention.start + 1 + mention.query.len();
-        if self.input.read(cx).value()[end..].starts_with(' ') {
+        if self.input.read(cx).value().get(end..).is_some_and(|rest| rest.starts_with(' ')) {
             end += 1;
         }
         self.input.update(cx, |input, cx| {
@@ -382,9 +439,11 @@ impl Composer {
         }
         let colors = colors(cx).clone();
         let tiles = self.items.iter().enumerate().map(|(index, item)| {
+            // By id, because the items can change before the click.
+            let id = item.id;
             let remove = cx.listener(move |composer, _, _, cx| {
                 cx.stop_propagation();
-                composer.remove_item(index, cx);
+                composer.remove_item(id, cx);
             });
             let close = div()
                 .id(("remove", index))
@@ -399,22 +458,10 @@ impl Composer {
                 .on_click(remove)
                 .child(icon(IconName::Close, 11.0, colors.secondary));
             match &item.picture {
-                Some((picture, _)) => {
-                    let zoom = cx.listener(move |composer, _, window, cx| {
-                        composer.zoomed = Some(index);
-                        composer.zoom_focus.focus(window, cx);
-                        cx.notify();
-                    });
+                Some((picture, size)) => {
                     let close = close.absolute().top(px(3.0)).right(px(3.0)).bg(colors.card).shadow_sm();
-                    let is_zoomed = self.zoomed.is_some();
-                    picture_tile(("tile", index), picture.clone().into(), cx)
-                        .cursor_pointer()
-                        // Not over the large picture.
-                        .when(!is_zoomed, |tile| {
-                            tile.tooltip(ui::tooltip(format!("Picture, {}", item.label)))
-                        })
-                        .on_click(zoom)
-                        .child(close)
+                    let label = format!("Picture, {}", item.label);
+                    ZoomableTile::new(("tile", index), picture.clone(), *size, label, close)
                         .into_any_element()
                 }
                 None => {
@@ -429,7 +476,7 @@ impl Composer {
                         ItemState::Failed(error) => chip.tooltip(ui::tooltip(error.clone())),
                         _ if item.kind == Kind::Paste => {
                             let unfold = cx.listener(move |composer, _, window, cx| {
-                                composer.unfold_paste(index, window, cx)
+                                composer.unfold_paste(id, window, cx)
                             });
                             chip.cursor_pointer().tooltip(ui::tooltip("Show as text")).on_click(unfold)
                         }
@@ -492,9 +539,8 @@ impl Composer {
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let mention = self.mention.as_ref()?;
-        let matches = self.mention_matches();
+        let matches = self.mention_matches().to_vec();
         let colors = colors(cx).clone();
-        let is_loading = self.project_files.as_ref().is_none_or(|(_, files)| files.is_empty());
         let rows = matches.into_iter().enumerate().map(|(index, file)| {
             let is_selected = index == mention.selected;
             let kind = if file.ends_with('/') { Kind::Folder } else { Kind::File };
@@ -520,7 +566,11 @@ impl Composer {
         });
         let rows: Vec<_> = rows.collect();
         let empty = rows.is_empty().then(|| {
-            let text = if is_loading { "Reading the folder…" } else { "No file fits" };
+            let text = match (self.files_loading, &self.project_files) {
+                (true, _) => "Reading the folder…",
+                (false, None) => "No folder is open",
+                (false, Some(_)) => "No file fits",
+            };
             div().px(px(10.0)).py(px(6.0)).text_caption().text_color(colors.secondary).child(text)
         });
         let card = div()
@@ -545,74 +595,7 @@ impl Composer {
         Some(deferred(place).with_priority(1))
     }
 
-    /// The picture that was clicked, over the whole window. A click or Esc closes it.
-    pub(super) fn zoom(
-        &self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement + use<>> {
-        let (picture, _) = self.items.get(self.zoomed?)?.picture.clone()?;
-        let size = window.viewport_size();
-        let close = cx.listener(|composer, _, window, cx| composer.close_zoom(window, cx));
-        // Esc is the Stop shortcut. Here it only closes the picture; other shortcuts still work.
-        let escape = cx.listener(|composer, action: &Run, window, cx| match action.0 {
-            UserAction::Stop => composer.close_zoom(window, cx),
-            _ => cx.propagate(),
-        });
-        let enter = cx.listener(|composer, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "enter" || event.keystroke.key == "space" {
-                cx.stop_propagation();
-                composer.close_zoom(window, cx);
-            }
-        });
-        let picture = img(picture)
-            .max_w(size.width * 0.9)
-            .max_h(size.height * 0.9)
-            .rounded(px(12.0))
-            .object_fit(ObjectFit::Contain);
-        let close_button = div()
-            .id("close-zoom")
-            .absolute()
-            .top(px(16.0))
-            .right(px(16.0))
-            .flex()
-            .items_center()
-            .justify_center()
-            .size(px(32.0))
-            .rounded_full()
-            .bg(black().opacity(0.5))
-            .cursor_pointer()
-            .hover(|button| button.bg(black().opacity(0.7)))
-            .tooltip(ui::tooltip("Close (Esc)"))
-            .on_click(cx.listener(|composer, _, window, cx| composer.close_zoom(window, cx)))
-            .child(ui::fixed_icon(IconName::Close, 16.0, gpui_kit::white()));
-        let scrim = div()
-            .id("zoom")
-            .track_focus(&self.zoom_focus)
-            .size_full()
-            .w(size.width)
-            .h(size.height)
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(black().opacity(0.7))
-            .occlude()
-            .on_click(close)
-            .on_action(escape)
-            .on_key_down(enter)
-            .child(picture)
-            .child(close_button);
-        let place = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
-        Some(deferred(place.child(scrim)).with_priority(2))
-    }
-
-    pub(super) fn close_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.zoomed = None;
-        self.input.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
-    }
-
-    /// Messages sent while the task runs. A click puts one back into the box, × takes it back.
+    /// Messages sent while the task runs. A click puts one back into the box, × throws it away.
     pub(super) fn waiting_rows(&self, cx: &mut Context<Self>) -> Option<Div> {
         let session = self.app.read(cx).session()?;
         if session.waiting.is_empty() {
@@ -622,15 +605,18 @@ impl Composer {
         let rows = session.waiting.iter().map(|waiting| {
             let key = waiting.key;
             let edit = cx.listener(move |composer, _, window, cx| {
-                let Some(draft) = composer.app.update(cx, |app, _| app.take_back(key)) else { return };
-                let mut current = composer.draft(cx);
-                current.append(draft);
-                composer.set_waiting_draft(current, window, cx);
+                let draft =
+                    composer.app.update(cx, |app, cx| app.take_back(key).or_else(|| too_late(app, cx)));
+                if let Some(draft) = draft {
+                    composer.give_back(draft, window, cx);
+                }
             });
             let remove = cx.listener(move |composer, _, _, cx| {
                 cx.stop_propagation();
                 composer.app.update(cx, |app, cx| {
-                    app.take_back(key);
+                    if app.take_back(key).is_none() {
+                        too_late(app, cx);
+                    }
                     cx.notify();
                 });
             });
@@ -661,7 +647,7 @@ impl Composer {
                 .rounded_full()
                 .cursor_pointer()
                 .hover(|close| close.bg(colors.line))
-                .tooltip(ui::tooltip("Take back"))
+                .tooltip(ui::tooltip("Don't send"))
                 .on_click(remove)
                 .child(icon(IconName::Close, 12.0, colors.secondary));
             div()
@@ -699,17 +685,6 @@ impl Composer {
         Some(div().pb(px(8.0)).child(list))
     }
 
-    fn set_waiting_draft(
-        &mut self,
-        draft: super::attachments::Draft,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.items = draft.items;
-        self.set_text(&draft.text, window, cx);
-        cx.notify();
-    }
-
     /// On Home there is no line under the box, so what went wrong shows here.
     pub(super) fn home_problem(&self, cx: &App) -> Option<Div> {
         let problem = self.problem.clone()?;
@@ -733,6 +708,19 @@ impl Composer {
             .on_click(cx.listener(|composer, _, window, cx| composer.browse(window, cx)))
             .child(icon(IconName::Paperclip, 16.0, colors.secondary))
     }
+}
+
+/// Adds `other` behind `draft`, but no more pictures than fit in one message: the first ones stay. True if
+/// some were left out.
+pub(super) fn append_within(draft: &mut Draft, other: Draft) -> bool {
+    draft.append(other);
+    let before = draft.items.len();
+    let mut pictures = 0;
+    draft.items.retain(|item| {
+        pictures += usize::from(item.kind == Kind::Picture);
+        item.kind != Kind::Picture || pictures <= MAX_PICTURES
+    });
+    draft.items.len() < before
 }
 
 fn is_picture_name(path: &Path) -> bool {
@@ -775,4 +763,34 @@ pub fn drop_zone(composer: &Entity<Composer>, cx: &App) -> Option<Stateful<Div>>
         })
         .child(label);
     Some(zone)
+}
+
+/// The problem of a PDF that the model cannot read.
+fn no_pdf(model: &str, name: &str) -> String {
+    format!("{} cannot read PDFs. Switch the model to send {name}.", models::label(model))
+}
+
+/// Says that a waiting message cannot be changed any more, because the AI has read it. Always `None`.
+fn too_late(app: &mut AppState, cx: &mut Context<AppState>) -> Option<Draft> {
+    app.toast("The AI has read it already.", cx);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_draft_given_back_keeps_the_most_pictures() {
+        let pictures = |count| Draft {
+            text: String::new(),
+            items: (0..count).map(|_| Item::loading(Kind::Picture, "Picture")).collect(),
+        };
+        let mut draft = pictures(MAX_PICTURES - 1);
+        draft.items.push(Item::loading(Kind::File, "notes.md"));
+        assert!(!append_within(&mut draft, pictures(1)));
+        assert!(append_within(&mut draft, pictures(2)));
+        assert_eq!(draft.items.iter().filter(|item| item.kind == Kind::Picture).count(), MAX_PICTURES);
+        assert_eq!(draft.items.len(), MAX_PICTURES + 1, "the file stays");
+    }
 }

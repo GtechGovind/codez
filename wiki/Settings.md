@@ -5,7 +5,7 @@ Open the settings with <kbd>⌘</kbd> <kbd>,</kbd> (<kbd>Ctrl</kbd> <kbd>,</kbd>
 ## Providers and keys
 
 Add, replace or remove the API key of each provider, add another provider such as Groq, xAI, DeepSeek or
-OpenRouter, and see the models Ollama is running.
+OpenRouter, and see whether Ollama is running and how many models it has.
 
 ## Models and prices
 
@@ -21,7 +21,7 @@ OpenRouter, and see the models Ollama is running.
 |---|---|---|
 | Shell | The `bash` program. Found by itself if empty | |
 | Stop a command after | For commands where the model sets no time limit | 120 s |
-| Output the AI sees per command | The rest stays in a file | 40,000 bytes |
+| Output the AI sees per command | The rest stays in a file | 16 KB |
 
 ## Appearance
 

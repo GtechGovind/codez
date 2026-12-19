@@ -28,5 +28,13 @@ else
     to=${CODEZ_INSTALL_DIR:-$HOME/.local}
     mkdir -p "$to"
     tar --extract --gzip --file "$work/$file" --strip-components 1 --directory "$to"
+    # The menu finds launchers and icons only in its own folder, and $to/bin may not be in PATH until the
+    # next login: so the launcher gets the full path.
+    apps=${XDG_DATA_HOME:-$HOME/.local/share}
+    icon=icons/hicolor/512x512/apps/codez.png
+    mkdir -p "$apps/applications" "$(dirname "$apps/$icon")"
+    [ "$to/share" -ef "$apps" ] || cp "$to/share/$icon" "$apps/$icon"
+    sed "s|^Exec=.*|Exec=\"$to/bin/codez\"|" "$to/share/applications/codez.desktop" > "$work/codez.desktop"
+    install -m 644 "$work/codez.desktop" "$apps/applications/codez.desktop"
     echo "Codez is in $to/bin. Start it from your apps, or with: $to/bin/codez"
 fi

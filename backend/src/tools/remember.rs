@@ -7,7 +7,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::ToolSpec;
-use crate::project::{BUSY, PROJECT_NOTE, Project};
+use crate::project::{BUSY, PROJECT_KEY, Project};
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
@@ -41,7 +41,7 @@ pub async fn call(project: &Arc<Project>, input: &Value) -> Result<String> {
     let done = tokio::task::spawn_blocking(move || project.remember(&input.folder, &input.summary)).await??;
     Ok(match done {
         Some(folder) => {
-            let shown = if folder == PROJECT_NOTE { "the project".to_owned() } else { format!("{folder}/") };
+            let shown = if folder == PROJECT_KEY { "the project".to_owned() } else { format!("{folder}/") };
             format!("Kept for {shown}. New sessions will see it in the project map.")
         }
         None => BUSY.into(),

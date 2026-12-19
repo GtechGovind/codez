@@ -85,6 +85,10 @@ fn ends(events: &[Event]) -> (Option<&Event>, Vec<&Event>) {
 
 /// The parent starts one subchat, waits for it, and answers.
 async fn one_subchat(name: &str) -> (Setup, String, Vec<Event>) {
+    one_subchat_answering(name, "Wrote the README.").await
+}
+
+async fn one_subchat_answering(name: &str, answer: &str) -> (Setup, String, Vec<Event>) {
     let parent = vec![
         anthropic_calls(
             "",
@@ -93,7 +97,7 @@ async fn one_subchat(name: &str) -> (Setup, String, Vec<Event>) {
         anthropic_calls("", &[agent(json!({ "action": "wait" }))]),
         anthropic("All done.", &[]),
     ];
-    let setup = Setup::new(name, parent, vec![anthropic("Wrote the README.", &[])]).await;
+    let setup = Setup::new(name, parent, vec![anthropic(answer, &[])]).await;
     let id = setup.new_session();
     let events = all_events(setup.backend.send(&id, "Document it").unwrap()).await;
     (setup, id, events)
@@ -121,6 +125,19 @@ async fn a_subchat_works_and_reports_back() {
 }
 
 #[tokio::test]
+async fn a_long_answer_reaches_the_parent_cut_with_the_place_of_the_rest() {
+    let answer = format!("Wrote the README.\n{}", "Details. ".repeat(1000));
+    let (setup, id, _) = one_subchat_answering("long-answer", &answer).await;
+
+    let report = &setup.outputs(&id)[1];
+    assert!(report.contains("Wrote the README.") && report.len() < 4500, "{report}");
+    let place = report.split("last message of ").nth(1).unwrap();
+    let transcript = &place[..place.find("transcript.json").unwrap() + "transcript.json".len()];
+    let saved = std::fs::read_to_string(transcript).expect(transcript);
+    assert!(saved.contains(&"Details. ".repeat(999)), "the transcript has all of the answer");
+}
+
+#[tokio::test]
 async fn only_the_parent_manages() {
     let (setup, ..) = one_subchat("only-parent").await;
     let tools = |request: &Value| -> Vec<String> {
@@ -129,7 +146,8 @@ async fn only_the_parent_manages() {
     };
     let parent = &setup.requests(PARENT)[0];
     assert_eq!(tools(parent), ["bash", "search", "remember", "process", "agent"]);
-    assert!(parent["system"].to_string().contains("Give every file to one agent only"));
+    let agent = parent["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "agent").unwrap();
+    assert!(agent.to_string().contains("Give every file to one subchat only"), "{agent}");
 
     let subchat = &setup.requests(SUBCHAT)[0];
     assert_eq!(tools(subchat), ["bash", "search", "remember", "process"]);

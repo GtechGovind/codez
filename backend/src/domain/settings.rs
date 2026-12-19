@@ -28,20 +28,76 @@ impl Default for Settings {
             endpoint: None,
             bash_path: None,
             command_timeout_s: 120,
-            output_limit: 40_000,
+            output_limit: 16_000,
         }
     }
 }
 
 impl Settings {
     pub fn check(&self) -> Result<()> {
-        ensure!(!self.model.trim().is_empty(), "choose a model");
+        ensure!(is_model(&self.model), "choose a model");
         ensure!(self.command_timeout_s > 0, "the command timeout must be at least 1 second");
         ensure!(self.output_limit > 0, "the output limit must be at least 1 byte");
         if let Some(endpoint) = &self.endpoint {
-            let is_web_address = endpoint.starts_with("http://") || endpoint.starts_with("https://");
-            ensure!(is_web_address, "the endpoint must start with http:// or https://");
+            ensure!(is_web_address(endpoint), "the endpoint must start with http:// or https://");
         }
         Ok(())
+    }
+
+    /// The same settings, with the default for each value that [`Settings::check`] refuses, such as one
+    /// written by hand in the file. A wrong endpoint is kept: without it, the requests and the key would go
+    /// to the provider's public address instead of the user's own server. A task refuses it with
+    /// [`Settings::check`], and Settings shows it so that it can be fixed.
+    pub fn or_defaults(self) -> Self {
+        let default = Self::default();
+        Self {
+            model: if is_model(&self.model) { self.model } else { default.model },
+            endpoint: self.endpoint,
+            bash_path: self.bash_path,
+            command_timeout_s: match self.command_timeout_s {
+                0 => default.command_timeout_s,
+                seconds => seconds,
+            },
+            output_limit: match self.output_limit {
+                0 => default.output_limit,
+                bytes => bytes,
+            },
+        }
+    }
+}
+
+fn is_model(model: &str) -> bool {
+    !model.trim().is_empty()
+}
+
+fn is_web_address(endpoint: &str) -> bool {
+    endpoint.starts_with("http://") || endpoint.starts_with("https://")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn values_that_are_refused_get_their_default() {
+        let wrong = Settings {
+            model: " ".into(),
+            endpoint: None,
+            bash_path: None,
+            command_timeout_s: 0,
+            output_limit: 0,
+        };
+        assert_eq!(wrong.or_defaults(), Settings::default());
+        let good =
+            Settings { command_timeout_s: 5, endpoint: Some("http://a/v1".into()), ..Settings::default() };
+        assert_eq!(good.clone().or_defaults(), good);
+    }
+
+    #[test]
+    fn a_wrong_endpoint_is_kept_and_refused() {
+        let wrong = Settings { endpoint: Some("localhost:8000/v1".into()), ..Settings::default() };
+        let read = wrong.clone().or_defaults();
+        assert_eq!(read, wrong);
+        assert!(read.check().unwrap_err().to_string().contains("http://"));
     }
 }

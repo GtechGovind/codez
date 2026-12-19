@@ -15,7 +15,14 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Send while it works: Enter during a task adds your message. It waits above the box and the agent reads it at
   its next step, without stopping. You can change or take it back until then, and Stop gives it back to you.
 
+- Documents in search: PDF, Word, PowerPoint and spreadsheets in the project are read as text, so the agent
+  finds and quotes them with the page. Folders listed in `.codez/library.txt` are searched too.
+- Sidebar: a chat's subchats can be folded with the chevron on its row.
+
 ### Changed
+
+- The project index is a SQLite file, `.codez/index.db`, instead of `index.json`. It also keeps which files import
+  or name each other, and search follows those links when it finds little.
 
 - Many small UI fixes: tooltips no longer cover open menus, sidebar dots show a chat's last result from the
   start, toasts are centred and read as plain sentences, icons grow with the text size, and the message box,

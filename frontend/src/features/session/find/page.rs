@@ -1,14 +1,20 @@
 //! Finding in the chat: what the page does with its find bar.
 
-use gpui_kit::{Context, Entity, ListOffset, Window, base::text::RangeHighlight, prelude::*, px};
+use std::{collections::HashMap, ops::Range};
+
+use gpui_kit::{
+    App, Context, Entity, EntityId, ListOffset, Window, base::text::RangeHighlight,
+    component::text::TextViewState, prelude::*, px,
+};
 
 use super::{
     FindBar, FindEvent,
-    state::{Match, Matches},
+    state::{Found, Match, Matches},
 };
 use crate::{
     app::AppEvent,
     features::session::{
+        chat::Chat,
         state::Row,
         view::{FADE, SessionPage},
     },
@@ -18,9 +24,14 @@ use crate::{
 pub struct Find {
     pub bar: Entity<FindBar>,
     matches: Matches,
+    found: Found,
+    /// The texts with marks, and the marks: where, and whether it is the current match.
+    marked: HashMap<EntityId, (Entity<TextViewState>, Marks)>,
     /// Texts have changed since the last search.
     pub is_stale: bool,
 }
+
+type Marks = Vec<(Range<usize>, bool)>;
 
 impl SessionPage {
     pub fn open_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -28,7 +39,13 @@ impl SessionPage {
             let bar = cx.new(|cx| FindBar::new(window, cx));
             cx.subscribe(&bar, |page, _, event, cx| page.on_find_event(event, cx)).detach();
             self.find_bar = Some(bar.clone());
-            self.find = Some(Find { bar, matches: Matches::default(), is_stale: false });
+            self.find = Some(Find {
+                bar,
+                matches: Matches::default(),
+                found: Found::default(),
+                marked: HashMap::new(),
+                is_stale: false,
+            });
         }
         if let Some(find) = &self.find {
             find.bar.update(cx, |bar, cx| bar.focus(window, cx));
@@ -63,8 +80,9 @@ impl SessionPage {
     }
 
     pub fn close_find(&mut self, cx: &mut Context<Self>) {
-        if self.find.take().is_some() {
-            self.show_matches(cx);
+        let Some(find) = self.find.take() else { return };
+        for (text, _) in find.marked.into_values() {
+            text.update(cx, |text, cx| text.clear_range_highlights(cx));
         }
     }
 
@@ -83,14 +101,17 @@ impl SessionPage {
         }
     }
 
-    fn search(&self, cx: &Context<Self>) -> Vec<Match> {
-        let (Some(find), Some(chat)) = (&self.find, self.chat()) else { return Vec::new() };
-        let Some(session) = self.app.read(cx).session() else { return Vec::new() };
-        let query = find.bar.read(cx).query(cx);
-        Matches::find(&query, &session.entries, |entry| {
-            let text = chat.text(chat.row_of(entry)?)?;
-            Some(text.read(cx).rendered_text().as_str().to_owned())
-        })
+    /// Reads only the texts that changed since the last search.
+    fn search(&mut self, cx: &mut Context<Self>) -> Vec<Match> {
+        // The texts that were not on the screen yet are parsed now.
+        let rows = self.chat().map_or(0, |chat| chat.rows.len());
+        for row in 0..rows {
+            self.make_text(row, cx);
+        }
+        let chat = self.session.as_ref().and_then(|id| self.chats.get(id));
+        let (Some(find), Some(chat)) = (&mut self.find, chat) else { return Vec::new() };
+        find.found.set_query(&find.bar.read(cx).query(cx));
+        search_in(chat, &mut find.found, cx)
     }
 
     fn first_entry_on_screen(&self) -> usize {
@@ -102,34 +123,35 @@ impl SessionPage {
         }
     }
 
-    /// Marks the matches in the texts, and tells the bar how many there are.
-    fn show_matches(&self, cx: &mut Context<Self>) {
-        let Some(chat) = self.chat() else { return };
-        let matches = self.find.as_ref().map(|find| &find.matches);
+    /// Marks the matches in the texts, and tells the bar how many there are. Only texts whose marks
+    /// change are told, because each of them is drawn again.
+    fn show_matches(&mut self, cx: &mut Context<Self>) {
+        let chat = self.session.as_ref().and_then(|id| self.chats.get(id));
+        let (Some(find), Some(chat)) = (&mut self.find, chat) else { return };
+        let wanted = marks_of(chat, &find.matches);
         let working = colors(cx).working;
-        let all = matches.map(Matches::all).unwrap_or_default();
-        let current = matches.and_then(Matches::current);
-        for (index, row) in chat.rows.iter().enumerate() {
-            let (Row::Entry(entry), Some(text)) = (row, chat.text(index)) else { continue };
-            let marks: Vec<_> = all
-                .iter()
-                .filter(|found| found.entry == *entry)
-                .map(|found| {
-                    let strength = if current == Some(found) { 0.75 } else { 0.3 };
-                    RangeHighlight::new(found.range.clone(), working.opacity(strength))
-                })
-                .collect();
-            text.update(cx, |text, cx| match marks.is_empty() {
-                true => text.clear_range_highlights(cx),
-                // It fails only if the text has changed, and then a new search follows.
-                false => drop(text.set_range_highlights(marks, cx)),
+        let gone: Vec<_> = find.marked.keys().filter(|id| !wanted.contains_key(id)).copied().collect();
+        for id in gone {
+            if let Some((text, _)) = find.marked.remove(&id) {
+                text.update(cx, |text, cx| text.clear_range_highlights(cx));
+            }
+        }
+        for (id, (text, marks)) in wanted {
+            if find.marked.get(&id).is_some_and(|(_, known)| *known == marks) {
+                continue;
+            }
+            let highlights = marks.iter().map(|(range, is_current)| {
+                let strength = if *is_current { 0.75 } else { 0.3 };
+                RangeHighlight::new(range.clone(), working.opacity(strength))
             });
+            // It fails only if the text has changed, and then a new search follows.
+            let highlights: Vec<_> = highlights.collect();
+            text.update(cx, |text, cx| text.set_range_highlights(highlights, cx).ok());
+            find.marked.insert(id, (text, marks));
         }
-        if let Some(find) = &self.find {
-            let query = find.bar.read(cx).query(cx);
-            let count = if query.is_empty() { String::new() } else { find.matches.count() };
-            find.bar.update(cx, |bar, cx| bar.show_count(count, cx));
-        }
+        let query = find.bar.read(cx).query(cx);
+        let count = if query.is_empty() { String::new() } else { find.matches.count() };
+        find.bar.update(cx, |bar, cx| bar.show_count(count, cx));
     }
 
     fn go_to_match(&mut self, cx: &mut Context<Self>) {
@@ -156,4 +178,27 @@ impl SessionPage {
             let _ = text.update(cx, |text, cx| text.reveal_range(range, cx));
         }
     }
+}
+
+/// The matches in the texts of the chat, in the order of the rows.
+fn search_in(chat: &Chat, found: &mut Found, cx: &App) -> Vec<Match> {
+    let mut all = Vec::new();
+    for (index, row) in chat.rows.iter().enumerate() {
+        let (Row::Entry(entry), Some(text)) = (row, chat.text(index)) else { continue };
+        let rendered = text.read(cx).rendered_text();
+        all.extend(found.in_text(*entry, rendered.as_str()));
+    }
+    all
+}
+
+/// The marks that each text should have.
+fn marks_of(chat: &Chat, matches: &Matches) -> HashMap<EntityId, (Entity<TextViewState>, Marks)> {
+    let current = matches.current();
+    let mut wanted: HashMap<EntityId, (Entity<TextViewState>, Marks)> = HashMap::new();
+    for found in matches.all() {
+        let Some(text) = chat.row_of(found.entry).and_then(|row| chat.text(row)) else { continue };
+        let mark = (found.range.clone(), current == Some(found));
+        wanted.entry(text.entity_id()).or_insert_with(|| (text, Vec::new())).1.push(mark);
+    }
+    wanted
 }

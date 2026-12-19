@@ -41,6 +41,11 @@ impl FolderGroup<'_> {
         let parent = session.parent.as_ref();
         parent.is_some_and(|parent| self.sessions.iter().any(|session| &session.id == parent))
     }
+
+    /// How many chats it has, not counting subchats, as the list counts them.
+    pub fn chats(&self) -> usize {
+        self.sessions.iter().filter(|session| !self.is_subchat(session)).count()
+    }
 }
 
 /// Every folder, the one with the oldest session first. A new folder does not change the place of the
@@ -60,6 +65,14 @@ pub fn folders_by_age(sessions: &[SessionInfo]) -> Vec<&Path> {
 /// The sessions that were put away, the last used first.
 pub fn archived(sessions: &[SessionInfo]) -> Vec<&SessionInfo> {
     sessions.iter().filter(|session| session.is_archived).collect()
+}
+
+/// The title of a session as it shows everywhere. One with no title yet is a new session.
+pub fn title_of(title: &str) -> &str {
+    match title.is_empty() {
+        true => "New session",
+        false => title,
+    }
 }
 
 /// The last part of a path: `F:\AI\Codez` -> `Codez`.
