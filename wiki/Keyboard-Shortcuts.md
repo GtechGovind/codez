@@ -27,4 +27,22 @@ In the message box:
 | <kbd>Backspace</kbd> at the start | Take out the last picture or file |
 | <kbd>Enter</kbd> during a task | Add the message to the task |
 
-The same list is in **Settings → Keyboard shortcuts**.
+While chats are selected in the sidebar:
+
+| Key | Action |
+|---|---|
+| <kbd>⌘</kbd>-click, <kbd>Shift</kbd>-click | Add a chat, or every chat up to it |
+| <kbd>⌘</kbd> <kbd>A</kbd> | Select every chat of the folder |
+| <kbd>Backspace</kbd> or <kbd>Delete</kbd> | Ask to delete the selected chats |
+| <kbd>Esc</kbd> | End selecting |
+
+On a diagram in a reply, pinch or hold <kbd>⌘</kbd> and scroll to zoom, or double-click it. In the large view:
+
+| Key | Action |
+|---|---|
+| <kbd>+</kbd> and <kbd>−</kbd> | Zoom in and out |
+| <kbd>0</kbd> | Fit the diagram again |
+| Arrows | Move it |
+| <kbd>Esc</kbd> | Close the large view |
+
+The first list is also in **Settings → Keyboard shortcuts**.

@@ -24,6 +24,12 @@ No, commands run right away, so the agent can work without waiting for you. You 
 Yes. Commands run in `bash` with your permissions, and Codez takes the `PATH` of your login shell, so it finds the
 same programs as your terminal.
 
+### Can it read my PDFs and other documents?
+
+Yes. PDF, Word, PowerPoint and spreadsheet files in the project are read as text into the project index, so the
+agent finds them and quotes the page. Folders outside the project can be added in `.codez/library.txt`. A scanned
+PDF without text is left out. See [The project index](Project-Index).
+
 ### Where is my data?
 
 In `.codez` in your home folder, as plain JSON. Keys are in the credential store of your system. See

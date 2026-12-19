@@ -6,7 +6,7 @@
 
 ### The open source AI coding agent, as a fast native desktop app.
 
-Native Rust. GPU-rendered. Any model. No account. **Under 2,000 tokens of overhead.**
+Native Rust. GPU-rendered. Any model. No account. **About 2,100 tokens of overhead.**
 
 [![Release](https://img.shields.io/github/v/release/GtechGovind/codez)](https://github.com/GtechGovind/codez/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/GtechGovind/codez/total)](https://github.com/GtechGovind/codez/releases)
@@ -36,12 +36,12 @@ always see exactly what happens.
 
 | | |
 |---|---|
-| **🪶 A featherweight context** | The whole system prompt and all tool schemas are 1,897 tokens. More than 99.8% of a 1M window is left for your code. |
+| **🪶 A featherweight context** | The whole system prompt and all tool schemas are 2,102 tokens. More than 99.7% of a 1M window is left for your code. |
 | **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live cost for every session, day and model. |
 | **⚡ Native speed** | Pure Rust, rendered on the GPU. No Electron, no browser engine. The agent loop adds 2.7 ms to a turn. |
 | **🔓 Zero lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. |
 | **🔐 Local first** | No account, no middleman. Requests go straight to your provider, keys stay in your system's credential store, and sessions are plain JSON on your disk. |
-| **🧭 Knows your project** | Each folder gets a small index on disk, built with no AI. Every session starts with a map, so the agent finds code in one step. |
+| **🧭 Knows your project** | Each folder gets a small index on disk, built with no AI, with the links between files and the text of PDFs, Word, PowerPoint and spreadsheets. Every session starts with a map, so the agent finds code in one step. |
 | **👥 Works in parallel** | Reads run up to 4 at a time, servers keep running in the background, and a big task can split over up to 6 subchats. |
 | **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
 | **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away. |
@@ -54,7 +54,7 @@ always see exactly what happens.
 
 The model does the thinking. Codez makes sure every token it reads is worth reading, whichever model you choose.
 
-- **More room for your code.** The fixed part of every request is 1,897 tokens. The rest of the window holds your
+- **More room for your code.** The fixed part of every request is 2,102 tokens. The rest of the window holds your
   files, your errors and your history, so the model keeps the whole task in view.
 - **A map before the first step.** The project index tells the model where things are, so it searches once instead
   of spending turns on `ls` and `cat`.
@@ -86,23 +86,23 @@ date, [open an issue](https://github.com/GtechGovind/codez/issues/new/choose). T
 
 - A native app drawn on the GPU, with a live terminal beside the chat that shows every command as it runs.
 - Every model you have a key for, in one place, and the freedom to switch in the middle of a task.
-- A fixed context of 1,897 tokens that you can measure yourself with one command.
+- A fixed context of 2,102 tokens that you can measure yourself with one command.
 - The cost of every session, day and model, always in view.
 - Your sessions as plain files on your own disk, with no account and no server in between.
 
 ## The numbers
 
 Measured with version 0.0.1 on a Mac with an M5 processor and 32 GB. The context and the tests were counted again
-on 19 December 2026, with the project index, background processes and subchats in place.
+on 20 December 2026, with the project index, documents, skills and subchats in place.
 
 | What | Result |
 |---|---|
-| Sent to the model before your message: prompt and all tools | **1,897 tokens** (7.9 KB), 0.19% of a window of 1 million |
+| Sent to the model before your message: prompt and all tools | **2,102 tokens** (8.2 KB), 0.21% of a window of 1 million |
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
 | A command that prints 100 MB | **16 KB** reach the model. All of it stays in a file |
 | Memory with the app open | **288 MB** |
 | Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
-| Automatic tests | **256**, none needs a key or costs money |
+| Automatic tests | **487**, none needs a key or costs money |
 
 ### What a task costs
 
@@ -134,9 +134,11 @@ macOS reports for the running app.
 - **Talk while it works.** Send another message during a task. It waits above the box and the agent reads it at its next step, without stopping.
 - **Live terminal.** Follow builds and tests as they run. Each command is a card with its time and output. Fold it, copy it, or read the files it wrote.
 - **Background servers.** The agent can start a dev server or a watcher and keep working beside it. The side panel lists them, each with a Stop button.
-- **Subchats.** A big task can split over helper agents that work at the same time. Open any of them to watch it work.
-- **Rich answers.** Markdown, code in colours, diffs, Mermaid diagrams, and pictures from the project or the web.
-- **Sessions by folder.** Rename, pin, duplicate, archive, search, and copy as Markdown. Several can work at once.
+- **Subchats.** A big task can split over helper agents that work at the same time. They sit under their chat, fold away, and open to watch them work.
+- **Your documents too.** PDF, Word, PowerPoint and spreadsheets in the project, or in library folders you list, are searched as text, and the agent quotes the page.
+- **Skills.** Know-how for one kind of work, such as a commit, that the agent reads only when a task needs it. Add your own.
+- **Rich answers.** Markdown, code in colours with ▶ to run it, diffs, formulas, Mermaid diagrams you can zoom, tables, callouts, and pictures from the project or the web. A file path opens the file.
+- **Sessions by folder.** Rename, pin, duplicate, archive, search, and copy as Markdown. Select many to archive or delete them. Several can work at once.
 - **Context you can see.** A ring shows how full it is. The transcript page shows exactly what the model gets.
 - **Usage.** Cost, tokens, cache share and commands, by day and by model.
 - **Keyboard first.** <kbd>Ctrl</kbd> <kbd>K</kbd> reaches everything (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac). Light and dark themes.
@@ -186,7 +188,7 @@ flowchart LR
     AI -->|answer| You
 ```
 
-Radically simple by design. One loop and five small tools built around `bash`, in a backend of about 5,000 lines that
+Radically simple by design. One loop and five small tools built around `bash`, in a backend of about 8,000 lines that
 you can read in a weekend:
 
 1. The transcript goes to the model, and the reply streams in.
@@ -194,7 +196,8 @@ you can read in a weekend:
 3. A reply without commands is the answer, and the task ends.
 
 Next to `bash`, the model has `search` for the project index, `remember` for notes that help the next sessions,
-`process` for servers in the background, and `agent` for subchats.
+`process` for servers in the background, and `agent` for subchats. The prompt lists skills, files with the
+know-how for one kind of work, and the model reads one only when a task needs it.
 
 Commands run directly on your machine with your own permissions, so Codez can use every tool you can. Work in a
 folder under version control, and every change is easy to review and undo.
@@ -206,7 +209,7 @@ back to the last good version.
 
 Everything is in `.codez` in your home folder, except the API keys.
 
-The index of a project is the exception: it is kept in a `.codez` folder inside that project, with a `.gitignore` that keeps it out of git. You can delete it at any time, and Codez builds it again.
+The index of a project is the exception: it is kept in a `.codez` folder inside that project, with a `.gitignore` that keeps it out of git. It holds `index.db` (SQLite), the text of the project's documents in `docs/`, and `library.txt` if you list folders outside the project to search too. You can delete `index.db` and `docs/` at any time, and Codez builds them again. The [wiki](https://github.com/GtechGovind/codez/wiki/Project-Index) has the details.
 
 | File | Content |
 |---|---|
@@ -215,6 +218,8 @@ The index of a project is the exception: it is kept in a `.codez` folder inside 
 | `sessions/<id>/session.json` | Title, folder, dates and usage |
 | `sessions/<id>/transcript.json` | The messages |
 | `sessions/<id>/outputs/` | The full output of every command |
+| `sessions/<id>/attachments/` | The pictures and PDFs you sent |
+| `catalog/<name>/skill.md` | The skills: the built-in ones, and any you add |
 
 ## Build it yourself
 

@@ -3,8 +3,8 @@
 Start here to understand the project.
 
 - [domain.md](domain.md): the words we use and the flow of one task
-- [backend/](backend/README.md): backend stories 1 to 7, one file per story
-- [frontend/](frontend/README.md): the window: architecture, GPUI fit and frontend stories F1 to F15
+- [backend/](backend/README.md): backend stories 1 to 15, one file per story
+- [frontend/](frontend/README.md): the window: architecture, GPUI fit and frontend stories F1 to F20
 
 ## How a story works
 

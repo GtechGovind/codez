@@ -29,12 +29,14 @@ To try the app with other data, set `CODEZ_HOME` to an empty folder first.
 
 | Folder | Content |
 |---|---|
-| `backend/` | The agent as a library: loop, sessions, providers, the `bash` tool |
+| `backend/` | The agent as a library: loop, sessions, providers, tools, project index (`backend/src/project/`) |
 | `frontend/` | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
 | `.context/` | The domain model, the architecture, and a story with its tests for every feature |
 | `scripts/` | The installers |
 
 The frontend depends on the backend, never the other way around. A new tool is one file in `backend/src/tools/`.
+The system prompt is `backend/prompts/system_prompt.md`. A built-in skill is a folder with a `skill.md` in
+`backend/prompts/catalog/`, listed in `backend/src/catalog.rs`.
 
 ## Making a change
 

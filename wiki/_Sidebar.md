@@ -5,6 +5,7 @@
 - [Getting started](Getting-Started)
 - [Models and providers](Models-and-Providers)
 - [Sessions and the transcript](Sessions-and-Transcript)
+- [The project index](Project-Index)
 - [Keyboard shortcuts](Keyboard-Shortcuts)
 - [Settings](Settings)
 - [Your data](Your-Data)

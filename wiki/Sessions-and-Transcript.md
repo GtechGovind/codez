@@ -11,10 +11,12 @@ A **session** is one conversation about one project folder. The sidebar groups s
 - **Find** text in the open session with <kbd>⌘</kbd> <kbd>F</kbd>.
 
 - **Select many:** <kbd>⌘</kbd>-click or <kbd>Shift</kbd>-click chats, or **Select…** in the menu of a chat, to
-  archive or delete them together. <kbd>Esc</kbd> ends selecting.
+  archive or delete them together. <kbd>⌘</kbd> <kbd>A</kbd> selects every chat of the folder,
+  <kbd>Backspace</kbd> asks to delete them, and <kbd>Esc</kbd> ends selecting. Archive has Undo.
 
-Archiving or deleting a chat also archives or deletes its subchats. Subchats are listed under the chat that
-started them.
+Subchats are listed under the chat that started them. The chevron on a chat's row folds them, and then shows how
+many there are. <kbd>⌘</kbd> <kbd>↑</kbd> and <kbd>⌘</kbd> <kbd>↓</kbd> pass folded subchats by, and opening a
+chat shows its subchats again. Archiving or deleting a chat also archives or deletes its subchats.
 
 Several sessions can work at once. Each one shows whether it is running, done or failed.
 
