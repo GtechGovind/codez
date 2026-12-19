@@ -40,6 +40,7 @@ fn session(id: &str, folder: &str, hours_ago: u64) -> SessionInfo {
         last_task: None,
         is_pinned: false,
         is_archived: false,
+        parent: None,
         created_at: CLOCK.now_ms - hours_ago * HOUR,
         updated_at: CLOCK.now_ms - hours_ago * HOUR,
         usage: Usage::default(),
@@ -183,4 +184,27 @@ fn times_are_short() {
     assert_eq!(age(292 * 24), "Feb 28");
     assert_eq!(timer(Duration::from_secs(41)), "0:41");
     assert_eq!(timer(Duration::from_secs(754)), "12:34");
+}
+
+#[test]
+fn subchats_follow_their_parent() {
+    let subchat = |id: &str, parent: &str, hours_ago: u64| SessionInfo {
+        parent: Some(parent.into()),
+        ..session(id, "F:/Codez", hours_ago)
+    };
+    let sessions = [
+        subchat("a", "3", 0),
+        session("1", "F:/Codez", 1),
+        subchat("b", "3", 2),
+        session("3", "F:/Codez", 3),
+        subchat("c", "gone", 4),
+    ];
+    let groups = group_by_folder(&sessions);
+    let ids: String = groups[0].sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(
+        ids, "13abc",
+        "each subchat after its parent, newest first; without its parent it stays apart"
+    );
+    assert!(groups[0].is_subchat(&sessions[0]));
+    assert!(!groups[0].is_subchat(&sessions[4]));
 }

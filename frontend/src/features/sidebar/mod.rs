@@ -184,8 +184,17 @@ impl Sidebar {
             let shows_all = self.unfolded.contains(group.path);
             rows.push((folder_key(group.path), is_shown));
             let mut has_hidden_chats = false;
-            for (place, session) in group.sessions.iter().enumerate() {
-                let is_shown = is_open && (shows_all || place < CHATS_SHOWN);
+            // Subchats come with their parent, and do not count.
+            let (mut place, mut is_parent_shown) = (0, false);
+            for session in &group.sessions {
+                let is_shown = match group.is_subchat(session) {
+                    true => is_parent_shown,
+                    false => {
+                        place += 1;
+                        is_parent_shown = is_open && (shows_all || place <= CHATS_SHOWN);
+                        is_parent_shown
+                    }
+                };
                 let is_shown = is_shown || self.is_always_shown(&session.id, cx);
                 has_hidden_chats |= !is_shown;
                 rows.push((session.id.clone().into(), is_shown));

@@ -6,6 +6,7 @@ pub mod bash;
 pub mod output;
 pub mod remember;
 pub mod search;
+pub mod team;
 
 use std::{path::Path, sync::Arc, time::Instant};
 
@@ -17,6 +18,7 @@ use crate::{
     project::Project,
 };
 use bash::{Bash, Control};
+use team::Team;
 
 /// How a tool is described to the AI.
 pub struct ToolSpec {
@@ -29,11 +31,13 @@ pub struct ToolSpec {
 pub struct Tools {
     bash: Bash,
     project: Arc<Project>,
+    /// The subchats this agent manages. `None` in a subchat: only the parent manages.
+    team: Option<Team>,
 }
 
 impl Tools {
     pub fn new(folder: &Path, settings: &Settings, project: Arc<Project>) -> Result<Self> {
-        Ok(Self { bash: Bash::new(folder, settings)?, project })
+        Ok(Self { bash: Bash::new(folder, settings)?, project, team: None })
     }
 
     /// The index of the project folder.
@@ -41,8 +45,19 @@ impl Tools {
         &self.project
     }
 
-    pub fn specs() -> Vec<ToolSpec> {
-        vec![bash::spec(), search::spec(), remember::spec()]
+    /// Gives the agent the `agent` tool, to start and manage subchats.
+    pub fn with_team(self, team: Team) -> Self {
+        Self { team: Some(team), ..self }
+    }
+
+    pub fn has_team(&self) -> bool {
+        self.team.is_some()
+    }
+
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = vec![bash::spec(), search::spec(), remember::spec()];
+        specs.extend(self.team.is_some().then(team::spec));
+        specs
     }
 
     /// Runs a tool and returns the text for the AI. A problem is also text, so the AI can react to it.
@@ -55,6 +70,7 @@ impl Tools {
             }
             "search" => search::call(&self.project, &call.input).await,
             "remember" => remember::call(&self.project, &call.input).await,
+            "agent" if let Some(team) = &self.team => team.call(&call.input).await,
             other => return format!("There is no tool named {other:?}. Use bash, search or remember."),
         };
         // The same last line as bash, so that the app and the AI read every tool the same way.

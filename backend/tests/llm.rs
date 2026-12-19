@@ -5,6 +5,7 @@ mod support;
 use codez_backend::{
     domain::{Event, Message, Tokens},
     llm::{AiClient, AiError, ErrorKind, Reply},
+    tools::{bash, remember, search},
 };
 use serde_json::json;
 use support::{EventLog, FakeAi, anthropic, error, error_body, openai, rate_limited};
@@ -14,7 +15,8 @@ const OPENAI: &str = "openai::my-model";
 
 async fn send(ai: &FakeAi, model: &str, messages: &[Message], log: &EventLog) -> Result<Reply, AiError> {
     let client = AiClient::new(&ai.settings(model), Some("test-key".into())).unwrap();
-    client.send("the prompt", messages, &|event| log.add(event)).await
+    let tools = [bash::spec(), search::spec(), remember::spec()];
+    client.send("the prompt", messages, &tools, &|event| log.add(event)).await
 }
 
 fn hello() -> Vec<Message> {

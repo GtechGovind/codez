@@ -17,6 +17,7 @@ fn session(updated_at: u64, cost_usd: Option<f64>) -> SessionInfo {
         last_task: None,
         is_pinned: false,
         is_archived: false,
+        parent: None,
         created_at: updated_at,
         updated_at,
         usage: Usage {

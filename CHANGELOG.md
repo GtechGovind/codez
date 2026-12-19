@@ -5,6 +5,13 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Subchats: the agent can split a task over up to 6 helper agents that work at the same time in the same
+  folder, each with its own prompt. It starts, messages, waits for, lists and stops them with the new `agent`
+  tool, and gives each file to one agent only. Subchats are listed under their session, and you can open any of
+  them to watch it work.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

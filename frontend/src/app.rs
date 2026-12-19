@@ -13,7 +13,7 @@ use std::{
 };
 
 use anyhow::Result;
-use codez_backend::domain::{Event, SearchHit, SessionInfo, Settings};
+use codez_backend::domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings};
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
 };
@@ -404,26 +404,57 @@ impl AppState {
         }
     }
 
+    /// The events of a task of session `id`, which also carry those of its subchats.
     fn take_events(&mut self, id: &str, events: Vec<Event>, cx: &mut Context<Self>) {
-        let provider = models::provider_of(self.model_of(id));
-        let Some(session) = self.open.get_mut(id) else { return };
+        let mut changed: Vec<String> = Vec::new();
         for event in events {
-            if let Event::Failed { message } = &event
-                && Failure::of(message) == Failure::KeyRejected
-                && let Some(provider) = provider
-            {
-                self.rejected.insert(provider.id);
+            let (id, event) = match event {
+                Event::SubchatStarted { details, text } => (self.start_subchat(*details, &text), None),
+                Event::Subchat { session_id, event } => (session_id, Some(*event)),
+                event => (id.to_owned(), Some(event)),
+            };
+            if let Some(event) = event {
+                self.apply_event(&id, event);
             }
-            session.apply(event, Instant::now());
+            if !changed.contains(&id) {
+                changed.push(id);
+            }
         }
-        let info = session.info.clone();
-        if let Some(listed) = self.sessions.iter_mut().find(|listed| listed.id == id) {
-            *listed = info;
+        let mut has_ended = false;
+        for id in &changed {
+            let Some(session) = self.open.get(id) else { continue };
+            has_ended |= !session.is_working();
+            let info = session.info.clone();
+            match self.sessions.iter_mut().find(|listed| listed.id == *id) {
+                Some(listed) => *listed = info,
+                None => self.sessions.insert(0, info),
+            }
         }
-        if !self.open[id].is_working() {
+        if has_ended {
             self.refresh_sessions(cx);
         }
         cx.notify();
+    }
+
+    fn apply_event(&mut self, id: &str, event: Event) {
+        let provider = models::provider_of(self.model_of(id));
+        let Some(session) = self.open.get_mut(id) else { return };
+        if let Event::Failed { message } = &event
+            && Failure::of(message) == Failure::KeyRejected
+            && let Some(provider) = provider
+        {
+            self.rejected.insert(provider.id);
+        }
+        session.apply(event, Instant::now());
+    }
+
+    /// The agent of a session started a subchat, or sent one a follow-up. Returns its id.
+    fn start_subchat(&mut self, details: SessionDetails, text: &str) -> String {
+        let id = details.info.id.clone();
+        let mut session = SessionState::new(details);
+        session.start(text, Instant::now());
+        self.open.insert(id.clone(), session);
+        id
     }
 
     /// Reads the list again, for the new dates and order.

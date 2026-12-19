@@ -21,6 +21,7 @@ use crate::{
 /// A running task has its session open and saves it after every turn, while the user can rename or pin the
 /// same session. So what the user changes is only changed on disk, by [`SessionStore::edit`], and
 /// [`Session::save`] takes it from there. The lock keeps the two apart.
+#[derive(Clone)]
 pub struct SessionStore {
     folder: PathBuf,
     lock: Lock,
@@ -67,6 +68,7 @@ impl SessionStore {
             last_task: None,
             is_pinned: false,
             is_archived: false,
+            parent: None,
             created_at: now,
             updated_at: now,
             usage: Usage::default(),

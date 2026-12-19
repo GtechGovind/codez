@@ -20,7 +20,7 @@ use tokio::time::sleep;
 use super::{AiError, ErrorKind, without_effort};
 use crate::{
     domain::{AssistantMessage, Event, Message, Settings, Tokens, ToolCall},
-    tools::Tools,
+    tools::ToolSpec,
 };
 
 /// Waits before each new try, in seconds.
@@ -79,10 +79,11 @@ impl AiClient {
         &self,
         prompt: &str,
         messages: &[Message],
+        tools: &[ToolSpec],
         on_event: &(dyn Fn(Event) + Send + Sync),
     ) -> Result<Reply, AiError> {
         for wait_s in RETRY_WAITS {
-            match self.try_send(prompt, messages, on_event).await {
+            match self.try_send(prompt, messages, tools, on_event).await {
                 Err(error) if error.kind == ErrorKind::Temporary => {
                     // A rate limit often lasts a minute, longer than all our own waits together.
                     let wait_s = wait_s.max(error.retry_after_s.unwrap_or(0).min(MAX_RETRY_AFTER_S));
@@ -92,13 +93,14 @@ impl AiClient {
                 result => return result,
             }
         }
-        self.try_send(prompt, messages, on_event).await
+        self.try_send(prompt, messages, tools, on_event).await
     }
 
     async fn try_send(
         &self,
         prompt: &str,
         messages: &[Message],
+        tools: &[ToolSpec],
         on_event: &(dyn Fn(Event) + Send + Sync),
     ) -> Result<Reply, AiError> {
         let options = ChatOptions::default()
@@ -108,7 +110,7 @@ impl AiClient {
             .with_capture_usage(true)
             .with_stream_header_timeout(SILENCE_LIMIT)
             .with_stream_read_timeout(SILENCE_LIMIT);
-        let request = self.request(prompt, messages);
+        let request = self.request(prompt, messages, tools);
 
         let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await;
         let mut stream = response.map_err(|error| AiError::of_request(error, &self.model))?.stream;
@@ -134,7 +136,7 @@ impl AiClient {
 
     // ---- Ours to genai ----
 
-    fn request(&self, prompt: &str, messages: &[Message]) -> ChatRequest {
+    fn request(&self, prompt: &str, messages: &[Message], tools: &[ToolSpec]) -> ChatRequest {
         let mut messages: Vec<ChatMessage> =
             messages.iter().map(|message| self.chat_message(message)).collect();
         // Anthropic only caches what we mark. Marking the last message caches the whole conversation, so
@@ -144,9 +146,9 @@ impl AiClient {
         {
             messages.push(last.with_options(CacheControl::Ephemeral));
         }
-        let tools = Tools::specs()
-            .into_iter()
-            .map(|spec| Tool::new(spec.name).with_description(spec.description).with_schema(spec.input));
+        let tools = tools.iter().map(|spec| {
+            Tool::new(spec.name).with_description(spec.description).with_schema(spec.input.clone())
+        });
         ChatRequest::new(messages).with_system(prompt).with_tools(tools)
     }
 

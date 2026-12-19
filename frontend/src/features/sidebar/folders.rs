@@ -23,8 +23,24 @@ pub fn group_by_folder(sessions: &[SessionInfo]) -> Vec<FolderGroup<'_>> {
     for group in &mut groups {
         // This keeps the order of the others.
         group.sessions.sort_by_key(|session| !session.is_pinned);
+        // Each subchat follows its parent, in the same order.
+        let (subchats, mut sessions): (Vec<&SessionInfo>, Vec<&SessionInfo>) =
+            group.sessions.iter().partition(|session| group.is_subchat(session));
+        for subchat in subchats.into_iter().rev() {
+            let parent = sessions.iter().position(|session| subchat.parent.as_ref() == Some(&session.id));
+            sessions.insert(parent.map_or(0, |place| place + 1), subchat);
+        }
+        group.sessions = sessions;
     }
     groups
+}
+
+impl FolderGroup<'_> {
+    /// A subchat whose parent is in this group. Its row follows the parent's.
+    pub fn is_subchat(&self, session: &SessionInfo) -> bool {
+        let parent = session.parent.as_ref();
+        parent.is_some_and(|parent| self.sessions.iter().any(|session| &session.id == parent))
+    }
 }
 
 /// Every folder, the one with the oldest session first. A new folder does not change the place of the

@@ -14,6 +14,7 @@ use crate::{
     tools::{
         Tools,
         bash::{Control, bash_path},
+        team::{PARENT_NOTE, SUBCHAT_NOTE},
     },
 };
 
@@ -37,6 +38,7 @@ pub async fn run_task(
     on_event: &(dyn Fn(Event) + Send + Sync),
 ) -> Result<Option<String>> {
     let prompt = prompt(session, tools).await;
+    let specs = tools.specs();
     session.add_user_message(text);
 
     loop {
@@ -47,7 +49,7 @@ pub async fn run_task(
 
         // 2. Ask the AI.
         let reply = tokio::select! {
-            reply = ai.send(&prompt, session.transcript.messages(), on_event) => reply,
+            reply = ai.send(&prompt, session.transcript.messages(), &specs, on_event) => reply,
             () = stop.cancelled() => return Ok(None),
         };
         let reply = match reply {
@@ -113,7 +115,13 @@ async fn run_tools(
 }
 
 async fn prompt(session: &Session, tools: &Tools) -> String {
+    let team = match (tools.has_team(), &session.info.parent) {
+        (true, _) => format!("{PARENT_NOTE}\n\n"),
+        (false, Some(_)) => format!("{SUBCHAT_NOTE}\n\n"),
+        (false, None) => String::new(),
+    };
     PROMPT
+        .replace("{team}\n", &team)
         .replace("{folder}", &bash_path(&session.info.folder))
         .replace("{transcript}", &bash_path(session.transcript.file()))
         .replace("{project}", &project_map(session, tools).await)

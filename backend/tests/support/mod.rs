@@ -25,7 +25,12 @@ use tokio::{
 pub struct FakeAi {
     pub url: String,
     requests: Arc<Mutex<Vec<Value>>>,
+    /// The replies of each queue. A request takes the next reply of the queue that `route` picks for it.
+    queues: Arc<Mutex<Vec<VecDeque<FakeReply>>>>,
 }
+
+/// Picks the queue of a request from its body.
+pub type Route = fn(&Value) -> usize;
 
 pub struct FakeReply {
     status: u16,
@@ -36,18 +41,31 @@ pub struct FakeReply {
 
 impl FakeAi {
     pub async fn start(replies: Vec<FakeReply>) -> Self {
+        Self::routed(|_| 0, vec![replies]).await
+    }
+
+    /// With several queues of replies, for agents that send at the same time.
+    pub async fn routed(route: Route, queues: Vec<Vec<FakeReply>>) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}/v1", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
-        let seen = requests.clone();
+        let queues = Arc::new(Mutex::new(queues.into_iter().map(VecDeque::from).collect::<Vec<_>>()));
+        let (seen, replies) = (requests.clone(), queues.clone());
         tokio::spawn(async move {
-            let mut replies = VecDeque::from(replies);
-            while let Ok((stream, _)) = listener.accept().await {
-                let reply = replies.pop_front().unwrap_or(error(404, "no more replies"));
-                answer(stream, reply, &seen).await;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let request = read_request(&mut stream).await;
+                let queue = route(&request);
+                seen.lock().unwrap().push(request);
+                let reply = replies.lock().unwrap()[queue].pop_front();
+                answer(stream, reply.unwrap_or(error(404, "no more replies"))).await;
             }
         });
-        Self { url, requests }
+        Self { url, requests, queues }
+    }
+
+    /// More replies for a queue.
+    pub fn add(&self, queue: usize, replies: Vec<FakeReply>) {
+        self.queues.lock().unwrap()[queue].extend(replies);
     }
 
     /// The bodies of all requests so far.
@@ -60,7 +78,7 @@ impl FakeAi {
     }
 }
 
-async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>>) {
+async fn read_request(stream: &mut TcpStream) -> Value {
     // Read the headers, then as many bytes as they announce.
     let mut request = Vec::new();
     let body_start = loop {
@@ -75,8 +93,10 @@ async fn answer(mut stream: TcpStream, reply: FakeReply, seen: &Mutex<Vec<Value>
     while request.len() < body_start + length {
         assert!(stream.read_buf(&mut request).await.unwrap() > 0, "incomplete request");
     }
-    seen.lock().unwrap().push(serde_json::from_slice(&request[body_start..]).unwrap());
+    serde_json::from_slice(&request[body_start..]).unwrap()
+}
 
+async fn answer(mut stream: TcpStream, reply: FakeReply) {
     let FakeReply { status, body, headers } = reply;
     let kind = if status == 200 { "text/event-stream" } else { "application/json" };
     let length = body.len();
@@ -103,9 +123,15 @@ pub fn rate_limited(seconds: u64) -> FakeReply {
 
 /// A reply in Anthropic's format: some thinking, then text, then bash commands.
 pub fn anthropic(text: &str, commands: &[&str]) -> FakeReply {
-    let inputs: Vec<String> =
-        commands.iter().map(|command| json!({ "command": command }).to_string()).collect();
-    anthropic_reply(text, &inputs, if commands.is_empty() { "end_turn" } else { "tool_use" })
+    let calls: Vec<(&str, Value)> =
+        commands.iter().map(|command| ("bash", json!({ "command": command }))).collect();
+    anthropic_calls(text, &calls)
+}
+
+/// A reply in Anthropic's format with calls of any tool.
+pub fn anthropic_calls(text: &str, calls: &[(&str, Value)]) -> FakeReply {
+    let calls: Vec<(&str, String)> = calls.iter().map(|(tool, input)| (*tool, input.to_string())).collect();
+    anthropic_reply(text, &calls, if calls.is_empty() { "end_turn" } else { "tool_use" })
 }
 
 pub fn anthropic_cut_off(text: &str) -> FakeReply {
@@ -114,10 +140,10 @@ pub fn anthropic_cut_off(text: &str) -> FakeReply {
 
 /// A reply cut off by the length limit while the AI wrote a bash call: `partial` is the start of its input.
 pub fn anthropic_cut_in_call(text: &str, partial: &str) -> FakeReply {
-    anthropic_reply(text, &[partial.to_owned()], "max_tokens")
+    anthropic_reply(text, &[("bash", partial.to_owned())], "max_tokens")
 }
 
-fn anthropic_reply(text: &str, inputs: &[String], stop_reason: &str) -> FakeReply {
+fn anthropic_reply(text: &str, calls: &[(&str, String)], stop_reason: &str) -> FakeReply {
     let mut events = vec![json!({ "type": "message_start", "message": { "usage": {
         "input_tokens": 100, "cache_read_input_tokens": 1000, "cache_creation_input_tokens": 200,
         "output_tokens": 1 } } })];
@@ -140,10 +166,10 @@ fn anthropic_reply(text: &str, inputs: &[String], stop_reason: &str) -> FakeRepl
         json!({ "type": "text", "text": "" }),
         vec![json!({ "type": "text_delta", "text": first }), json!({ "type": "text_delta", "text": second })],
     );
-    for (number, input) in inputs.iter().enumerate() {
+    for (number, (tool, input)) in calls.iter().enumerate() {
         block(
             number + 2,
-            json!({ "type": "tool_use", "id": new_call_id(), "name": "bash", "input": {} }),
+            json!({ "type": "tool_use", "id": new_call_id(), "name": tool, "input": {} }),
             vec![json!({ "type": "input_json_delta", "partial_json": input })],
         );
     }

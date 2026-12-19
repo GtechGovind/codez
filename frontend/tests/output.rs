@@ -29,6 +29,7 @@ fn session() -> SessionState {
         last_task: None,
         is_pinned: false,
         is_archived: false,
+        parent: None,
         created_at: 0,
         updated_at: 0,
         usage: Usage::default(),
