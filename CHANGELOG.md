@@ -5,8 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-20
+
 ### Added
 
+- Demo mode: start Codez with `CODEZ_DEMO=1` to watch a safe tour of the window, step by step with a caption.
+  It never deletes, archives, renames or sends anything.
 - Documents in search: PDF, Word, PowerPoint and spreadsheets in the project are read as text into
   `.codez/docs/`, with a heading for each page, slide or sheet. Search quotes the matching line, and the agent
   cites the file, the line and the page. Scanned PDFs without text are left out. No AI is called.
@@ -40,6 +44,7 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Fixed
 
+- On Windows, files written by the agent and files of library folders are named with `/`, so bash can read them.
 - A task that failed while its tools ran no longer blocks every later request of the session.
 - Processes that a command leaves behind are stopped when it ends, and Stop no longer reaches an unrelated
   process group.
@@ -146,7 +151,8 @@ The first release.
 - A command palette on <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>, and light and dark themes.
 - Installers for macOS, Windows, and Linux (`.deb` and `.tar.gz`), and one line that installs on macOS and Linux.
 
-[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/GtechGovind/codez/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/GtechGovind/codez/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/GtechGovind/codez/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/GtechGovind/codez/releases/tag/v0.0.1
