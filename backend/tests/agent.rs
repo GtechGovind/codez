@@ -170,5 +170,7 @@ async fn a_running_command_reports_its_output() {
     });
     let live = Event::ToolOutput { call_id: started.unwrap(), text: "one\n".into() };
     let live = events.iter().position(|event| *event == live).expect("no live output");
-    assert!(matches!(events[live + 1], Event::ToolFinished { .. }));
+    // "two" can also come as live output when a look at the output lands just before the command ends.
+    let finished = events.iter().position(|event| matches!(event, Event::ToolFinished { .. }));
+    assert!(live < finished.expect("the command never finished"));
 }
