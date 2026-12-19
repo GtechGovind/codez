@@ -58,6 +58,15 @@ The frontend depends on the backend, never the other way around. A new tool is o
 Write a short sentence that says what the change does for the user, for example
 `Show the cost of each session in the sidebar`. Add more lines below it when the reason is not obvious.
 
+## Releasing
+
+1. Move the notes under `[Unreleased]` in `CHANGELOG.md` to a new section `## [x.y.z] - date`, and add its compare
+   link at the bottom. Raise the version in `backend/Cargo.toml`, `frontend/Cargo.toml` and `CITATION.cff`.
+2. Check the notes with `scripts/release-notes.sh vx.y.z`. They are always the same shape:
+   [`.github/release-template.md`](.github/release-template.md) with the changelog section in it.
+3. Merge, then push the tag: `git tag -a vx.y.z -m "Codez x.y.z" && git push origin vx.y.z`. The macOS, Windows and
+   Linux builds put their installers and `SHA256SUMS.txt` on the release.
+
 ## Code of conduct
 
 Everyone who takes part agrees to the [Code of Conduct](CODE_OF_CONDUCT.md).
