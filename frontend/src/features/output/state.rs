@@ -406,6 +406,17 @@ pub struct WrittenFile {
     pub content: Option<String>,
 }
 
+/// The path from the folder, with `/` as in the commands that wrote it, also on Windows. A file outside the
+/// folder keeps its full path.
+fn name_of(start: &Path, path: &Path) -> String {
+    match path.strip_prefix(start) {
+        Ok(rest) => {
+            rest.components().map(|part| part.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+        }
+        Err(_) => path.display().to_string(),
+    }
+}
+
 /// The files of a session. The one that changed last is the last.
 pub fn written_files(session: &SessionState) -> Vec<WrittenFile> {
     let start = &session.info.folder;
@@ -416,7 +427,7 @@ pub fn written_files(session: &SessionState) -> Vec<WrittenFile> {
         for path in paths_of(start, &words) {
             let known = files.iter().position(|file| file.path == path).map(|known| files.remove(known));
             let is_new = known.map_or(Deed::of(&words) == Deed::Created, |known| known.is_new);
-            let name = path.strip_prefix(start).unwrap_or(&path).display().to_string();
+            let name = name_of(start, &path);
             let content = content.map(str::to_owned);
             files.push(WrittenFile { name, path, is_new, command: place, content });
         }
