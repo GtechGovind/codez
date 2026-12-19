@@ -28,6 +28,9 @@ sequenceDiagram
         AI-->>App: text streams in
         AI-->>Loop: tool calls
         Loop->>Tools: reads 4 at a time, writes one by one
+        opt a big task
+            Tools-)Tools: agent starts up to 6 subchats, each with its own loop
+        end
         Tools-->>App: live output
         Tools-->>Loop: output, start and end within 16 KB
         You-)Loop: a message sent while it works waits for the next step
