@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Added
 
 - Commands that only read, such as `ls`, `cat`, `grep`, `git status` and `search`, run at the same time when the
@@ -68,6 +70,7 @@ The first release.
 - A command palette on <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>, and light and dark themes.
 - Installers for macOS, Windows, and Linux (`.deb` and `.tar.gz`), and one line that installs on macOS and Linux.
 
-[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/GtechGovind/codez/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/GtechGovind/codez/compare/v0.0.1...v0.1.0
 [0.0.1]: https://github.com/GtechGovind/codez/releases/tag/v0.0.1
