@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 /// Runs a command in a temporary project folder. The output goes to `output.txt` in there.
 async fn run_with(settings: &Settings, project: &TempDir, command: &str, seconds: u64) -> BashResult {
-    let bash = Bash::new(project.path(), settings).unwrap();
+    let bash = Bash::new(project.path(), settings, Default::default()).unwrap();
     let output_file = project.path().join("output.txt");
     let control = Control { on_output: &|_| {}, stop: &CancellationToken::new() };
     bash.run(command, Some(Duration::from_secs(seconds)), &output_file, &control).await.unwrap()
@@ -83,7 +83,7 @@ async fn long_output_is_cut_in_the_middle_but_kept_in_the_file() {
 #[tokio::test]
 async fn output_is_reported_while_the_command_runs() {
     let project = tempfile::tempdir().unwrap();
-    let bash = Bash::new(project.path(), &Settings::default()).unwrap();
+    let bash = Bash::new(project.path(), &Settings::default(), Default::default()).unwrap();
     let pieces = Mutex::new(Vec::new());
     let control =
         Control { on_output: &|text| pieces.lock().unwrap().push(text), stop: &CancellationToken::new() };
@@ -97,7 +97,7 @@ async fn output_is_reported_while_the_command_runs() {
 #[tokio::test]
 async fn a_stop_kills_the_command_and_its_children_but_keeps_the_output() {
     let project = tempfile::tempdir().unwrap();
-    let bash = Bash::new(project.path(), &Settings::default()).unwrap();
+    let bash = Bash::new(project.path(), &Settings::default(), Default::default()).unwrap();
     let stop = CancellationToken::new();
     let control = Control { on_output: &|_| stop.cancel(), stop: &stop };
     let command = "(sleep 3; echo alive > child.txt) & echo started; wait";

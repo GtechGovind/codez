@@ -16,7 +16,7 @@ subchats with one tool, `agent`. There are no locks: the prompt asks the agents 
   limit, with the final answer of each, or how it ended.
 - **AC4** `message` sends a follow-up to a subchat that is not working. `list` shows each subchat of the
   session with its status and cost. `stop` stops one.
-- **AC5** A subchat has bash, search and remember, but not `agent`. Only the parent manages subchats.
+- **AC5** A subchat has bash, search, remember and process, but not `agent`. Only the parent manages subchats.
 - **AC6** The parent's prompt says to give each file to one agent only, so that no two agents write the same
   file or make changes that conflict. A subchat's prompt says to change only the files its task names, and to
   report to the parent agent.

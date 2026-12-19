@@ -35,7 +35,7 @@ pub const PARENT_NOTE: &str = "\
 # Subchats
 
 When the task splits into independent parts, the `agent` tool can start up to 6 subchats that work at the same \
-time. A subchat is a helper agent in this folder, with bash, search and remember. It does not see this \
+time. A subchat is a helper agent in this folder, with bash, search, remember and process. It does not see this \
 conversation, so its prompt must say all it needs: the goal, the files, how to check. `wait` returns their final \
 answers.
 

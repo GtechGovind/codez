@@ -2,8 +2,10 @@
 //!
 //! To add a tool: write its file, then add it to [`Tools::specs`] and [`Tools::run`].
 
+pub mod background;
 pub mod bash;
 pub mod output;
+pub mod read_only;
 pub mod remember;
 pub mod search;
 pub mod team;
@@ -17,6 +19,7 @@ use crate::{
     domain::{Settings, ToolCall},
     project::Project,
 };
+use background::Background;
 use bash::{Bash, Control};
 use team::Team;
 
@@ -31,13 +34,22 @@ pub struct ToolSpec {
 pub struct Tools {
     bash: Bash,
     project: Arc<Project>,
+    background: Arc<Background>,
+    output_limit: usize,
     /// The subchats this agent manages. `None` in a subchat: only the parent manages.
     team: Option<Team>,
 }
 
 impl Tools {
-    pub fn new(folder: &Path, settings: &Settings, project: Arc<Project>) -> Result<Self> {
-        Ok(Self { bash: Bash::new(folder, settings)?, project, team: None })
+    /// `background` holds the background processes of the session, which outlive this task.
+    pub fn new(
+        folder: &Path,
+        settings: &Settings,
+        project: Arc<Project>,
+        background: Arc<Background>,
+    ) -> Result<Self> {
+        let bash = Bash::new(folder, settings, background.clone())?;
+        Ok(Self { bash, project, background, output_limit: settings.output_limit, team: None })
     }
 
     /// The index of the project folder.
@@ -55,9 +67,14 @@ impl Tools {
     }
 
     pub fn specs(&self) -> Vec<ToolSpec> {
-        let mut specs = vec![bash::spec(), search::spec(), remember::spec()];
+        let mut specs = vec![bash::spec(), search::spec(), remember::spec(), background::spec()];
         specs.extend(self.team.is_some().then(team::spec));
         specs
+    }
+
+    /// Whether a call only reads, so that it can run at the same time as others that only read.
+    pub fn is_read_only(call: &ToolCall) -> bool {
+        read_only::is_read_only(call)
     }
 
     /// Runs a tool and returns the text for the AI. A problem is also text, so the AI can react to it.
@@ -70,8 +87,11 @@ impl Tools {
             }
             "search" => search::call(&self.project, &call.input).await,
             "remember" => remember::call(&self.project, &call.input).await,
+            "process" => background::call(&self.background, &call.input, self.output_limit),
             "agent" if let Some(team) = &self.team => team.call(&call.input).await,
-            other => return format!("There is no tool named {other:?}. Use bash, search or remember."),
+            other => {
+                return format!("There is no tool named {other:?}. Use bash, search, remember or process.");
+            }
         };
         // The same last line as bash, so that the app and the AI read every tool the same way.
         let (text, code) = match result {

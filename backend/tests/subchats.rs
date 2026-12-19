@@ -128,11 +128,11 @@ async fn only_the_parent_manages() {
         tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect()
     };
     let parent = &setup.requests(PARENT)[0];
-    assert_eq!(tools(parent), ["bash", "search", "remember", "agent"]);
+    assert_eq!(tools(parent), ["bash", "search", "remember", "process", "agent"]);
     assert!(parent["system"].to_string().contains("Give every file to one agent only"));
 
     let subchat = &setup.requests(SUBCHAT)[0];
-    assert_eq!(tools(subchat), ["bash", "search", "remember"]);
+    assert_eq!(tools(subchat), ["bash", "search", "remember", "process"]);
     assert!(subchat["system"].to_string().contains("Change only the files your task names"));
 }
 

@@ -31,7 +31,7 @@ pub struct AssistantMessage {
     pub reasoning: Vec<Value>,
 }
 
-/// A request from the AI to run a tool: `bash`, `search` or `remember`.
+/// A request from the AI to run a tool: `bash`, `search`, `remember` or `process`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
@@ -54,6 +54,15 @@ impl ToolCall {
                 format!("search: {}", queries.join(" | "))
             }
             "remember" => format!("remember: {}", text("folder")),
+            "process" => {
+                let id = self.input.get("id").and_then(Value::as_u64);
+                let stop = self.input.get("stop").and_then(Value::as_bool).unwrap_or(false);
+                match id {
+                    Some(id) if stop => format!("process: stop {id}"),
+                    Some(id) => format!("process: read {id}"),
+                    None => "process: list".into(),
+                }
+            }
             other => other.to_owned(),
         }
     }

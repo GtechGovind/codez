@@ -16,13 +16,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::run_task,
-    domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage},
+    domain::{BackgroundProcess, Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage},
     files::{read_json, write_json},
     keys::Keys,
     llm::{AiClient, check_model, provider_of},
     project::Projects,
     session::{Session, SessionStore, to_markdown},
-    tools::{Tools, output::read_full, team::Team},
+    tools::{Tools, background::Background, output::read_full, team::Team},
 };
 
 /// Cheap to clone: the clones share everything.
@@ -33,6 +33,8 @@ pub struct Backend {
     projects: Arc<Projects>,
     keys: Keys,
     running: RunningTasks,
+    /// The background processes of each session. Dropping them, when the app quits, stops them.
+    background: Arc<Mutex<HashMap<String, Arc<Background>>>>,
 }
 
 impl Backend {
@@ -41,9 +43,10 @@ impl Backend {
         Self {
             settings_file: home.join("settings.json"),
             sessions: SessionStore::new(home.join("sessions")),
-            projects: Arc::new(Projects::new()),
+            projects: Arc::default(),
             keys,
             running: RunningTasks::default(),
+            background: Arc::default(),
         }
     }
 
@@ -110,6 +113,11 @@ impl Backend {
         // Held until the files are gone, so that no task can start meanwhile.
         let _tasks = ids.iter().map(|id| self.running.start(id)).collect::<Result<Vec<_>>>();
         let _tasks = _tasks.context("stop the task first")?;
+        for id in &ids {
+            if let Some(background) = self.lock_background().remove(*id) {
+                background.stop_all();
+            }
+        }
         ids.iter().try_for_each(|id| self.sessions.delete(id))
     }
 
@@ -171,7 +179,8 @@ impl Backend {
         }
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
         let ai = AiClient::new(&settings, api_key)?;
-        let mut tools = Tools::new(&session.info.folder, &settings, self.projects.get(&session.info.folder))?;
+        let project = self.projects.get(&session.info.folder);
+        let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
         let text = text.trim().to_owned();
 
         let (sender, receiver) = unbounded_channel();
@@ -208,9 +217,35 @@ impl Backend {
         Ok(receiver)
     }
 
-    /// Stops the running task. Does nothing if there is none.
+    /// Stops the running task, and the background processes of the session.
     pub fn stop(&self, session_id: &str) {
         self.running.stop(session_id);
+        if let Some(background) = self.lock_background().get(session_id) {
+            background.stop_all();
+        }
+    }
+
+    // ---- Background processes ----
+
+    /// The processes that the agent started in the background in this session, also those that ended, the
+    /// first first. Cheap enough to call every second.
+    pub fn background_processes(&self, session_id: &str) -> Vec<BackgroundProcess> {
+        let background = self.lock_background().get(session_id).cloned();
+        background.map(|background| background.list()).unwrap_or_default()
+    }
+
+    /// Stops one background process. Does nothing if it is not running.
+    pub fn stop_background_process(&self, session_id: &str, id: usize) -> Result<()> {
+        let background = self.lock_background().get(session_id).cloned();
+        background.context("this session has no background processes")?.stop(id)
+    }
+
+    fn background_of(&self, session_id: &str) -> Arc<Background> {
+        self.lock_background().entry(session_id.into()).or_default().clone()
+    }
+
+    fn lock_background(&self) -> MutexGuard<'_, HashMap<String, Arc<Background>>> {
+        self.background.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     // ---- Settings and keys ----
