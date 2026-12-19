@@ -5,11 +5,6 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
-### Changed
-
-- Every release has the same notes: what is new from this changelog, the install steps and the files, and
-  `SHA256SUMS.txt` with the checksum of every installer. No more lists of pull requests.
-
 ## [0.2.0] - 2026-12-19
 
 ### Added
@@ -41,6 +36,8 @@ and versions follow [Semantic Versioning](https://semver.org).
   window. Errors show the reason the provider gave, and free local models show no cost.
 - In a narrow window the sidebar and the side panel lie over the page, and Esc or a click beside them closes
   them. Everything keeps its shape at the largest text size.
+- Every release has the same notes: what is new from this changelog, the install steps and the files, and
+  `SHA256SUMS.txt` with the checksum of every installer. No more lists of pull requests.
 
 ### Fixed
 
