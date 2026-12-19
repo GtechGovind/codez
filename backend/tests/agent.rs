@@ -41,7 +41,7 @@ impl Setup {
     async fn run(&mut self, model: &str, text: &str) -> Result<String> {
         let settings = self.ai.settings(model);
         let client = AiClient::new(&settings, Some("test-key".into()))?;
-        let index = Arc::new(Project::new(self.project.path(), &self._home.path().join("projects")));
+        let index = Arc::new(Project::new(self.project.path()));
         let tools = Tools::new(self.project.path(), &settings, index)?;
         let (stop, log) = (CancellationToken::new(), &self.log);
         let answer =
