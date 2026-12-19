@@ -65,7 +65,7 @@ fn palette_lists_actions() {
         ("New session", "N"),
         ("Switch model", "M"),
         ("Open a folder", "O"),
-        ("Show or hide output pane", "J"),
+        ("Show or hide side panel", "J"),
         ("Edit transcript", "E"),
         ("Settings", ","),
     ];

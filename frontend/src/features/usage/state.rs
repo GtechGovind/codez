@@ -78,6 +78,15 @@ pub struct ModelRow {
     pub usage: ModelUsage,
 }
 
+impl Summary {
+    /// Only local models were used, so there is no cost to show.
+    pub fn is_free(&self) -> bool {
+        self.cost_usd == 0.0
+            && !self.models.is_empty()
+            && self.models.iter().all(|model| provider_of(&model.name) == Some(OLLAMA))
+    }
+}
+
 impl ModelRow {
     pub fn cost(&self) -> String {
         match self.usage.cost_usd {

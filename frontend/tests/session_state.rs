@@ -317,7 +317,8 @@ fn a_retry_discards_the_text_of_the_turn() {
 #[test]
 fn times_are_short() {
     assert_eq!([words::clock(41.9), words::clock(3723.0)], ["0:41", "1:02:03"]);
-    assert_eq!([words::command_time(9.82), words::command_time(134.0)], ["9.8 s", "2m 14s"]);
+    assert_eq!([words::command_time(9.82), words::command_time(134.0)], ["9.8s", "2m 14s"]);
+    assert_eq!(words::command_time(0.01), "<0.1s", "a quick command does not say 0.0s");
     assert_eq!([words::time_limit(90.0), words::time_limit(120.0)], ["90 s", "2 min"]);
 }
 

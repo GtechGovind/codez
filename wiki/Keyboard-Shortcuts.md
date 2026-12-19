@@ -9,7 +9,7 @@ On a Mac use <kbd>⌘</kbd>. On Windows and Linux use <kbd>Ctrl</kbd>.
 | <kbd>Esc</kbd> | Stop the agent (first it closes a large picture or the `@` list) |
 | <kbd>⌘</kbd> <kbd>M</kbd> | Switch model |
 | <kbd>⌘</kbd> <kbd>O</kbd> | Open a folder |
-| <kbd>⌘</kbd> <kbd>J</kbd> | Show or hide the output pane |
+| <kbd>⌘</kbd> <kbd>J</kbd> | Show or hide the side panel |
 | <kbd>⌘</kbd> <kbd>E</kbd> | Edit the transcript |
 | <kbd>⌘</kbd> <kbd>↑</kbd> | Previous session |
 | <kbd>⌘</kbd> <kbd>↓</kbd> | Next session |

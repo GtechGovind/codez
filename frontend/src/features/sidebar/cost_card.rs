@@ -6,6 +6,7 @@ use gpui_kit::{Context, FontWeight, div, prelude::*, px};
 use super::{Sidebar, clock::Clock, pressed};
 use crate::{
     app::Route,
+    features::usage::state::dollars,
     theme::{TextStyles, colors, radius},
     ui,
 };
@@ -75,11 +76,6 @@ impl Sidebar {
                 sidebar.app.update(cx, |app, cx| app.show(Route::Usage, cx));
             }))
             .child(div().flex().items_end().gap(px(2.0)).w(px(44.0)).h(px(BAR_HEIGHT)).children(bars))
-            .child(
-                div()
-                    .text_caption()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("${:.2}", costs.today())),
-            )
+            .child(div().text_caption().font_weight(FontWeight::SEMIBOLD).child(dollars(costs.today())))
     }
 }

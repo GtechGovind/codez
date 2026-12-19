@@ -20,6 +20,15 @@ and versions follow [Semantic Versioning](https://semver.org).
 - Many small UI fixes: tooltips no longer cover open menus, sidebar dots show a chat's last result from the
   start, toasts are centred and read as plain sentences, icons grow with the text size, and the message box,
   transcript and Settings line up with the rest of the app.
+- Try again goes on from where the task failed, without a new message. Files can be dropped anywhere in the
+  window. Errors show the reason the provider gave, and free local models show no cost.
+- In a narrow window the sidebar and the side panel lie over the page, and Esc or a click beside them closes
+  them. Everything keeps its shape at the largest text size.
+
+### Fixed
+
+- The project index no longer reads files that look like secrets, such as `.env`.
+- Esc with no task running no longer stops background servers.
 
 ## [0.2.0] - 2026-12-19
 

@@ -16,7 +16,7 @@ use gpui_kit::{
 };
 
 use super::{
-    attach_box::{drop_zone, takes_drops},
+    attach_box::drop_zone,
     chat::Chat,
     command_rows::{command_row, group_row, last_glow},
     composer::Composer,
@@ -409,7 +409,7 @@ impl Render for SessionPage {
         self.follow_session(cx);
         let composer = div().w_full().max_w(px(COMPOSER_WIDTH)).child(self.composer.clone());
         let messages = self.chat().map(|chat| self.messages(chat, window, cx));
-        takes_drops(div(), &self.composer)
+        div()
             .relative()
             .flex()
             .flex_col()

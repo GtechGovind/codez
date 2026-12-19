@@ -5,8 +5,8 @@ use std::{cell::Cell, rc::Rc};
 use anyhow::Result;
 use gpui_kit::{
     AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity,
-    MouseButton, MouseDownEvent, Pixels, Stateful, Task, TaskExt, Window, WindowBounds, WindowOptions,
-    canvas, component::TitleBar, deferred, div, point, prelude::*, px, size,
+    ExternalPaths, MouseButton, MouseDownEvent, Pixels, Stateful, Task, TaskExt, Window, WindowBounds,
+    WindowOptions, canvas, component::TitleBar, deferred, div, point, prelude::*, px, size,
 };
 
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
     },
     preferences::{Preferences, WindowPlace},
     theme::{self, TextStyles, colors, motion, radius, tokens},
-    title_bar::{self, MENU_SIZE, WindowTop},
+    title_bar::{self, HEADER_HEIGHT, MENU_SIZE, WindowTop},
     ui::{self, IconName},
 };
 
@@ -243,6 +243,15 @@ impl Workspace {
         }
     }
 
+    /// Closes the side panel while it lies over the session.
+    fn close_pane(&mut self, cx: &mut Context<Self>) {
+        if self.pane_over && self.is_pane_wanted(cx) {
+            self.app.update(cx, |app, cx| {
+                app.save_preferences(|preferences| preferences.output_pane_open = false, cx)
+            });
+        }
+    }
+
     fn is_pane_wanted(&self, cx: &App) -> bool {
         let app = self.app.read(cx);
         app.preferences.output_pane_open && app.current.is_some() && app.route == Route::Session
@@ -383,14 +392,28 @@ impl Workspace {
     }
 
     fn output_pane(&self, is_open: bool, shown: f32, top: WindowTop, cx: &mut Context<Self>) -> Div {
+        let (top_gap, bottom_gap) = match self.pane_over {
+            true => (top.sheet_gap() + px(HEADER_HEIGHT), px(PANE_ABOVE_COMPOSER)),
+            false => (top.sheet_gap(), px(GAP)),
+        };
+        // A click on the chat closes it. The header is left out: its own button closes it there.
+        let header_end = top.sheet_gap() + px(HEADER_HEIGHT);
+        let close = cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+            if event.position.y > header_end {
+                workspace.close_pane(cx);
+            }
+        });
         div()
             .absolute()
-            .top(top.sheet_gap())
-            .bottom(px(GAP))
+            .top(top_gap)
+            .bottom(bottom_gap)
             .right(px(GAP - SLIDE * (1.0 - shown)))
             .w(px(self.pane_width))
             .opacity(shown)
-            .when(self.pane_over, |pane| pane.rounded(radius::GROUP).shadow(tokens::high_shadow()).occlude())
+            .when(self.pane_over, |pane| {
+                let pane = pane.rounded(radius::GROUP).shadow(tokens::high_shadow()).occlude();
+                pane.when(is_open, |pane| pane.on_mouse_down_out(close))
+            })
             .child(self.output.clone())
             .map(|pane| match is_open {
                 true => pane.child(self.output_edge(self.pane_width, cx)),
@@ -424,12 +447,15 @@ impl Workspace {
             .absolute()
             .top_0()
             .left(px(-SLIDE * (1.0 - shown)))
-            .bottom(px(GAP))
+            // A drawer from the window's edge: full height, rounded only where it ends.
+            .bottom_0()
             .w(px(SIDEBAR_WIDTH + 2.0 * GAP))
             .px(px(GAP))
             .pt(top.sheet_gap() + top.sidebar_gap())
+            .pb(px(GAP))
             .bg(colors(cx).shell)
-            .rounded(radius::GROUP)
+            .rounded_tr(radius::GROUP)
+            .rounded_br(radius::GROUP)
             .shadow(tokens::high_shadow())
             .occlude()
             .opacity(shown)
@@ -500,6 +526,8 @@ impl Workspace {
 const TOAST_GAP: f32 = 8.0;
 /// From the bottom of a session page: above its message box and the line under it.
 const TOAST_ABOVE_COMPOSER: f32 = 190.0;
+/// Over the session, the side panel leaves its header and the message box free.
+const PANE_ABOVE_COMPOSER: f32 = 170.0;
 
 impl ShownToast {
     /// Its place opens and closes with it, so the toasts above move up and down with it. A new toast comes
@@ -612,13 +640,24 @@ impl Render for Workspace {
             match action {
                 UserAction::ToggleSidebar if is_narrow => workspace.is_peeking = !workspace.is_peeking,
                 UserAction::Stop if workspace.is_peeking => workspace.is_peeking = false,
+                UserAction::Stop if workspace.pane_over && workspace.is_pane_wanted(cx) => {
+                    workspace.close_pane(cx)
+                }
                 _ => return,
             }
             cx.stop_propagation();
             cx.notify();
         });
+        // Files dropped anywhere, the sidebar too, go to the message box. Its frame takes them first.
+        let drop = cx.listener(|workspace, dropped: &ExternalPaths, window, cx| {
+            if workspace.app.read(cx).route == Route::Session {
+                let paths = dropped.paths().to_vec();
+                SessionView::add_dropped(&workspace.session, paths, window, cx);
+            }
+        });
         div()
             .capture_action(peek)
+            .on_drop(drop)
             .relative()
             .flex()
             .flex_col()

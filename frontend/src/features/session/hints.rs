@@ -222,7 +222,7 @@ fn file_names(paths: &[String]) -> String {
 
 /// `0.2s`, `2m 14s`, as a terminal writes it.
 pub fn seconds_text(seconds: f64) -> String {
-    if seconds < 60.0 { format!("{seconds:.1}s") } else { super::words::task_time(seconds) }
+    super::words::command_time(seconds)
 }
 
 #[cfg(test)]

@@ -80,7 +80,7 @@ fn tiles(summary: &Summary, cx: &App) -> impl IntoElement {
         .text_color(colors(cx).secondary)
         .child(format!("/ {}", tokens(summary.output_tokens)));
     let mut tiles = vec![
-        tile("Cost", dollars(summary.cost_usd), None, cx),
+        tile("Cost", if summary.is_free() { "Free".into() } else { dollars(summary.cost_usd) }, None, cx),
         tile("Tokens in / out", tokens(summary.input_tokens), Some(output), cx),
         tile("From cache", summary.cached_share(), None, cx),
     ];
@@ -245,7 +245,9 @@ impl Render for UsageView {
             .child(self.header(cx))
             .child(div().mt(px(24.0)).mb(px(14.0)).child(self.fade_in("tiles", tiles(&summary, cx))))
             .child(note)
-            .child(div().mt(px(28.0)).child(chart(&summary, self.range, window, cx)))
+            .when(!summary.is_free(), |page| {
+                page.child(div().mt(px(28.0)).child(chart(&summary, self.range, window, cx)))
+            })
             .children(table.map(|table| div().mt(px(34.0)).child(self.fade_in("models", table))));
         let screen = div().id("usage").size_full().overflow_y_scroll();
         screen.px(px(24.0)).pt(px(36.0)).pb(px(32.0)).child(page)

@@ -49,10 +49,11 @@ impl SettingsView {
             .child(self.header(cx))
             .child(self.search_field(cx))
             .child(list);
-        // The gap is outside of what scrolls.
+        // With large text it grows, so that no page's name is cut. The gap is outside of what scrolls.
+        let growth = (self.app.read(cx).preferences.text_size / 16.0).max(1.0);
         div()
             .flex_none()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(SIDEBAR_WIDTH * growth))
             .h_full()
             .pt(top.sidebar_gap())
             .child(fade_in("settings-nav", nav))

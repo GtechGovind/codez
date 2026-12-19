@@ -204,9 +204,14 @@ fn clock(command: &Command, glow: f32) -> Div {
 }
 
 /// Takes the room that is left, so that the time is always at the right edge.
+/// The dot has the same room on both sides.
 fn hint(text: String) -> Div {
-    let hint = div().flex_1().min_w_0().truncate().text_size(scaled(13.0));
-    hint.when(!text.is_empty(), |hint| hint.child(format!("· {text}")))
+    let hint = div().flex().flex_1().min_w_0().gap(px(5.0)).text_size(scaled(13.0));
+    hint.when(!text.is_empty(), |hint| {
+        hint.ml(px(-4.0))
+            .child(div().flex_none().child("·"))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+    })
 }
 
 /// The icon of a finished command. First it is a check that draws itself, if the command went well and

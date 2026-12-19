@@ -148,25 +148,27 @@ impl Composer {
         let tooltip = if is_working { "Stop (Esc)" } else { "Send (Enter)" };
         let stop = if is_working { 1.0 } else { 0.0 };
         let stop = motion::glide("stop", stop, motion::STANDARD, window, cx);
-        // The button keeps its size, so its sign does too, or it would sit off centre with large text.
-        let arrow = fixed_icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
+        // The button and its sign grow with the text, like every other icon.
+        let k = self.app.read(cx).preferences.text_size / 16.0;
+        let arrow = fixed_icon(IconName::ArrowUp, 17.0 * k, on_ink.opacity(1.0 - stop))
             .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
-        let side = 9.0 * stop;
+        let side = 9.0 * k * stop;
+        let middle = 8.5 * k - side / 2.0;
         let square = div()
             .absolute()
-            .top(px(8.5 - side / 2.0))
-            .left(px(8.5 - side / 2.0))
+            .top(px(middle))
+            .left(px(middle))
             .size(px(side))
-            .rounded(px(2.0))
+            .rounded(px(2.0 * k))
             .bg(on_ink.opacity(stop));
-        let symbol = div().relative().size(px(17.0)).child(arrow).child(square);
+        let symbol = div().relative().size(px(17.0 * k)).child(arrow).child(square);
         div()
             .id("send-or-stop")
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(if is_home { 36.0 } else { 34.0 }))
+            .size(px(if is_home { 36.0 } else { 34.0 } * k))
             .rounded_full()
             .bg(ink)
             .when(is_stopping, |button| button.opacity(0.45))

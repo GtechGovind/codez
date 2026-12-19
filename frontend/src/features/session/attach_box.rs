@@ -776,13 +776,3 @@ pub fn drop_zone(composer: &Entity<Composer>, cx: &App) -> Option<Stateful<Div>>
         .child(label);
     Some(zone)
 }
-
-/// Takes files dropped on the page also when the frame of [`drop_zone`] is not drawn: GPUI may not draw again
-/// when a drag comes in right after a key press.
-pub fn takes_drops(page: Div, composer: &Entity<Composer>) -> Div {
-    let composer = composer.clone();
-    page.on_drop(move |dropped: &ExternalPaths, window, cx| {
-        let paths = dropped.paths().to_vec();
-        composer.update(cx, |composer, cx| composer.add_paths(paths, window, cx));
-    })
-}

@@ -11,11 +11,7 @@ use gpui_kit::{
     px, relative, white,
 };
 
-use super::{
-    attach_box::{drop_zone, takes_drops},
-    composer::Composer,
-    controls::chevron,
-};
+use super::{attach_box::drop_zone, composer::Composer, controls::chevron};
 use crate::workspace::{COMPACT_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     actions::{Run, UserAction, shortcut_of},
@@ -459,7 +455,7 @@ impl Render for Home {
             .px(px(40.0))
             .py(px(48.0))
             .child(column);
-        takes_drops(div(), &self.composer)
+        div()
             .relative()
             .size_full()
             .on_action(cx.listener(Self::on_shortcut))

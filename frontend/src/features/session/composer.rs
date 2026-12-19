@@ -162,7 +162,12 @@ impl Composer {
         // The event can come before the news that another session is shown.
         self.follow_session(window, cx);
         match event {
-            AppEvent::FillComposer(text) => self.set_text(text, window, cx),
+            // What the user typed already stays.
+            AppEvent::FillComposer(text) => {
+                let typed = self.input.read(cx).value().trim_end().to_owned();
+                let text = if typed.is_empty() { text.clone() } else { format!("{typed}\n\n{text}") };
+                self.set_text(&text, window, cx)
+            }
             AppEvent::GiveBack(session, draft) if *session == self.session => {
                 let mut current = self.draft(cx);
                 current.append(draft.clone());
@@ -442,7 +447,7 @@ fn placeholder(app: &AppState) -> &'static str {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_home = self.app.read(cx).current.is_none();
-        // Esc is the Stop shortcut. It closes the large picture or the list of files first.
+        // Esc is the Stop shortcut. It closes the large picture, the list of files or a problem first.
         let escape = cx.listener(|composer, action: &Run, window, cx| {
             if action.0 != UserAction::Stop {
                 return;
@@ -451,6 +456,11 @@ impl Render for Composer {
                 composer.close_zoom(window, cx);
                 cx.stop_propagation();
             } else if composer.mention.take().is_some() {
+                cx.notify();
+                cx.stop_propagation();
+            } else if !composer.is_working(cx) && composer.problem.take().is_some() {
+                // A problem was read; Esc puts it away.
+                composer.problem_text = None;
                 cx.notify();
                 cx.stop_propagation();
             }

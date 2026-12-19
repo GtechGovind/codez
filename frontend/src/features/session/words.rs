@@ -27,9 +27,13 @@ pub fn task_time(seconds: f64) -> String {
     }
 }
 
-/// How long a command took: `9.8 s`, `2m 14s`.
+/// How long a command took: `<0.1s`, `9.8s`, `2m 14s`. The chat and the side panel both write it so.
 pub fn command_time(seconds: f64) -> String {
-    if seconds < 60.0 { format!("{seconds:.1} s") } else { task_time(seconds) }
+    match seconds {
+        _ if seconds < 0.05 => "<0.1s".into(),
+        _ if seconds < 60.0 => format!("{seconds:.1}s"),
+        _ => task_time(seconds),
+    }
 }
 
 /// `90 s`, `2 min`.
@@ -150,8 +154,13 @@ fn capitalized(text: &str) -> String {
 fn http_reason(message: &str) -> Option<String> {
     let (status, body) = message.strip_prefix("HTTP ")?.split_once(": ")?;
     let code = status.split(' ').next()?;
-    let body: Option<Value> = serde_json::from_str(body).ok();
-    let text = body.as_ref().and_then(|body| body.pointer("/error/message")?.as_str());
+    // Providers say why in different places: OpenAI style, Ollama style, or as plain text.
+    let text = match serde_json::from_str::<Value>(body) {
+        Ok(json) => ["/error/message", "/error", "/message", "/detail"]
+            .iter()
+            .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned)),
+        Err(_) => Some(body.trim().to_owned()).filter(|text| !text.is_empty() && !text.starts_with('<')),
+    };
     Some(text.map_or_else(|| format!("Error {code}"), |text| format!("Error {code}: {text}")))
 }
 
@@ -165,5 +174,8 @@ mod tests {
         assert_eq!(error_sentence(error), "Could not open info.json: denied.");
         assert_eq!(error_sentence("the folder is gone.\nCaused by: x"), "The folder is gone.");
         assert_eq!(failure_reason("the provider refused"), "The provider refused.");
+        let ollama = r#"HTTP 400 Bad Request: {"error":"model 'qwen3' does not support tools"}"#;
+        assert_eq!(failure_reason(ollama), "Error 400: model 'qwen3' does not support tools.");
+        assert_eq!(failure_reason("HTTP 502 Bad Gateway: <html>"), "Error 502.");
     }
 }

@@ -45,6 +45,8 @@ impl ContextMeter {
     fn button(&self, fill: ContextFill, share: f32, open: f32, cx: &mut Context<Self>) -> Stateful<Div> {
         let cost = self.app.read(cx).session().and_then(|session| session.info.usage.cost_usd);
         let text = match (self.is_short, fill.window) {
+            // Nothing was sent yet, such as in a new or a copied session.
+            _ if fill.tokens == 0 => None,
             // The details still have the numbers.
             (true, Some(_)) => None,
             (true, None) => Some(summary(&fill, None)),
