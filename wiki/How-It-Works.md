@@ -1,6 +1,6 @@
 # How it works
 
-Codez is one loop and one tool.
+Codez is one loop and five small tools, built around `bash`.
 
 ```mermaid
 flowchart LR
@@ -22,10 +22,12 @@ flowchart LR
 
 If you stop a task, the running command is stopped and keeps what it printed.
 
-## Why one tool
+## Why so few tools
 
-`bash` can already read, write, search, build and test, with every program you have installed. One tool means a
-short prompt: 908 tokens before your message. The rest of the window is for your code.
+`bash` can already read, write, search, build and test, with every program you have installed. Next to it there
+are only `search` (the project index), `remember` (notes for later sessions), `process` (servers in the background)
+and `agent` (subchats). Few tools mean a short prompt: 1,897 tokens before your message. The rest of the window is
+for your code.
 
 ## Why it is cheap
 

@@ -4,11 +4,13 @@
 
 # Codez
 
-### The coding agent that respects your context, your wallet and your machine.
+### The open source AI coding agent, as a fast native desktop app.
 
-Native Rust. GPU-rendered. One tool. Any model. **908 tokens of overhead.**
+Native Rust. GPU-rendered. Any model. No account. **Under 2,000 tokens of overhead.**
 
 [![Release](https://img.shields.io/github/v/release/GtechGovind/codez)](https://github.com/GtechGovind/codez/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/GtechGovind/codez/total)](https://github.com/GtechGovind/codez/releases)
+[![Stars](https://img.shields.io/github/stars/GtechGovind/codez?style=flat)](https://github.com/GtechGovind/codez/stargazers)
 [![macOS](https://github.com/GtechGovind/codez/actions/workflows/macos.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/macos.yml)
 [![Windows](https://github.com/GtechGovind/codez/actions/workflows/windows.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/windows.yml)
 [![Linux](https://github.com/GtechGovind/codez/actions/workflows/linux.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/linux.yml)
@@ -20,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/inst
 
 **macOS and Linux in one line, or [download the installer](https://github.com/GtechGovind/codez/releases/latest) for macOS, Windows or Linux**
 
-[Website](https://gtechgovind.github.io/codez/) · [Wiki](https://github.com/GtechGovind/codez/wiki) · [Discussions](https://github.com/GtechGovind/codez/discussions) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
+[Website](https://gtechgovind.github.io/codez/) · [Compare](https://gtechgovind.github.io/codez/compare.html) · [Wiki](https://github.com/GtechGovind/codez/wiki) · [Discussions](https://github.com/GtechGovind/codez/discussions) · [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -34,11 +36,13 @@ always see exactly what happens.
 
 | | |
 |---|---|
-| **🪶 A featherweight context** | The whole system prompt and tool schema are 908 tokens. More than 99.9% of a 1M window is left for your code. |
+| **🪶 A featherweight context** | The whole system prompt and all tool schemas are 1,897 tokens. More than 99.8% of a 1M window is left for your code. |
 | **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live cost for every session, day and model. |
 | **⚡ Native speed** | Pure Rust, rendered on the GPU. No Electron, no browser engine. The agent loop adds 2.7 ms to a turn. |
 | **🔓 Zero lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. |
 | **🔐 Local first** | No account, no middleman. Requests go straight to your provider, keys stay in your system's credential store, and sessions are plain JSON on your disk. |
+| **🧭 Knows your project** | Each folder gets a small index on disk, built with no AI. Every session starts with a map, so the agent finds code in one step. |
+| **👥 Works in parallel** | Reads run up to 4 at a time, servers keep running in the background, and a big task can split over up to 6 subchats. |
 | **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
 | **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 40 KB that matter, and the full log is one click away. |
 
@@ -46,18 +50,59 @@ always see exactly what happens.
 
 ![Codez in its dark theme: the chat on the left, the terminal on the right](docs/images/session-dark.png)
 
+## Get more from every frontier model
+
+The model does the thinking. Codez makes sure every token it reads is worth reading, whichever model you choose.
+
+- **More room for your code.** The fixed part of every request is 1,897 tokens. The rest of the window holds your
+  files, your errors and your history, so the model keeps the whole task in view.
+- **A map before the first step.** The project index tells the model where things are, so it searches once instead
+  of spending turns on `ls` and `cat`.
+- **No floods of output.** A long log reaches the model as its start and its end, where the summary and the errors
+  are. The full log stays in a file the model can read when it needs more.
+- **Long tasks stay sharp.** The model can drop what it no longer needs from its own transcript, so a long task keeps
+  its focus.
+- **The cache does the heavy lifting.** Every turn reuses what the provider already has, which makes the same task
+  about 85% cheaper and faster to start.
+- **The right model for each step.** Plan with the strongest model, then switch to a fast one to finish, in the same
+  session.
+
+## How Codez compares
+
+There are great coding agents, and many people use more than one. This is where Codez stands out.
+
+| | **Codez** | Claude Code | Codex | Cursor | Aider | opencode |
+|---|---|---|---|---|---|---|
+| **What it is** | Native desktop app, in Rust | Terminal, IDE, desktop and web | Terminal, IDE, desktop and web | Code editor | Terminal | Terminal |
+| **Models** | Any provider, local with Ollama, switch mid-session | Claude models | OpenAI models | Several, through Cursor | Any provider | Any provider |
+| **Sign-up** | None, only a key, or none with Ollama | Anthropic account or API key | ChatGPT account or API key | Cursor account | None | None |
+| **License** | MIT | Proprietary | Apache-2.0 | Proprietary | Apache-2.0 | MIT |
+
+<sub>From each project's own website and license on 19 December 2026. These tools change fast: if something is out of
+date, [open an issue](https://github.com/GtechGovind/codez/issues/new/choose). The
+[comparison page](https://gtechgovind.github.io/codez/compare.html) has more detail.</sub>
+
+**What you get with Codez:**
+
+- A native app drawn on the GPU, with a live terminal beside the chat that shows every command as it runs.
+- Every model you have a key for, in one place, and the freedom to switch in the middle of a task.
+- A fixed context of 1,897 tokens that you can measure yourself with one command.
+- The cost of every session, day and model, always in view.
+- Your sessions as plain files on your own disk, with no account and no server in between.
+
 ## The numbers
 
-Measured on 17 December 2026 with version 0.0.1 on a Mac with an M5 processor and 32 GB.
+Measured with version 0.0.1 on a Mac with an M5 processor and 32 GB. The context and the tests were counted again
+on 19 December 2026, with the project index, background processes and subchats in place.
 
 | What | Result |
 |---|---|
-| Sent to the model before your message: prompt and tool | **908 tokens** (3.7 KB), 0.09% of a window of 1 million |
+| Sent to the model before your message: prompt and all tools | **1,897 tokens** (7.9 KB), 0.19% of a window of 1 million |
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
 | A command that prints 100 MB | **40 KB** reach the model. All of it stays in a file |
 | Memory with the app open | **288 MB** |
 | Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
-| Automatic tests | **231**, none needs a key or costs money |
+| Automatic tests | **256**, none needs a key or costs money |
 
 ### What a task costs
 
@@ -86,6 +131,8 @@ macOS reports for the running app.
 ## Made for flow
 
 - **Live terminal.** Follow builds and tests as they run. Each command is a card with its time and output. Fold it, copy it, or read the files it wrote.
+- **Background servers.** The agent can start a dev server or a watcher and keep working beside it. The side panel lists them, each with a Stop button.
+- **Subchats.** A big task can split over helper agents that work at the same time. Open any of them to watch it work.
 - **Rich answers.** Markdown, code in colours, diffs, Mermaid diagrams, and pictures from the project or the web.
 - **Sessions by folder.** Rename, pin, duplicate, archive, search, and copy as Markdown. Several can work at once.
 - **Context you can see.** A ring shows how full it is. The transcript page shows exactly what the model gets.
@@ -115,9 +162,11 @@ Or get the installer from the [latest release](https://github.com/GtechGovind/co
 | Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 24.04, Debian 13 or newer, Vulkan |
 | Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, a current Vulkan driver |
 
-The first start of a downloaded installer takes one extra click:
+**First start.** Signed installers are [on the way](https://github.com/GtechGovind/codez/issues/15). Until then, the
+one-line installer opens straight away, and a downloaded installer takes one extra click the first time:
 
-- **macOS:** open Codez once, then choose **Open Anyway** in System Settings, under Privacy & Security.
+- **macOS:** open Codez once, then choose **Open Anyway** in System Settings, under Privacy & Security. Or run
+  `xattr -dr com.apple.quarantine /Applications/Codez.app` once.
 - **Windows:** choose **More info**, then **Run anyway**.
 
 `SHA256SUMS.txt` in the release has the checksum of each file.
@@ -135,11 +184,15 @@ flowchart LR
     AI -->|answer| You
 ```
 
-Radically simple by design. One loop and one tool, in a backend of about 2,600 lines that you can read in an evening:
+Radically simple by design. One loop and five small tools built around `bash`, in a backend of about 5,000 lines that
+you can read in a weekend:
 
 1. The transcript goes to the model, and the reply streams in.
 2. If the reply asks for commands, Codez runs them in your folder and adds the output to the transcript.
 3. A reply without commands is the answer, and the task ends.
+
+Next to `bash`, the model has `search` for the project index, `remember` for notes that help the next sessions,
+`process` for servers in the background, and `agent` for subchats.
 
 Commands run directly on your machine with your own permissions, so Codez can use every tool you can. Work in a
 folder under version control, and every change is easy to review and undo.
@@ -200,14 +253,20 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 
 | Folder | Content |
 |---|---|
-| [`backend/`](backend) | The agent as a library with no user interface: loop, sessions, providers, the `bash` tool |
+| [`backend/`](backend) | The agent as a library with no user interface: loop, sessions, providers, tools, project index |
 | [`frontend/`](frontend) | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
 | [`.context/`](.context/README.md) | The domain model, the architecture, and a story with its tests for every feature |
 | [`scripts/`](scripts) | The installers |
 | [`.github/workflows/`](.github/workflows) | Tests and builds for macOS, Linux and Windows |
 
-Pull requests are welcome, small ones too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, and the
-[architecture](.context/frontend/architecture.md) how the parts fit together.
+## Community
+
+- **Questions and ideas:** [Discussions](https://github.com/GtechGovind/codez/discussions)
+- **Bugs and requests:** [Issues](https://github.com/GtechGovind/codez/issues/new/choose). [Good first issues](https://github.com/GtechGovind/codez/labels/good%20first%20issue) are a nice place to start.
+- **Code:** pull requests are welcome, small ones too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, and the
+  [architecture](.context/frontend/architecture.md) how the parts fit together.
+
+[![Star history](https://api.star-history.com/svg?repos=GtechGovind/codez&type=Date)](https://star-history.com/#GtechGovind/codez&Date)
 
 ## License
 
