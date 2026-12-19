@@ -26,9 +26,9 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the style
         run: cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings
-      # In release, so the build below reuses what the tests compiled.
+      # Not in release: GPUI's debug selectors, which the window tests look for, need debug assertions.
       - name: Test
-        run: cargo test --locked --workspace --release
+        run: cargo test --locked --workspace
       - name: Build
         run: DMG=1 scripts/mac-app.sh --locked
       - uses: actions/upload-artifact@v7

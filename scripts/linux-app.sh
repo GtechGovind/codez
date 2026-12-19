@@ -15,8 +15,8 @@ fi
 if [ -n "${TEST:-}" ]; then
     # The Linux-only code is linted only here.
     cargo clippy --locked --workspace --all-targets -- -D warnings
-    # In release, so the build below reuses what the tests compiled.
-    cargo test --locked --workspace --release
+    # Not in release: GPUI's debug selectors, which the window tests look for, need debug assertions.
+    cargo test --locked --workspace
 fi
 cargo build --locked --release --package codez-app --bin codez
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' frontend/Cargo.toml | head -1)
