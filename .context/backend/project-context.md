@@ -48,7 +48,7 @@ flowchart TB
 
 ## 3. The index (on disk)
 
-`<project>/.codez/index.json`, one SQLite file, which needs the `rusqlite` crate with
+Original design (see the note above for what was built; the file is now `<project>/.codez/index.json`): one SQLite file, which needs the `rusqlite` crate with
 the bundled feature. FTS5 provides BM25 ranking, so no search code has to be written by hand.
 
 ```sql
