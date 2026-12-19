@@ -18,51 +18,14 @@ jobs:
   build:
     runs-on: macos-15
     timeout-minutes: 90
-    env:
-      HAS_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE != '' }}
     steps:
       - uses: actions/checkout@v7
       - name: Check the style
         run: cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Test
         run: cargo test --locked --workspace
-      # Needs the secrets of the repository, so pull requests from forks build an app that is signed ad hoc.
-      - name: Get the signing certificate
-        if: env.HAS_CERTIFICATE == 'true'
-        shell: bash
-        run: |
-          keychain="$RUNNER_TEMP/signing.keychain-db"
-          password=$(openssl rand -hex 24)
-          security create-keychain -p "$password" "$keychain"
-          security set-keychain-settings -lut 3600 "$keychain"
-          security unlock-keychain -p "$password" "$keychain"
-          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          rm "$RUNNER_TEMP/certificate.p12"
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
-          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
-          identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/.*"\(Developer ID Application: .*\)"/\1/p' | head -1)
-          test -n "$identity" || { echo "The certificate is not a Developer ID Application certificate"; exit 1; }
-          echo "CODEZ_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
-        env:
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
       - name: Build
         run: DMG=1 scripts/mac-app.sh --locked
-      # Apple checks the app for malware, and the ticket goes into the .dmg, so it opens without a warning even
-      # offline. Takes a few minutes, so only for releases.
-      - name: Notarize
-        if: github.ref_type == 'tag' && env.HAS_CERTIFICATE == 'true'
-        shell: bash
-        run: |
-          dmg=$(ls target/release/*.dmg)
-          xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait --timeout 30m
-          xcrun stapler staple "$dmg"
-          spctl --assess --type open --context context:primary-signature --verbose "$dmg"
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       - uses: actions/upload-artifact@v7
         with:
           name: macos
