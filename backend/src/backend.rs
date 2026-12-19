@@ -41,7 +41,7 @@ impl Backend {
         Self {
             settings_file: home.join("settings.json"),
             sessions: SessionStore::new(home.join("sessions")),
-            projects: Projects::new(home.join("projects")),
+            projects: Projects::new(),
             keys,
             running: RunningTasks::default(),
             background: Mutex::default(),

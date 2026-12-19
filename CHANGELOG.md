@@ -13,6 +13,10 @@ and versions follow [Semantic Versioning](https://semver.org).
   output or stops it with the new `process` tool. The side panel lists them with their output and a Stop
   button, and they all stop when you press Stop, delete the session or quit.
 
+### Changed
+
+- The index of a project is kept in a `.codez` folder inside the project, not in `.codez` in the home folder. It ignores itself in git.
+
 ## [0.1.0] - 2026-12-19
 
 ### Added

@@ -41,7 +41,7 @@ impl Setup {
     async fn run(&mut self, model: &str, text: &str) -> Result<String> {
         let settings = self.ai.settings(model);
         let client = AiClient::new(&settings, Some("test-key".into()))?;
-        let index = Arc::new(Project::new(self.project.path(), &self._home.path().join("projects")));
+        let index = Arc::new(Project::new(self.project.path()));
         let tools = Tools::new(self.project.path(), &settings, index, Default::default())?;
         let (stop, log) = (CancellationToken::new(), &self.log);
         let answer =
@@ -170,7 +170,9 @@ async fn a_running_command_reports_its_output() {
     });
     let live = Event::ToolOutput { call_id: started.unwrap(), text: "one\n".into() };
     let live = events.iter().position(|event| *event == live).expect("no live output");
-    assert!(matches!(events[live + 1], Event::ToolFinished { .. }));
+    // "two" can also come as live output when a look at the output lands just before the command ends.
+    let finished = events.iter().position(|event| matches!(event, Event::ToolFinished { .. }));
+    assert!(live < finished.expect("the command never finished"));
 }
 
 /// What each event is, with Text in pieces taken as one.
@@ -230,7 +232,7 @@ async fn a_stop_ends_reads_that_run_together() {
     fs::write(setup.project.path().join("a.txt"), "").unwrap();
     let settings = setup.ai.settings(ANTHROPIC);
     let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
-    let index = Arc::new(Project::new(setup.project.path(), &setup._home.path().join("projects")));
+    let index = Arc::new(Project::new(setup.project.path()));
     let tools = Tools::new(setup.project.path(), &settings, index, Default::default()).unwrap();
     let stop = CancellationToken::new();
     let log = &setup.log;

@@ -51,7 +51,7 @@ The design and the ideas taken from Microsoft (LazyGraphRAG, and agentic retriev
 | 13 | 5 | Remember, then open the index again | The note is still there; a long note is refused | `notes_are_saved` |
 | 14 | 5 | Folder as `src\\tools\\`, absolute, or a file; a folder named `project` | Each means its folder | `folders_can_be_named_in_many_ways` |
 | 15 | 2 | Damaged `index.json` | Put aside as `.bad`, built again | `a_damaged_index_is_put_aside_and_built_again` |
-| 16 | 7 | Codez home, `.codez` and `node_modules` inside the project | Not indexed, and a refresh reads nothing | `the_codez_home_inside_the_project_is_not_indexed` |
+| 16 | 7 | `.codez` (the index itself) and `node_modules` inside the project | Not indexed, and a refresh reads nothing | `the_index_folder_inside_the_project_is_not_indexed` |
 | 17 | 2 | Same size and time stamp, changed under 2 s ago | Read again | `a_file_changed_just_now_is_read_again` |
 | 18 | 4 | A name defined in two files | Not shown as related | `a_name_defined_in_many_places_is_not_related` |
 | 19 | 3 | Query of small words only | Asked for real words | `small_words_are_left_out_of_queries` |

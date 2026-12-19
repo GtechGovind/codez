@@ -39,7 +39,7 @@ impl Setup {
         let ai = FakeAi::start(replies).await;
         let settings = ai.settings("claude-opus-5-5");
         let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
-        let index = Arc::new(Project::new(self.home.path(), &self.home.path().join("projects")));
+        let index = Arc::new(Project::new(self.home.path()));
         let tools = Tools::new(self.home.path(), &settings, index, Default::default()).unwrap();
         run_task(&client, &tools, &mut self.session, text, &CancellationToken::new(), &|_| {}).await.unwrap();
         self.session.save().unwrap();

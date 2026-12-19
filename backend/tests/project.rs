@@ -41,7 +41,7 @@ impl Setup {
         write(folder.path(), "src/llm/client.rs", CLIENT);
         write(folder.path(), "src/tools/output.rs", OUTPUT);
         write(folder.path(), "README.md", "# Demo\n\nA demo project.\n");
-        let project = Arc::new(Project::new(folder.path(), &home.path().join("projects")));
+        let project = Arc::new(Project::new(folder.path()));
         Self { folder, home, project }
     }
 
@@ -76,7 +76,7 @@ async fn opening_a_folder_builds_the_index() {
     let backend = Backend::new(home.path(), test_keys("project-open"));
     backend.create_session(folder.path()).unwrap();
 
-    let index = Project::new(folder.path(), &home.path().join("projects")).index_file().to_owned();
+    let index = folder.path().join(".codez/index.json");
     for _ in 0..100 {
         if index.exists() {
             break;
@@ -97,9 +97,9 @@ fn only_changed_files_are_indexed() {
     assert_eq!(setup.project.refresh().unwrap(), Refreshed { read: 1, removed: 1 });
 
     // A new Project reads the stored index, and has nothing to read again.
-    let Setup { folder, home, project } = setup;
+    let Setup { folder, project, .. } = setup;
     drop(project);
-    let again = Project::new(folder.path(), &home.path().join("projects"));
+    let again = Project::new(folder.path());
     assert_eq!(again.refresh().unwrap(), Refreshed::default());
 }
 
@@ -187,18 +187,29 @@ fn a_damaged_index_is_put_aside_and_built_again() {
 }
 
 #[test]
-fn the_codez_home_inside_the_project_is_not_indexed() {
+fn the_index_folder_inside_the_project_is_not_indexed() {
     let folder = tempfile::tempdir().unwrap();
     write(folder.path(), "a.rs", "fn a() {}\n");
-    write(folder.path(), "home/sessions/1/transcript.json", "{}\n");
-    let project = Project::new(folder.path(), &folder.path().join("home/projects"));
-    assert_eq!(project.refresh().unwrap().read, 2);
+    let project = Project::new(folder.path());
+    assert_eq!(project.refresh().unwrap().read, 1);
     project.remember(".", "Root.").unwrap();
     assert_eq!(project.refresh().unwrap(), Refreshed::default());
 
     write(folder.path(), ".codez/notes.md", "x\n");
     write(folder.path(), "node_modules/x/index.js", "function x() {}\n");
     assert_eq!(project.refresh().unwrap(), Refreshed::default());
+}
+
+#[test]
+fn the_index_is_kept_in_the_project_and_out_of_git() {
+    let folder = tempfile::tempdir().unwrap();
+    write(folder.path(), "a.rs", "fn a() {}\n");
+    let project = Project::new(folder.path());
+    assert_eq!(project.index_file(), folder.path().join(".codez/index.json"));
+    project.refresh().unwrap();
+    project.remember(".", "Root.").unwrap();
+    assert!(project.index_file().exists());
+    assert_eq!(fs::read_to_string(folder.path().join(".codez/.gitignore")).unwrap(), "*\n");
 }
 
 #[test]
@@ -326,15 +337,15 @@ async fn the_map_is_frozen_for_a_session() {
 fn notes_are_saved() {
     let setup = Setup::new();
     assert_eq!(setup.project.remember("src/llm", "Talks to the AI.").unwrap().as_deref(), Some("src/llm"));
-    let again = Project::new(setup.folder.path(), &setup.home.path().join("projects"));
+    let again = Project::new(setup.folder.path());
     assert!(again.with_fresh(|index| map(index)).unwrap().unwrap().contains("- src/llm: Talks to the AI."));
     assert!(setup.project.remember("src", &"long ".repeat(100)).is_err());
 }
 
 #[test]
 fn a_tiny_folder_is_listed_in_full() {
-    let (folder, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let folder = tempfile::tempdir().unwrap();
     write(folder.path(), "a/b", "x\n");
-    let project = Project::new(folder.path(), home.path());
+    let project = Project::new(folder.path());
     assert!(project.with_fresh(|index| map(index)).unwrap().unwrap().ends_with("a/\n  b 1\n"));
 }
