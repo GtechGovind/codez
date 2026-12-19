@@ -24,6 +24,19 @@ Type what you want, for example:
 Press <kbd>Enter</kbd>. Codez sends the task to the model, and each command it runs appears as a card in the
 terminal pane, with its time and output. Press <kbd>Esc</kbd> to stop at any moment.
 
+You can give it more than words:
+
+- **Pictures.** Paste a screenshot, or drop picture files on the window. Click a tile to see it large.
+- **Files and folders.** Type `@` to pick a file or folder of the project, drop them on the window, or use the
+  paperclip. A file is read when you send, so the model gets what it holds then. PDFs work with models that read
+  them.
+- **Long text and pages.** A long paste becomes a "Pasted text" chip. A link pasted on its own can be added as a
+  page.
+
+While it works, you can send another message. It waits above the box, and the model reads it at its next step
+without stopping. Click it to change it, or × to take it back. <kbd>Esc</kbd> stops the task and puts waiting
+messages back in the box.
+
 ## 4. Review the result
 
 When the model replies without commands, the task is done. Look at the changes with `git diff`, or ask for more in

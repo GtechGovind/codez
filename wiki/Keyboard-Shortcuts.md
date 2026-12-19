@@ -6,7 +6,7 @@ On a Mac use <kbd>⌘</kbd>. On Windows and Linux use <kbd>Ctrl</kbd>.
 |---|---|
 | <kbd>⌘</kbd> <kbd>K</kbd> | Search and actions |
 | <kbd>⌘</kbd> <kbd>N</kbd> | New session |
-| <kbd>Esc</kbd> | Stop the agent |
+| <kbd>Esc</kbd> | Stop the agent (first it closes a large picture or the `@` list) |
 | <kbd>⌘</kbd> <kbd>M</kbd> | Switch model |
 | <kbd>⌘</kbd> <kbd>O</kbd> | Open a folder |
 | <kbd>⌘</kbd> <kbd>J</kbd> | Show or hide the output pane |
@@ -17,5 +17,14 @@ On a Mac use <kbd>⌘</kbd>. On Windows and Linux use <kbd>Ctrl</kbd>.
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
 | <kbd>⌘</kbd> <kbd>F</kbd> | Find in this session |
+
+In the message box:
+
+| Key | Action |
+|---|---|
+| `@` | Pick a file or folder of the project; <kbd>Enter</kbd> or <kbd>Tab</kbd> adds it |
+| <kbd>⌘</kbd> <kbd>V</kbd> | Paste text, a screenshot or copied files |
+| <kbd>Backspace</kbd> at the start | Take out the last picture or file |
+| <kbd>Enter</kbd> during a task | Add the message to the task |
 
 The same list is in **Settings → Keyboard shortcuts**.

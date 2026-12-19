@@ -130,6 +130,8 @@ macOS reports for the running app.
 
 ## Made for flow
 
+- **Show it, don't describe it.** Paste a screenshot, drop pictures, files, folders or PDFs, type `@` to pick a project file, or paste a link to add the page.
+- **Talk while it works.** Send another message during a task. It waits above the box and the agent reads it at its next step, without stopping.
 - **Live terminal.** Follow builds and tests as they run. Each command is a card with its time and output. Fold it, copy it, or read the files it wrote.
 - **Background servers.** The agent can start a dev server or a watcher and keep working beside it. The side panel lists them, each with a Stop button.
 - **Subchats.** A big task can split over helper agents that work at the same time. Open any of them to watch it work.
