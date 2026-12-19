@@ -8,6 +8,7 @@ use std::{
     fs::File,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -20,25 +21,29 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     ToolSpec,
+    background::Background,
     output::{LiveOutput, read_trimmed},
 };
-use crate::domain::Settings;
+use crate::domain::{ProcessState, Settings};
 
 /// How often the app gets new output of a running command.
 const LIVE_PERIOD: Duration = Duration::from_millis(250);
+/// How long a background process runs before the AI hears how it starts.
+const FIRST_LOOK: Duration = Duration::from_secs(1);
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "bash",
         description: "Run a bash command in the project folder. Returns stdout and stderr together, \
             and the exit code. The command and everything it started is killed after timeout_s \
-            seconds. To keep something running, start it in the background and write to a file: \
-            nohup CMD > LOG 2>&1 &",
+            seconds. For a server or a watcher, set background: true: it keeps running with no time \
+            limit, you get its id and first output, and the process tool reads or stops it later.",
         input: json!({
             "type": "object",
             "properties": {
                 "command": { "type": "string" },
-                "timeout_s": { "type": "integer", "description": "Seconds before the command is killed" }
+                "timeout_s": { "type": "integer", "description": "Seconds before the command is killed" },
+                "background": { "type": "boolean", "description": "Keep it running and go on" }
             },
             "required": ["command"],
             "additionalProperties": false
@@ -51,6 +56,8 @@ pub fn spec() -> ToolSpec {
 struct Input {
     command: String,
     timeout_s: Option<u64>,
+    #[serde(default)]
+    background: bool,
 }
 
 pub struct Bash {
@@ -58,6 +65,7 @@ pub struct Bash {
     folder: PathBuf,
     default_timeout: Duration,
     output_limit: usize,
+    background: Arc<Background>,
 }
 
 /// How a running command is followed, and stopped.
@@ -81,7 +89,7 @@ pub struct BashResult {
 }
 
 impl Bash {
-    pub fn new(folder: &Path, settings: &Settings) -> Result<Self> {
+    pub fn new(folder: &Path, settings: &Settings, background: Arc<Background>) -> Result<Self> {
         let program = match &settings.bash_path {
             Some(path) => path.clone(),
             None => find_bash()?,
@@ -91,12 +99,16 @@ impl Bash {
             folder: folder.into(),
             default_timeout: Duration::from_secs(settings.command_timeout_s),
             output_limit: settings.output_limit,
+            background,
         })
     }
 
     /// Runs a command the AI asked for, and returns the text it sees.
     pub async fn call(&self, input: &Value, output_file: &Path, control: &Control<'_>) -> Result<String> {
         let input = Input::deserialize(input).context("the input is not valid")?;
+        if input.background {
+            return self.start_in_background(&input.command, output_file, control).await;
+        }
         let time_limit = input.timeout_s.map(Duration::from_secs);
         let result = self.run(&input.command, time_limit, output_file, control).await?;
         Ok(result.to_text())
@@ -147,7 +159,32 @@ impl Bash {
         })
     }
 
-    fn start(&self, command: &str, output_file: &Path) -> Result<Process> {
+    /// Starts a background process, and tells how it started after a moment.
+    async fn start_in_background(
+        &self,
+        command: &str,
+        output_file: &Path,
+        control: &Control<'_>,
+    ) -> Result<String> {
+        let started = Instant::now();
+        let id = self.background.start(command, output_file, || self.start(command, output_file))?;
+        tokio::select! {
+            () = sleep(FIRST_LOOK) => {}
+            () = control.stop.cancelled() => self.background.stop(id)?,
+        }
+        let about = self.background.about(id, self.output_limit)?;
+        let seconds = started.elapsed().as_secs_f32();
+        // The same last line as a command that ran, so that the app reads it the same way.
+        let ending = match self.background.state(id) {
+            Some(ProcessState::Exited { code: Some(code) }) => format!("[exit {code}, {seconds:.1}s]"),
+            Some(ProcessState::Exited { code: None }) => format!("[killed by a signal, {seconds:.1}s]"),
+            Some(ProcessState::Stopped) => format!("[stopped by the user, {seconds:.1}s]"),
+            _ => format!("[exit 0, {seconds:.1}s]"),
+        };
+        Ok(format!("{about}\n{ending}"))
+    }
+
+    pub(crate) fn start(&self, command: &str, output_file: &Path) -> Result<Process> {
         let file = File::create(output_file)
             .with_context(|| format!("could not create {}", output_file.display()))?;
         let stderr = file.try_clone()?;
@@ -190,7 +227,7 @@ impl BashResult {
 }
 
 /// A running command. Dropping it before it finishes kills it.
-struct Process {
+pub(crate) struct Process {
     child: Box<dyn ChildWrapper>,
     finished: bool,
 }
@@ -201,6 +238,19 @@ impl Process {
         let status = self.child.inner_mut().wait().await?;
         self.finished = true;
         Ok(status.code())
+    }
+
+    /// The exit code if bash has ended, without waiting. Inside `Some`, `None` means it was killed.
+    pub(crate) fn try_wait(&mut self) -> Option<Option<i32>> {
+        let status = self.child.inner_mut().try_wait().ok()??;
+        self.finished = true;
+        Some(status.code())
+    }
+
+    /// Kills the command and everything it started, without waiting for it.
+    pub(crate) fn start_kill(&mut self) {
+        // Fails only when it has just ended.
+        let _ = self.child.start_kill();
     }
 
     /// Kills the command and everything it started.

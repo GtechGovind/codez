@@ -7,7 +7,7 @@ work.
 
 - **AC1** A command runs in the project folder, and I get its output and exit code.
 - **AC2** A command that takes too long is stopped, with everything it started.
-- **AC3** A job started in the background keeps running and does not block the agent.
+- **AC3** A job started in the background keeps running and does not block the agent. See story 10 for background processes that Codez follows.
 - **AC4** Very long output is shortened in the middle. The full output stays in a file.
 - **AC5** On Windows it uses Git's bash, not WSL.
 - **AC6** New output is reported a few times a second while the command runs. Letters are never cut in half,

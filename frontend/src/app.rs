@@ -2,6 +2,7 @@
 //!
 //! Every feature reads this and calls its methods. Features never call each other.
 
+mod background;
 mod session_actions;
 
 use std::{
@@ -23,6 +24,8 @@ pub use crate::features::session::state::{
 };
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
 pub use session_actions::SessionPopup;
+
+use background::BackgroundList;
 
 use crate::{
     actions::{Run, UserAction},
@@ -110,6 +113,7 @@ pub struct AppState {
     key_generation: u64,
     pub toasts: Vec<Toast>,
     next_toast: usize,
+    background: BackgroundList,
 }
 
 impl EventEmitter<AppEvent> for AppState {}
@@ -144,6 +148,7 @@ impl AppState {
             ollama_models: None,
             toasts: Vec::new(),
             next_toast: 0,
+            background: BackgroundList::default(),
         }
     }
 
@@ -163,7 +168,8 @@ impl AppState {
         app
     }
 
-    /// Redraws once a second while something runs, for the timers on screen.
+    /// Redraws once a second while something runs, for the timers on screen, and looks at the background
+    /// processes.
     fn keep_time(&self, cx: &mut Context<Self>) {
         cx.spawn(async move |app, cx| {
             loop {
@@ -172,6 +178,7 @@ impl AppState {
                     if app.open.values().any(SessionState::is_working) {
                         cx.notify();
                     }
+                    app.refresh_background(cx);
                 });
                 if updated.is_err() {
                     return;
@@ -448,6 +455,7 @@ impl AppState {
         if let Some(task) = self.open.get_mut(id).and_then(|session| session.task.as_mut()) {
             task.is_stopping = true;
         }
+        self.refresh_background(cx);
         cx.notify();
     }
 

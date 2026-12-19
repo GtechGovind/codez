@@ -139,10 +139,12 @@ pub fn group_line(commands: &[&Command]) -> Line {
 pub fn purpose(command: &Command) -> String {
     if command.is_lookup {
         let is_running = command.result.is_none();
-        let purpose = match command.text.starts_with("search") {
-            true if is_running => "searching the index",
-            true => "searched the index",
-            false => "kept a note",
+        let purpose = match command.text.split(':').next().unwrap_or_default() {
+            "search" if is_running => "searching the index",
+            "search" => "searched the index",
+            "process" if command.text.starts_with("process: stop") => "stopped a background process",
+            "process" => "read a background process",
+            _ => "kept a note",
         };
         return purpose.into();
     }
@@ -248,6 +250,11 @@ mod tests {
         let entries =
             [Entry::Command(search), Entry::Reply("It is in client.rs, where the retries are.".into())];
         assert!(!follow_ups(&entries, true).contains(&"Fix the failing test"));
+
+        let read = Command { text: "process: read 2".into(), is_lookup: true, ..Command::default() };
+        assert_eq!(purpose(&read), "read a background process");
+        let stop = Command { text: "process: stop 2".into(), ..read };
+        assert_eq!(purpose(&stop), "stopped a background process");
     }
 
     #[test]

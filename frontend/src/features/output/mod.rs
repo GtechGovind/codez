@@ -1,11 +1,13 @@
 //! Story F5: the side panel, with the terminal of a session and the files that Codez wrote.
 
+mod background;
 mod cards;
 mod files;
 pub mod state;
 pub mod text;
 
 use std::{
+    collections::HashSet,
     ops::Range,
     time::{Duration, Instant},
 };
@@ -44,6 +46,8 @@ pub struct OutputPane {
     /// When the last task started. A new one takes the terminal back to its end.
     task: Option<Instant>,
     files: Files,
+    /// The background processes that show the end of their output.
+    opened_processes: HashSet<usize>,
 }
 
 /// The colours of the bar: the terminal is dark in both themes, a file is a page.
@@ -113,6 +117,7 @@ impl OutputPane {
             added: nothing,
             task: None,
             files: Files::default(),
+            opened_processes: HashSet::new(),
         }
     }
 
@@ -145,6 +150,9 @@ impl OutputPane {
         let count = self.log.card_count();
         if !is_other && count > known {
             self.added = Moment::new(known..count, motion::GENTLE, cx);
+        }
+        if is_other {
+            self.opened_processes.clear();
         }
         if is_other || is_new_task {
             self.shown.cards = 0..0;
@@ -363,7 +371,7 @@ impl Render for OutputPane {
             .child(self.bar(page, cx))
             // While another session is read from disk, the old commands have nothing to show.
             .when(self.app.read(cx).session().is_some(), |pane| match is_terminal {
-                true => pane.child(self.terminal(cx).opacity(1.0 - page)),
+                true => pane.children(self.background(cx)).child(self.terminal(cx).opacity(1.0 - page)),
                 false => pane.child(self.files(cx).opacity(page)),
             })
     }

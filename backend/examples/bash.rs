@@ -23,7 +23,7 @@ async fn main() -> Result<()> {
         None => None,
     };
 
-    let bash = Bash::new(&env::current_dir()?, &Settings::default())?;
+    let bash = Bash::new(&env::current_dir()?, &Settings::default(), Default::default())?;
     let output_file = env::temp_dir().join("codez-bash-example.txt");
     let control = Control { on_output: &|_| {}, stop: &CancellationToken::new() };
     let result = bash.run(&command, time_limit, &output_file, &control).await?;

@@ -278,7 +278,8 @@ async fn the_tools_answer_the_ai() {
 
     // Through Tools, every answer ends like a bash one, so that the app reads it the same way.
     let settings = codez_backend::domain::Settings::default();
-    let tools = Tools::new(setup.folder.path(), &settings, setup.project.clone()).unwrap();
+    let tools =
+        Tools::new(setup.folder.path(), &settings, setup.project.clone(), Default::default()).unwrap();
     let (stop, on_output) = (CancellationToken::new(), |_: String| {});
     let control = codez_backend::tools::bash::Control { on_output: &on_output, stop: &stop };
     let call = |tool: &str, input| codez_backend::domain::ToolCall {
@@ -304,7 +305,8 @@ async fn the_map_is_frozen_for_a_session() {
     let ai = FakeAi::start(vec![anthropic("One.", &[]), anthropic("Two.", &[])]).await;
     let settings = ai.settings("claude-opus-5-5");
     let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
-    let tools = Tools::new(setup.folder.path(), &settings, setup.project.clone()).unwrap();
+    let tools =
+        Tools::new(setup.folder.path(), &settings, setup.project.clone(), Default::default()).unwrap();
     let mut session =
         SessionStore::new(setup.home.path().join("sessions")).create(setup.folder.path()).unwrap();
     let stop = CancellationToken::new();

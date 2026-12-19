@@ -42,7 +42,7 @@ impl Setup {
         let settings = self.ai.settings(model);
         let client = AiClient::new(&settings, Some("test-key".into()))?;
         let index = Arc::new(Project::new(self.project.path(), &self._home.path().join("projects")));
-        let tools = Tools::new(self.project.path(), &settings, index)?;
+        let tools = Tools::new(self.project.path(), &settings, index, Default::default())?;
         let (stop, log) = (CancellationToken::new(), &self.log);
         let answer =
             run_task(&client, &tools, &mut self.session, text, &stop, &|event| log.add(event)).await?;
@@ -171,4 +171,87 @@ async fn a_running_command_reports_its_output() {
     let live = Event::ToolOutput { call_id: started.unwrap(), text: "one\n".into() };
     let live = events.iter().position(|event| *event == live).expect("no live output");
     assert!(matches!(events[live + 1], Event::ToolFinished { .. }));
+}
+
+/// What each event is, with Text in pieces taken as one.
+fn kinds(events: &[Event]) -> Vec<&'static str> {
+    let kind = |event: &Event| match event {
+        Event::ToolStarted { .. } => Some("started"),
+        Event::ToolFinished { .. } => Some("finished"),
+        _ => None,
+    };
+    events.iter().filter_map(kind).collect()
+}
+
+#[tokio::test]
+async fn reads_run_together_and_writes_run_alone_in_order() {
+    let commands = ["ls", "cat a.txt", "echo new > b.txt", "cat b.txt", "git status"];
+    let replies = vec![anthropic("Looking.", &commands), anthropic("Done.", &[])];
+    let mut setup = Setup::new(replies).await;
+    fs::write(setup.project.path().join("a.txt"), "old\n").unwrap();
+    setup.run(ANTHROPIC, "Go").await.unwrap();
+
+    let expected =
+        ["started", "started", "finished", "finished", "started", "finished", "started", "started"];
+    assert_eq!(kinds(&setup.log.all())[..8], expected, "two reads, the write alone, then two reads");
+
+    // The outputs come back in the order of the calls, and the read after the write sees it.
+    let outputs: Vec<&str> = setup.session.transcript.messages()[2..7]
+        .iter()
+        .map(|message| match message {
+            Message::Output { text, .. } => text.as_str(),
+            other => panic!("expected an output, got {other:?}"),
+        })
+        .collect();
+    assert!(outputs[1].starts_with("old\n[exit 0"));
+    assert!(outputs[2].starts_with("[exit 0"));
+    assert!(outputs[3].starts_with("new\n[exit 0"));
+    assert_eq!(setup.session.info.usage.commands, 5);
+}
+
+#[tokio::test]
+async fn at_most_four_calls_run_at_once() {
+    let commands = ["ls", "ls", "ls", "ls", "ls", "ls"];
+    let mut setup = Setup::new(vec![anthropic("Looking.", &commands), anthropic("Done.", &[])]).await;
+    setup.run(ANTHROPIC, "Go").await.unwrap();
+
+    let (mut running, mut most) = (0, 0);
+    for kind in kinds(&setup.log.all()) {
+        running += if kind == "started" { 1 } else { -1 };
+        most = most.max(running);
+    }
+    assert_eq!(most, 4);
+}
+
+#[tokio::test]
+async fn a_stop_ends_reads_that_run_together() {
+    let replies = vec![anthropic("Looking.", &["tail -f a.txt", "tail -f a.txt", "rm a.txt"])];
+    let mut setup = Setup::new(replies).await;
+    fs::write(setup.project.path().join("a.txt"), "").unwrap();
+    let settings = setup.ai.settings(ANTHROPIC);
+    let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
+    let index = Arc::new(Project::new(setup.project.path(), &setup._home.path().join("projects")));
+    let tools = Tools::new(setup.project.path(), &settings, index, Default::default()).unwrap();
+    let stop = CancellationToken::new();
+    let log = &setup.log;
+    let on_event = |event: Event| {
+        if kinds(&log.all()).len() == 1 && matches!(event, Event::ToolStarted { .. }) {
+            stop.cancel(); // Both reads have started.
+        }
+        log.add(event);
+    };
+    let answer = run_task(&client, &tools, &mut setup.session, "Go", &stop, &on_event).await.unwrap();
+
+    assert_eq!(answer, None);
+    let outputs: Vec<String> = setup.session.transcript.messages()[2..]
+        .iter()
+        .filter_map(|message| match message {
+            Message::Output { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+        .collect();
+    assert!(outputs[0].contains("[stopped by the user"));
+    assert!(outputs[1].contains("[stopped by the user"));
+    assert!(outputs[2].contains("before this command ran"));
+    assert!(setup.project.path().join("a.txt").exists(), "the write after the stop did not run");
 }
