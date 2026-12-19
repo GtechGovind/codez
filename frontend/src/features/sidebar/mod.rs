@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    actions::{UserAction, shortcut_of},
+    actions::{Run, UserAction, shortcut_of},
     app::{AppState, FolderGroup, Overlay, folder_name, group_by_folder},
     platform::KEY_GAP,
     theme::{
@@ -311,9 +311,9 @@ impl Sidebar {
     }
 
     /// A click does the same as the shortcut of `action`.
+    /// As the shortcut would, so that the window can take it first, such as Hide in a narrow window.
     fn run(&self, action: UserAction) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-        let app = self.app.clone();
-        move |_, _, cx| app.update(cx, |app, cx| app.run(action, cx))
+        move |_, window, cx| window.dispatch_action(Box::new(Run(action)), cx)
     }
 }
 

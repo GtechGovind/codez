@@ -53,6 +53,9 @@ pub struct Composer {
     recalled: Option<usize>,
     /// What went wrong with the last thing the user did, until they do something else.
     pub(super) problem: Option<SharedString>,
+    /// The text when a message came back with its problem. Putting it back in the box is no change by the user,
+    /// so the problem stays until the text is changed.
+    problem_text: Option<String>,
     /// A link that was pasted alone, which can be added as a page.
     pub(super) offered_page: Option<String>,
     /// The list of files that `@` opened.
@@ -101,6 +104,7 @@ impl Composer {
             drafts: HashMap::new(),
             recalled: None,
             problem: None,
+            problem_text: None,
             offered_page: None,
             mention: None,
             project_files: None,
@@ -130,7 +134,11 @@ impl Composer {
                 self.send(window, cx)
             }
             InputEvent::Change => {
-                self.problem = None;
+                let text = self.input.read(cx).value();
+                if self.problem_text.as_deref() != Some(text.as_ref()) {
+                    self.problem = None;
+                    self.problem_text = None;
+                }
                 self.follow_mention(cx);
                 self.follow_offered_page(cx);
                 cx.notify();
@@ -168,6 +176,7 @@ impl Composer {
                 current.append(draft.clone());
                 self.set_draft(current, window, cx);
                 self.problem = Some(problem.clone().into());
+                self.problem_text = Some(self.input.read(cx).value().to_string());
             }
             AppEvent::NotSent(session, draft, _) => {
                 self.drafts.entry(session.clone()).or_default().append(draft.clone())

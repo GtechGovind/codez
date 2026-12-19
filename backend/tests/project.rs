@@ -74,6 +74,7 @@ fn hits(found: &str) -> Vec<&str> {
 async fn opening_a_folder_builds_the_index() {
     let (folder, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     write(folder.path(), "main.py", "def main():\n    pass\n");
+    write(folder.path(), ".env", "SECRET=only-a-test\n");
     let backend = Backend::new(home.path(), test_keys("project-open"));
     backend.create_session(folder.path()).unwrap();
 
@@ -84,7 +85,9 @@ async fn opening_a_folder_builds_the_index() {
         }
         sleep(Duration::from_millis(50));
     }
-    assert!(fs::read_to_string(&index).unwrap().contains("\"main\""));
+    let stored = fs::read_to_string(&index).unwrap();
+    assert!(stored.contains("\"main\""));
+    assert!(!stored.contains("only-a-test"), "a secret never goes into the index");
 }
 
 #[test]

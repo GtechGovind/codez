@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    actions::Quit,
+    actions::{Quit, Run, UserAction},
     app::{AppState, Route, SessionPopup, Toast},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
@@ -77,6 +77,8 @@ pub struct Workspace {
     sidebar_kind: SidebarPlace,
     /// The last width of the output pane, for the time in which it leaves.
     pane_width: f32,
+    /// The pane lies over the session, also while it leaves.
+    pane_over: bool,
     toasts: Vec<ShownToast>,
     /// While the output pane is resized: how far from its edge the mouse holds it.
     edge_grip: Option<f32>,
@@ -196,12 +198,23 @@ fn follow_system_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App)
 
 impl Workspace {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        // A sidebar that lies over a narrow window goes away once a session is picked, or another page shown.
+        let mut shown = (app.read(cx).current.clone(), app.read(cx).route);
+        cx.observe(&app, move |workspace: &mut Self, app, cx| {
+            let now = (app.read(cx).current.clone(), app.read(cx).route);
+            if now != shown {
+                shown = now;
+                workspace.is_peeking = false;
+            }
+            cx.notify();
+        })
+        .detach();
         let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
         Self {
             is_peeking: false,
             sidebar_kind: SidebarPlace::Beside,
             pane_width: 0.0,
+            pane_over: false,
             toasts: Vec::new(),
             edge_grip: None,
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
@@ -228,6 +241,11 @@ impl Workspace {
             }
             place => place,
         }
+    }
+
+    fn is_pane_wanted(&self, cx: &App) -> bool {
+        let app = self.app.read(cx);
+        app.preferences.output_pane_open && app.current.is_some() && app.route == Route::Session
     }
 
     /// `None` if the output pane is closed, or if the session would get too narrow beside it.
@@ -294,7 +312,16 @@ impl Workspace {
     /// not slide in again when the user comes back.
     fn slide(&mut self, place: SidebarPlace, window: &mut Window, cx: &mut Context<Self>) -> Slide {
         let output_width = self.output_width(place, window, self.app.read(cx));
-        self.pane_width = output_width.unwrap_or(self.pane_width);
+        // Too narrow to lie beside the session: the pane lies over it, at most as wide as the window allows.
+        let over_width = (output_width.is_none() && self.is_pane_wanted(cx)).then(|| {
+            self.app
+                .read(cx)
+                .preferences
+                .output_pane_width
+                .min(f32::from(window.viewport_size().width) - 2.0 * GAP)
+        });
+        self.pane_width = output_width.or(over_width).unwrap_or(self.pane_width);
+        self.pane_over = over_width.is_some() || (output_width.is_none() && self.pane_over);
         if place != SidebarPlace::Folded {
             self.sidebar_kind = place;
         }
@@ -303,13 +330,14 @@ impl Workspace {
             motion::glide(id, to, time, window, cx)
         };
         let sidebar = open("sidebar-slide", place != SidebarPlace::Folded);
-        Slide { place, sidebar, output_width, pane: open("pane-slide", output_width.is_some()) }
+        let pane = open("pane-slide", output_width.is_some() || over_width.is_some());
+        Slide { place, sidebar, output_width, pane, pane_over: over_width.is_some() }
     }
 
     /// The sidebar, the sheet and the output pane. The sheet has its last width from the start, because the
     /// chat measures all its rows again when its width changes. Only what lies beside it moves.
     fn main_screen(&self, slide: Slide, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Slide { place, sidebar, output_width, pane } = slide;
+        let Slide { place, sidebar, output_width, pane, pane_over } = slide;
         let app = self.app.read(cx);
         let page: AnyElement = match app.route {
             Route::Transcript => fade_in("transcript", self.transcript.clone()),
@@ -340,8 +368,9 @@ impl Workspace {
                     .child(page),
             )
             .when(has_pane, |screen| {
-                screen.children(output_width.map(room)).when(output_width.is_some() || pane > 0.0, |screen| {
-                    screen.child(self.output_pane(output_width.is_some(), pane, top, cx))
+                let is_open = output_width.is_some() || pane_over;
+                screen.children(output_width.map(room)).when(is_open || pane > 0.0, |screen| {
+                    screen.child(self.output_pane(is_open, pane, top, cx))
                 })
             })
             .when(place != SidebarPlace::Folded || sidebar > 0.0, |screen| {
@@ -361,6 +390,7 @@ impl Workspace {
             .right(px(GAP - SLIDE * (1.0 - shown)))
             .w(px(self.pane_width))
             .opacity(shown)
+            .when(self.pane_over, |pane| pane.rounded(radius::GROUP).shadow(tokens::high_shadow()).occlude())
             .child(self.output.clone())
             .map(|pane| match is_open {
                 true => pane.child(self.output_edge(self.pane_width, cx)),
@@ -504,6 +534,8 @@ struct Slide {
     /// `None` if the pane is closed, or closes.
     output_width: Option<f32>,
     pane: f32,
+    /// The pane lies over the session, because the window is too narrow for both.
+    pane_over: bool,
 }
 
 /// Lies over something that is leaving, so that it takes no clicks.
@@ -563,7 +595,19 @@ impl Render for Workspace {
         };
         // On a Mac the menu button lies on the page, beside the window buttons.
         let floating_menu = (top != WindowTop::Bar).then(|| self.menu_button(window, cx)).flatten();
+        // In a narrow window the sidebar lies over the page: its shortcut and Esc open and close it there.
+        let peek = cx.listener(|workspace, Run(action): &Run, window, cx| {
+            let is_narrow = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
+            match action {
+                UserAction::ToggleSidebar if is_narrow => workspace.is_peeking = !workspace.is_peeking,
+                UserAction::Stop if workspace.is_peeking => workspace.is_peeking = false,
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+        });
         div()
+            .capture_action(peek)
             .relative()
             .flex()
             .flex_col()

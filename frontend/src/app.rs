@@ -420,7 +420,16 @@ impl AppState {
                         let Some(session) = app.open.get_mut(&id) else { return };
                         session.undo_start();
                         let problem = format!("Not sent: {}", words::failure_reason(&format!("{error:#}")));
-                        cx.emit(AppEvent::NotSent(Some(id.clone()), draft, problem));
+                        // A session made for this message only goes away again, and the message goes back
+                        // to Home.
+                        let back_to = match session.entries.is_empty() && session.waiting.is_empty() {
+                            true => {
+                                app.forget_new_session(&id);
+                                None
+                            }
+                            false => Some(id.clone()),
+                        };
+                        cx.emit(AppEvent::NotSent(back_to, draft, problem));
                         app.after_task(&id, cx);
                         cx.notify();
                     });
@@ -434,6 +443,18 @@ impl AppState {
             }
         })
         .detach();
+    }
+
+    /// Deletes a session that never got a message, and shows Home in its place.
+    fn forget_new_session(&mut self, id: &str) {
+        if self.bridge.backend().delete_session(id).is_err() {
+            return;
+        }
+        if self.current.as_deref() == Some(id) {
+            self.current = None;
+        }
+        self.sessions.retain(|session| session.id != id);
+        self.open.remove(id);
     }
 
     /// The message waits above the composer until the AI reads it.
@@ -633,8 +654,13 @@ impl AppState {
     }
 
     /// Stops the task of the current session. Its last event then says so.
+    /// Stops the running task and its background processes. Without a task it does nothing, so a stray Esc
+    /// never ends a server the user started on purpose; each has its own Stop button.
     pub fn stop(&mut self, cx: &mut Context<Self>) {
         let Some(id) = &self.current else { return };
+        if !self.open.get(id).is_some_and(SessionState::is_working) {
+            return;
+        }
         self.bridge.backend().stop(id);
         if let Some(task) = self.open.get_mut(id).and_then(|session| session.task.as_mut()) {
             task.is_stopping = true;

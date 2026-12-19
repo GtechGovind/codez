@@ -271,6 +271,7 @@ impl SettingsView {
             .child(div().flex().justify_end().gap(px(8.0)).pt(px(8.0)).child(cancel).child(save));
         div()
             .id("add-provider-sheet")
+            .track_focus(&self.sheet_focus)
             .absolute()
             .inset_0()
             .flex()

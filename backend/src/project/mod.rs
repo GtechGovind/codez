@@ -334,7 +334,9 @@ pub fn module_of(path: &str) -> &str {
 fn read_file(path: &str, full: &Path, modified: u64, size: u64) -> FileEntry {
     let empty = FileEntry { modified, size, lines: 0, chunks: Vec::new() };
     let name = path.rsplit('/').next().unwrap_or(path);
+    // A file that may hold keys, such as `.env`, is never copied into the index, where any grep finds it.
     if size > MAX_FILE_BYTES
+        || crate::attachments::looks_secret(Path::new(name))
         || SKIPPED_NAMES.contains(&name)
         || SKIPPED_ENDINGS.iter().any(|end| name.ends_with(end))
     {

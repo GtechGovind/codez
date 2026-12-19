@@ -89,6 +89,11 @@ fn find_exact(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.name == name)
 }
 
+/// Local models in Ollama read pictures at most, the providers' models also read PDFs.
+pub fn reads_pdf(model: &str) -> bool {
+    provider_of(model) != Some(OLLAMA)
+}
+
 /// `claude-opus-5-5-high` -> `Opus 5.5`, `ollama::qwen3-coder:30b` -> `qwen3-coder:30b`.
 pub fn label(name: &str) -> &str {
     match find(name) {

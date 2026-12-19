@@ -150,7 +150,13 @@ impl Composer {
                         Attachment::Picture(picture) => Item::picture(picture),
                         _ => Item::path(&path, project.as_deref(), size),
                     };
-                    composer.finish_item(id, Ok(item), cx);
+                    // Said now, not when the message is sent.
+                    let model = composer.app.read(cx).model().to_owned();
+                    let checked = match item.kind == Kind::Pdf && !models::reads_pdf(&model) {
+                        true => Err(Some(format!("{} cannot read PDFs. Switch the model to send {name}.", models::label(&model)))),
+                        false => Ok(item),
+                    };
+                    composer.finish_item(id, checked, cx);
                 });
             })
             .detach();
@@ -627,6 +633,8 @@ impl Composer {
             div()
                 .id(("waiting", key as usize))
                 .flex()
+                // Rows keep their height; the list scrolls instead.
+                .flex_none()
                 .items_center()
                 .gap(px(8.0))
                 .h(px(34.0))
@@ -727,9 +735,20 @@ pub fn drop_zone(composer: &Entity<Composer>, cx: &App) -> Option<Stateful<Div>>
             zone.opacity(1.0).border_2().border_color(accent).rounded(px(16.0)).bg(accent.opacity(0.06))
         })
         .on_drop(move |dropped: &ExternalPaths, window, cx| {
+            cx.stop_propagation();
             let paths = dropped.paths().to_vec();
             composer.update(cx, |composer, cx| composer.add_paths(paths, window, cx));
         })
         .child(label);
     Some(zone)
+}
+
+/// Takes files dropped on the page also when the frame of [`drop_zone`] is not drawn: GPUI may not draw again
+/// when a drag comes in right after a key press.
+pub fn takes_drops(page: Div, composer: &Entity<Composer>) -> Div {
+    let composer = composer.clone();
+    page.on_drop(move |dropped: &ExternalPaths, window, cx| {
+        let paths = dropped.paths().to_vec();
+        composer.update(cx, |composer, cx| composer.add_paths(paths, window, cx));
+    })
 }

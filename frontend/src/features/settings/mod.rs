@@ -11,8 +11,8 @@ pub mod state;
 use std::time::Instant;
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, Focusable, FontWeight, IntoElement,
-    Pixels, ScrollHandle, SharedString, Window,
+    AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, FocusHandle, Focusable, FontWeight,
+    IntoElement, Pixels, ScrollHandle, SharedString, Window,
     component::{
         IndexPath,
         input::{Input, InputEvent, InputState},
@@ -53,6 +53,8 @@ pub struct SettingsView {
     search_input: Entity<InputState>,
     /// How far the ring around the search field shows, from 0 to 1.
     search_focus: f32,
+    /// The sheet that adds a key takes the focus on a click, so that Esc closes it and not the settings.
+    sheet_focus: FocusHandle,
     /// One per [`Field`], in the same order.
     fields: [FieldInput; Field::ALL.len()],
     model: Choices,
@@ -153,6 +155,7 @@ impl SettingsView {
             search: Search::default(),
             search_input,
             search_focus: 0.0,
+            sheet_focus: cx.focus_handle(),
             model,
             key_forms,
             new_key,
