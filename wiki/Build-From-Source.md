@@ -27,6 +27,12 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 cargo run -p codez-backend --example bash -- "ls -la"   # only the bash tool, no AI
 ```
 
+To see what the agent gets from the project index, build the index of a folder and search it:
+
+```bash
+cargo run --release -p codez-backend --example index -- path/to/folder "first query" "second query"
+```
+
 ## Measure the numbers
 
 ```bash
