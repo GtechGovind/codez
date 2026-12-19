@@ -5,6 +5,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Every release has the same notes: what is new from this changelog, the install steps and the files, and
+  `SHA256SUMS.txt` with the checksum of every installer. No more lists of pull requests.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
