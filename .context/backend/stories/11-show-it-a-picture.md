@@ -17,15 +17,16 @@ of a bug, a design to build or an error dialog without me describing it in words
   it is sent. Another kind of file, or a broken one, is not added and a short line says why.
 - **AC4** Up to 10 pictures fit in one message. The 11th is refused with a short line.
 - **AC5** Each picture shows as a small tile above the text, with × to take it out. A click shows it large, and
-  Esc closes it.
+  Esc closes it (it does not stop the task).
 - **AC6** Enter sends the text and the pictures together. A message with only pictures can be sent.
-- **AC7** My message in the chat shows its pictures, never wider than the chat. They are still there after a
-  restart.
+- **AC7** My message in the chat shows its pictures whole, at most 200 points on the long side, with rounded
+  corners. A click opens one large. They are still there after a restart.
 - **AC8** Pictures are saved as files in the session's folder. The transcript names the file, so
   `transcript.json` stays small and readable, and an old transcript without pictures still loads.
 - **AC9** Pictures I have not sent stay with their session, like the text (F4 AC6).
-- **AC10** Every model in the list can see pictures. A local model (Ollama) that cannot gives the provider's
-  answer in plain words (F13), and the message goes back into the box.
+- **AC10** Every model in the list can see pictures. With a model that is not in the list (such as a local
+  one), a line under the pictures says it may not see them; if it cannot, its answer says so in plain words
+  (F13).
 - **AC11** Pictures count in the context meter and the cost of the turn (F7).
 
 ## Test cases

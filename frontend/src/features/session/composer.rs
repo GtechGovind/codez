@@ -5,9 +5,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use gpui_kit::{
     AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, Pixels, SharedString,
     Window,
-    component::input::{
-        Backspace, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
-    },
+    component::input::{Backspace, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     div,
     prelude::*,
     px,
@@ -20,6 +18,7 @@ use super::{
     recall::{Arrow, recall},
 };
 use crate::{
+    actions::{Run, UserAction},
     app::{AppEvent, AppState, Route, SessionState},
     theme::{
         TextStyles, colors, mix, motion, radius,
@@ -49,7 +48,7 @@ pub struct Composer {
     /// What was added to the text: pictures, files, pages.
     pub(super) items: Vec<Item>,
     /// The messages that are not sent yet, of the other sessions and Home.
-    drafts: HashMap<Option<String>, Draft>,
+    pub(super) drafts: HashMap<Option<String>, Draft>,
     /// The sent message that an arrow key brought back, counted from the last one.
     recalled: Option<usize>,
     /// What went wrong with the last thing the user did, until they do something else.
@@ -122,10 +121,14 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         match event {
-            InputEvent::PressEnter { shift: false, .. } if self.mention.is_some() => {
+            // With no file that fits, the `@` word is only a word, and Enter sends.
+            InputEvent::PressEnter { shift: false, .. } if !self.mention_matches().is_empty() => {
                 self.pick_mention(None, window, cx)
             }
-            InputEvent::PressEnter { shift: false, .. } => self.send(window, cx),
+            InputEvent::PressEnter { shift: false, .. } => {
+                self.mention = None;
+                self.send(window, cx)
+            }
             InputEvent::Change => {
                 self.problem = None;
                 self.follow_mention(cx);
@@ -158,6 +161,15 @@ impl Composer {
                 self.set_draft(current, window, cx);
             }
             AppEvent::GiveBack(session, draft) => {
+                self.drafts.entry(session.clone()).or_default().append(draft.clone())
+            }
+            AppEvent::NotSent(session, draft, problem) if *session == self.session => {
+                let mut current = self.draft(cx);
+                current.append(draft.clone());
+                self.set_draft(current, window, cx);
+                self.problem = Some(problem.clone().into());
+            }
+            AppEvent::NotSent(session, draft, _) => {
                 self.drafts.entry(session.clone()).or_default().append(draft.clone())
             }
             _ => {}
@@ -343,14 +355,8 @@ impl Composer {
                 composer.on_arrow(Arrow::Down, window, cx);
             }))
             .capture_action(cx.listener(|composer, _: &IndentInline, window, cx| {
-                if composer.mention.is_some() {
+                if !composer.mention_matches().is_empty() {
                     composer.pick_mention(None, window, cx);
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_action(cx.listener(|composer, _: &Escape, _, cx| {
-                if composer.mention.take().is_some() {
-                    cx.notify();
                     cx.stop_propagation();
                 }
             }))
@@ -425,7 +431,20 @@ fn placeholder(app: &AppState) -> &'static str {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_home = self.app.read(cx).current.is_none();
-        let composer = div().flex().flex_col().w_full();
+        // Esc is the Stop shortcut. It closes the large picture or the list of files first.
+        let escape = cx.listener(|composer, action: &Run, window, cx| {
+            if action.0 != UserAction::Stop {
+                return;
+            }
+            if composer.zoomed.is_some() {
+                composer.close_zoom(window, cx);
+                cx.stop_propagation();
+            } else if composer.mention.take().is_some() {
+                cx.notify();
+                cx.stop_propagation();
+            }
+        });
+        let composer = div().flex().flex_col().w_full().capture_action(escape);
         let card = div()
             .relative()
             .w_full()

@@ -9,13 +9,15 @@ use gpui_kit::{
 use super::attachments::{Kind, PictureSource, Shown};
 use crate::{
     theme::{colors, radius, tokens::scaled},
-    ui::{IconName, icon},
+    ui::{self, IconName, icon},
 };
 
 /// The side of a picture tile in the composer.
 pub const TILE: f32 = 56.0;
 /// The longest side of a picture in the chat.
-const SENT_PICTURE: f32 = 320.0;
+const SENT_PICTURE: f32 = 200.0;
+/// The shortest side of a picture in the chat, so a tiny one can still be seen and clicked.
+const SMALLEST_PICTURE: f32 = 40.0;
 
 pub fn kind_icon(kind: Kind) -> IconName {
     match kind {
@@ -37,7 +39,8 @@ pub fn source(picture: &PictureSource) -> ImageSource {
 
 /// A small picture, cut to a square.
 pub fn picture_tile(id: impl Into<ElementId>, picture: ImageSource, cx: &App) -> Stateful<Div> {
-    let picture = img(picture).size_full().object_fit(ObjectFit::Cover);
+    // The picture is rounded too: the frame's clip is square.
+    let picture = img(picture).size_full().rounded(px(9.0)).object_fit(ObjectFit::Cover);
     div()
         .id(id)
         .relative()
@@ -79,7 +82,8 @@ pub fn chip(
         .text_size(scaled(12.5))
         .text_color(text)
         .child(icon(kind_icon(kind), 14.0, if failed { text } else { colors.secondary }))
-        .child(div().min_w_0().truncate().child(label))
+        // The end of a path names the file, so the start is cut.
+        .child(div().min_w_0().truncate().text_ellipsis_start().child(label))
 }
 
 /// The attachments of a sent message, on the right like the message. `on_file` opens a file chip.
@@ -90,20 +94,38 @@ pub fn sent_row(
     cx: &App,
 ) -> Div {
     let items = shown.iter().enumerate().map(|(index, shown)| match shown {
-        Shown::Picture(picture) => {
-            let picture = img(source(picture))
-                .max_w(px(SENT_PICTURE))
-                .max_h(px(SENT_PICTURE))
-                .object_fit(ObjectFit::Contain);
+        Shown::Picture(picture, size) => {
+            // Sized to the picture, so a wide or tall one shows whole, without empty bands.
+            let (width, height) = match *size {
+                Some((width, height)) if width > 0 && height > 0 => {
+                    let scale = (SENT_PICTURE / width.max(height) as f32).min(1.0);
+                    let side = |side: u32| (side as f32 * scale).max(SMALLEST_PICTURE);
+                    (side(width), side(height))
+                }
+                _ => (SENT_PICTURE, SENT_PICTURE * 0.75),
+            };
+            let file = match picture {
+                PictureSource::File(file) => Some(file.clone()),
+                PictureSource::Image(_) => None,
+            };
+            let hovered = colors(cx).secondary;
             div()
                 .id(("sent-picture", entry * 100 + index))
                 .flex_none()
-                .max_w_full()
+                .w(px(width))
+                .h(px(height))
                 .rounded(px(12.0))
-                .overflow_hidden()
                 .border_1()
                 .border_color(colors(cx).line)
-                .child(picture)
+                .bg(colors(cx).fill)
+                .child(img(source(picture)).size_full().rounded(px(11.0)).object_fit(ObjectFit::Contain))
+                .when_some(file, |frame, file| {
+                    frame
+                        .cursor_pointer()
+                        .hover(move |frame| frame.border_color(hovered))
+                        .tooltip(ui::tooltip("Open"))
+                        .on_click(move |_, _, cx| cx.open_with_system(&file))
+                })
                 .into_any_element()
         }
         Shown::Chip { kind, label, path } => {
@@ -121,7 +143,13 @@ pub fn sent_row(
             }
         }
     });
-    let items =
-        div().flex().flex_wrap().justify_end().gap(px(6.0)).max_w(gpui_kit::relative(0.8)).children(items);
+    let items = div()
+        .flex()
+        .flex_wrap()
+        .items_end()
+        .justify_end()
+        .gap(px(6.0))
+        .max_w(gpui_kit::relative(0.8))
+        .children(items);
     div().flex().justify_end().w_full().child(items)
 }

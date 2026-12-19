@@ -208,6 +208,13 @@ impl SessionState {
         self.follow_ups.clear();
     }
 
+    /// The task could not start, so the message it showed is taken out again.
+    pub fn undo_start(&mut self) {
+        if let Some(task) = self.task.take() {
+            self.entries.truncate(task.first_entry);
+        }
+    }
+
     fn push_message(&mut self, draft: &Draft) {
         if !draft.items.is_empty() {
             self.entries.push(Entry::Attached(draft.shown()));

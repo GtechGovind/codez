@@ -20,6 +20,7 @@ use super::{
     tiles::{chip, kind_icon, picture_tile},
 };
 use crate::{
+    actions::{Run, UserAction},
     models,
     theme::{TextStyles, colors, radius, tokens::scaled},
     ui::{self, IconName, icon},
@@ -27,6 +28,9 @@ use crate::{
 
 /// The most files the `@` list shows.
 const MENTION_ROWS: usize = 8;
+/// How many waiting messages show before their list scrolls. A little of the next one shows, so it is
+/// clear that there are more.
+const WAITING_ROWS: f32 = 3.5;
 
 impl Composer {
     // ---- Adding ----
@@ -78,21 +82,34 @@ impl Composer {
     }
 
     fn add_picture(&mut self, bytes: Vec<u8>, cx: &mut Context<Self>) {
+        let Some(id) = self.add_item(Item::loading(Kind::Picture, "Picture"), cx) else { return };
         let checked = self.app.read(cx).bridge().run(cx, move |backend| backend.read_picture(&bytes));
         cx.spawn(async move |composer, cx| {
             let checked = checked.await;
-            let _ = composer.update(cx, |composer, cx| match checked {
-                Ok(picture) => composer.add_item(Item::picture(picture), cx),
-                Err(error) => composer.show_problem(format!("This picture cannot be added: {error:#}."), cx),
+            let _ = composer.update(cx, |composer, cx| {
+                let checked = checked
+                    .map(Item::picture)
+                    .map_err(|error| Some(format!("This picture cannot be added: {error:#}.")));
+                composer.finish_item(id, checked, cx);
             });
         })
         .detach();
     }
 
-    /// Checks dropped, pasted or picked files and folders. A name that looks like a secret asks first.
+    /// Checks dropped, pasted or picked files and folders. A name that looks like a secret asks first. Each
+    /// shows as loading until it is checked, so it cannot be sent without it.
     pub fn add_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let project = self.app.read(cx).folder().map(Path::to_path_buf);
         for path in paths {
+            // The same file twice would only cost twice.
+            if self.items.iter().any(|item| item.file() == Some(path.as_path())) {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .map_or_else(|| path.display().to_string(), |name| name.to_string_lossy().into_owned());
+            let kind = if is_picture_name(&path) { Kind::Picture } else { Kind::File };
+            let Some(id) = self.add_item(Item::loading(kind, name.clone()), cx) else { continue };
             let opened = self.app.read(cx).bridge().run(cx, {
                 let path = path.clone();
                 move |backend| {
@@ -105,19 +122,26 @@ impl Composer {
                 let (opened, size) = match opened.await {
                     Ok(opened) => opened,
                     Err(error) => {
-                        let _ = composer.update(cx, |composer, cx| composer.show_problem(format!("{error:#}."), cx));
+                        let _ = composer.update(cx, |composer, cx| {
+                            composer.finish_item(id, Err(Some(format!("{error:#}."))), cx)
+                        });
                         return;
                     }
                 };
                 if opened.is_secret {
-                    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
                     let asked = composer.update_in(cx, |_, window, cx| {
                         let detail = "Its name looks like it holds keys or passwords. The AI and its provider will \
                                       see what is in it.";
-                        window.prompt(PromptLevel::Warning, &format!("Add {name}?"), Some(detail), &["Add", "Cancel"], cx)
+                        // Cancel comes first, so Return and Esc both keep the file out.
+                        let answers = ["Cancel", "Add"];
+                        window.prompt(PromptLevel::Warning, &format!("Add {name}?"), Some(detail), &answers, cx)
                     });
-                    let Ok(asked) = asked else { return };
-                    if asked.await != Ok(0) {
+                    let added = match asked {
+                        Ok(asked) => asked.await == Ok(1),
+                        Err(_) => false,
+                    };
+                    if !added {
+                        let _ = composer.update(cx, |composer, cx| composer.finish_item(id, Err(None), cx));
                         return;
                     }
                 }
@@ -126,7 +150,7 @@ impl Composer {
                         Attachment::Picture(picture) => Item::picture(picture),
                         _ => Item::path(&path, project.as_deref(), size),
                     };
-                    composer.add_item(item, cx);
+                    composer.finish_item(id, Ok(item), cx);
                 });
             })
             .detach();
@@ -144,19 +168,63 @@ impl Composer {
         .detach();
     }
 
-    fn add_item(&mut self, item: Item, cx: &mut Context<Self>) {
+    /// The id of the item, or `None` if it does not fit.
+    fn add_item(&mut self, item: Item, cx: &mut Context<Self>) -> Option<u64> {
         let is_picture = item.kind == Kind::Picture;
         let pictures = self.items.iter().filter(|item| item.kind == Kind::Picture).count();
         if is_picture && pictures >= MAX_PICTURES {
-            return self.show_problem(format!("At most {MAX_PICTURES} pictures fit in one message."), cx);
+            self.show_problem(format!("At most {MAX_PICTURES} pictures fit in one message."), cx);
+            return None;
         }
-        // The same file twice would only cost twice.
-        if item.file().is_some() && self.items.iter().any(|other| other.file() == item.file()) {
-            return;
-        }
+        let id = item.id;
         self.items.push(item);
         self.problem = None;
         cx.notify();
+        Some(id)
+    }
+
+    /// Puts what was checked in the place of its loading item, in the box or in the draft of the session it
+    /// was added to. `Err(None)` takes it out without a word, such as a secret the user did not add.
+    fn finish_item(&mut self, id: u64, checked: Result<Item, Option<String>>, cx: &mut Context<Self>) {
+        let is_here = self.items.iter().any(|item| item.id == id);
+        let items = match is_here {
+            true => &mut self.items,
+            false => {
+                match self.drafts.values_mut().find(|draft| draft.items.iter().any(|item| item.id == id)) {
+                    Some(draft) => &mut draft.items,
+                    // Taken out while it was checked.
+                    None => return,
+                }
+            }
+        };
+        let Some(index) = items.iter().position(|item| item.id == id) else { return };
+        let mut problem = None;
+        match checked {
+            Ok(item) if item.file().is_some() && items.iter().any(|other| other.file() == item.file()) => {
+                items.remove(index);
+            }
+            Ok(item) => items[index] = Item { id, ..item },
+            Err(error) => {
+                items.remove(index);
+                problem = error;
+            }
+        }
+        if is_here {
+            self.zoomed = None;
+            if problem.is_some() {
+                self.problem = problem.map(Into::into);
+            }
+        }
+        cx.notify();
+    }
+
+    /// The fetched page, or why it could not be fetched, in its chip wherever that is now.
+    fn finish_page(&mut self, id: u64, fetched: Result<Attachment, String>, cx: &mut Context<Self>) {
+        let drafts = self.drafts.values_mut().flat_map(|draft| draft.items.iter_mut());
+        if let Some(item) = self.items.iter_mut().chain(drafts).find(|item| item.id == id) {
+            item.set_page(fetched);
+            cx.notify();
+        }
     }
 
     fn show_problem(&mut self, problem: String, cx: &mut Context<Self>) {
@@ -194,24 +262,14 @@ impl Composer {
 
     fn add_page(&mut self, cx: &mut Context<Self>) {
         let Some(url) = self.offered_page.take() else { return };
-        self.add_item(Item::loading_page(&url), cx);
-        let index = self.items.len() - 1;
+        let Some(id) = self.add_item(Item::loading_page(&url), cx) else { return };
         let fetched = self.app.read(cx).bridge().run_async(cx, {
             let url = url.clone();
             move |backend| async move { backend.fetch_page(&url).await.map_err(|error| format!("{error:#}")) }
         });
         cx.spawn(async move |composer, cx| {
             let fetched = fetched.await.unwrap_or_else(|| Err("the page could not be loaded".into()));
-            let _ = composer.update(cx, |composer, cx| {
-                // The chip may have moved, or be gone.
-                let is_it = |item: &Item| item.kind == Kind::Page && item.state == ItemState::Loading;
-                let index = composer.items.get(index).filter(|item| is_it(item)).map(|_| index);
-                let index = index.or_else(|| composer.items.iter().position(is_it));
-                if let Some(item) = index.and_then(|index| composer.items.get_mut(index)) {
-                    item.set_page(fetched);
-                    cx.notify();
-                }
-            });
+            let _ = composer.update(cx, |composer, cx| composer.finish_page(id, fetched, cx));
         })
         .detach();
     }
@@ -230,16 +288,20 @@ impl Composer {
             Some(mention) if mention.start == start && mention.query == query => mention.selected,
             _ => 0,
         };
+        // Each new `@` reads the folder again, so files made since show up.
+        let is_new = self.mention.as_ref().is_none_or(|mention| mention.start != start);
         self.mention = Some(Mention { start, query: query.to_owned(), selected });
-        self.load_project_files(cx);
+        if is_new {
+            self.load_project_files(cx);
+        }
     }
 
+    /// Until the new list is read, the last one of the same folder is shown.
     fn load_project_files(&mut self, cx: &mut Context<Self>) {
         let Some(folder) = self.app.read(cx).folder().map(Path::to_path_buf) else { return };
-        if self.project_files.as_ref().is_some_and(|(loaded, _)| *loaded == folder) {
-            return;
+        if self.project_files.as_ref().is_none_or(|(loaded, _)| *loaded != folder) {
+            self.project_files = Some((folder.clone(), Arc::default()));
         }
-        self.project_files = Some((folder.clone(), Arc::default()));
         let listed = self.app.read(cx).bridge().run(cx, {
             let folder = folder.clone();
             move |backend| backend.project_files(&folder)
@@ -286,10 +348,14 @@ impl Composer {
         };
         let Some((folder, _)) = &self.project_files else { return };
         let path = folder.join(file.trim_end_matches('/'));
-        let end = mention.start + 1 + mention.query.len();
+        // The name stays in the sentence, and the cursor goes behind it and a space.
+        let mut end = mention.start + 1 + mention.query.len();
+        if self.input.read(cx).value()[end..].starts_with(' ') {
+            end += 1;
+        }
         self.input.update(cx, |input, cx| {
             input.set_selected_range(mention.start..end, cx);
-            input.replace("", window, cx);
+            input.replace(format!("@{file} "), window, cx);
         });
         self.mention = None;
         self.add_paths(vec![path], window, cx);
@@ -321,7 +387,7 @@ impl Composer {
                 .on_click(remove)
                 .child(icon(IconName::Close, 11.0, colors.secondary));
             match &item.picture {
-                Some(picture) => {
+                Some((picture, _)) => {
                     let zoom = cx.listener(move |composer, _, window, cx| {
                         composer.zoomed = Some(index);
                         composer.zoom_focus.focus(window, cx);
@@ -372,11 +438,18 @@ impl Composer {
 
     /// How much of the context the attachments take, and a warning if it is a lot.
     fn context_line(&self, cx: &App) -> Option<Div> {
+        let model = self.app.read(cx).model();
+        let has_pictures = self.items.iter().any(|item| item.kind == Kind::Picture);
+        // The models in the list all see pictures. A local one may not.
+        if has_pictures && models::find(model).is_none() {
+            let text = format!("{model} may not see pictures. Its answer will say so if it cannot.");
+            return Some(div().text_caption().text_color(colors(cx).secondary).child(text));
+        }
         let tokens: u64 = self.items.iter().map(|item| item.tokens).sum();
         if tokens < 1000 {
             return None;
         }
-        let window = models::find(self.app.read(cx).model()).map(|model| model.context_window);
+        let window = models::find(model).map(|model| model.context_window);
         let share = window.map_or(0.0, |window| tokens as f64 / window as f64);
         let (text, color) = match share > WARN_SHARE {
             true => (
@@ -393,7 +466,11 @@ impl Composer {
     }
 
     /// The files that fit the `@` word, above the box.
-    pub(super) fn mention_list(&self, is_home: bool, cx: &mut Context<Self>) -> Option<Div> {
+    pub(super) fn mention_list(
+        &self,
+        is_home: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
         let mention = self.mention.as_ref()?;
         let matches = self.mention_matches();
         let colors = colors(cx).clone();
@@ -439,11 +516,13 @@ impl Composer {
             .shadow_lg()
             .children(rows)
             .children(empty);
-        let place = div().absolute().left(px(12.0));
-        Some(match is_home {
+        let place = div().absolute().left_0();
+        let place = match is_home {
             true => place.top(relative(1.0)).mt(px(6.0)).child(card),
             false => place.bottom(relative(1.0)).mb(px(6.0)).child(card),
-        })
+        };
+        // Drawn last, so the cards under the box on Home do not cover it.
+        Some(deferred(place).with_priority(1))
     }
 
     /// The picture that was clicked, over the whole window. A click or Esc closes it.
@@ -452,11 +531,16 @@ impl Composer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
-        let picture = self.items.get(self.zoomed?)?.picture.clone()?;
+        let (picture, _) = self.items.get(self.zoomed?)?.picture.clone()?;
         let size = window.viewport_size();
         let close = cx.listener(|composer, _, window, cx| composer.close_zoom(window, cx));
-        let escape = cx.listener(|composer, event: &KeyDownEvent, window, cx| {
-            if event.keystroke.key == "escape" {
+        // Esc is the Stop shortcut. Here it only closes the picture; other shortcuts still work.
+        let escape = cx.listener(|composer, action: &Run, window, cx| match action.0 {
+            UserAction::Stop => composer.close_zoom(window, cx),
+            _ => cx.propagate(),
+        });
+        let enter = cx.listener(|composer, event: &KeyDownEvent, window, cx| {
+            if event.keystroke.key == "enter" || event.keystroke.key == "space" {
                 cx.stop_propagation();
                 composer.close_zoom(window, cx);
             }
@@ -475,13 +559,14 @@ impl Composer {
             .bg(black().opacity(0.7))
             .occlude()
             .on_click(close)
-            .on_key_down(escape)
+            .on_action(escape)
+            .on_key_down(enter)
             .child(picture);
         let place = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
         Some(deferred(place.child(scrim)).with_priority(2))
     }
 
-    fn close_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_zoom(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.zoomed = None;
         self.input.update(cx, |input, cx| input.focus(window, cx));
         cx.notify();
@@ -560,7 +645,16 @@ impl Composer {
                 .child(div().flex_1().min_w_0().truncate().child(words))
                 .child(close)
         });
-        Some(div().flex().flex_col().gap(px(4.0)).pb(px(8.0)).children(rows))
+        // After about three, the list scrolls, so the chat stays in sight.
+        let list = div()
+            .id("waiting-list")
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .max_h(px(WAITING_ROWS * 38.0 - 4.0))
+            .overflow_y_scroll()
+            .children(rows);
+        Some(div().pb(px(8.0)).child(list))
     }
 
     fn set_waiting_draft(
@@ -597,6 +691,11 @@ impl Composer {
             .on_click(cx.listener(|composer, _, window, cx| composer.browse(window, cx)))
             .child(icon(IconName::Paperclip, 16.0, colors.secondary))
     }
+}
+
+fn is_picture_name(path: &Path) -> bool {
+    let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
+    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"))
 }
 
 /// Over a page that has the composer, while something is dragged: files dropped anywhere on it are added,

@@ -351,9 +351,15 @@ impl SessionPage {
                 let content = match shown {
                     Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
                     Entry::Attached(shown) => {
-                        let app = self.app.clone();
+                        // The file as it is now, in its own app. A program is shown in its folder instead,
+                        // so that a click never runs it.
+                        let folder = session.info.folder.clone();
                         let on_file = move |path: String, cx: &mut App| {
-                            app.update(cx, |app, cx| app.show_file(path, cx))
+                            let path = folder.join(path);
+                            match crate::features::output::opens_as_program(&path) || path.is_dir() {
+                                true => cx.reveal_path(&path),
+                                false => cx.open_with_system(&path),
+                            }
                         };
                         sent_row(entry, &shown, on_file, cx).into_any_element()
                     }

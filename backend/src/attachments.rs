@@ -72,6 +72,11 @@ pub fn picture(bytes: &[u8]) -> Result<Picture> {
     encode(&image)
 }
 
+/// The width and height of a stored picture, read from its header.
+pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
+    image::image_dimensions(path).ok()
+}
+
 /// A picture file, such as a dropped one.
 pub fn picture_file(path: &Path) -> Result<Picture> {
     picture(&read_at_most(path, MAX_FILE_BYTES)?).with_context(|| name_of(path))
@@ -87,7 +92,7 @@ pub fn open(path: &Path) -> Result<Opened> {
     if is_picture(path) {
         return Ok(Opened { attachment: Attachment::Picture(picture_file(path)?), is_secret });
     }
-    let start = read_at_most(path, 8000)?;
+    let start = read_start(path, 8000)?;
     ensure!(is_pdf(&start) || is_text(&start), "{} is not a text file, a picture or a PDF", name_of(path));
     Ok(Opened { attachment: Attachment::Path(path.into()), is_secret })
 }
@@ -192,8 +197,9 @@ pub(crate) fn attach(
                     file: store_file(store, &picture.bytes, picture.extension())?,
                 });
             }
-            let bytes = read_at_most(path, MAX_FILE_BYTES)?;
+            let bytes = read_start(path, MAX_FILE_BYTES)?;
             if is_pdf(&bytes) {
+                ensure!(metadata.len() <= MAX_FILE_BYTES, "{} is too large", name_of(path));
                 ensure!(reads_pdf, "this model cannot read PDFs, so {} cannot be sent", name_of(path));
                 return Ok(Attached::Pdf { name: name_of(path), file: store_file(store, &bytes, "pdf")? });
             }
@@ -375,13 +381,18 @@ fn encode(image: &DynamicImage) -> Result<Picture> {
     Ok(Picture { mime, bytes: bytes.into(), width: image.width(), height: image.height() })
 }
 
+/// The whole file, if it is not larger than `limit`.
 fn read_at_most(path: &Path, limit: u64) -> Result<Vec<u8>> {
+    let bytes = read_start(path, limit + 1)?;
+    ensure!(bytes.len() as u64 <= limit, "{} is too large", name_of(path));
+    Ok(bytes)
+}
+
+/// The first `limit` bytes of the file, or all of it if it is shorter.
+fn read_start(path: &Path, limit: u64) -> Result<Vec<u8>> {
     let file = fs::File::open(path).with_context(|| format!("{} cannot be read", name_of(path)))?;
     let mut bytes = Vec::new();
-    file.take(limit + 1)
-        .read_to_end(&mut bytes)
-        .with_context(|| format!("{} cannot be read", name_of(path)))?;
-    ensure!(bytes.len() as u64 <= limit, "{} is too large", name_of(path));
+    file.take(limit).read_to_end(&mut bytes).with_context(|| format!("{} cannot be read", name_of(path)))?;
     Ok(bytes)
 }
 
@@ -474,6 +485,11 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let text: String = (1..=5000).map(|line| format!("line {line}\n")).collect();
         fs::write(folder.path().join("long.txt"), &text).unwrap();
+        assert!(open(&folder.path().join("long.txt")).is_ok(), "a long file can be added");
+        let mut pdf = b"%PDF-1.4\n".to_vec();
+        pdf.resize(20_000, b' ');
+        fs::write(folder.path().join("big.pdf"), &pdf).unwrap();
+        assert!(open(&folder.path().join("big.pdf")).is_ok(), "a PDF over 8 KB can be added");
         let store = folder.path().join("store");
         let attached = attach(&Attachment::Path("long.txt".into()), folder.path(), &store, true).unwrap();
         let Attached::File { path, text } = attached else { panic!("{attached:?}") };

@@ -2,10 +2,16 @@
 
 use std::{
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
-use codez_backend::domain::{Attached, Attachment, Picture, Prompt};
+use codez_backend::{
+    attachments,
+    domain::{Attached, Attachment, Picture, Prompt},
+};
 use gpui_kit::{Image, ImageFormat, SharedString};
 
 /// A paste with more lines becomes a chip.
@@ -26,11 +32,14 @@ pub enum Kind {
 /// Something added to the message being written.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Item {
+    /// Tells the item apart while it loads, even if others are added, taken out or moved to another
+    /// session's draft.
+    pub id: u64,
     pub kind: Kind,
     pub label: SharedString,
     pub state: ItemState,
-    /// The picture, to show it.
-    pub picture: Option<Arc<Image>>,
+    /// The picture and its width and height, to show it.
+    pub picture: Option<(Arc<Image>, (u32, u32))>,
     /// About how many tokens it adds.
     pub tokens: u64,
 }
@@ -38,7 +47,7 @@ pub struct Item {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ItemState {
     Ready(Attachment),
-    /// A page that is fetched.
+    /// A picture or file that is checked, or a page that is fetched.
     Loading,
     /// A page that could not be fetched, and why.
     Failed(String),
@@ -54,13 +63,10 @@ pub struct Draft {
 /// What a sent message shows of its attachments.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Shown {
-    Picture(PictureSource),
+    /// With its width and height, if they are known.
+    Picture(PictureSource, Option<(u32, u32)>),
     /// `path` is the file of a file chip, from the project folder or full.
-    Chip {
-        kind: Kind,
-        label: String,
-        path: Option<String>,
-    },
+    Chip { kind: Kind, label: String, path: Option<String> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -70,18 +76,30 @@ pub enum PictureSource {
     Image(Arc<Image>),
 }
 
+fn next_id() -> u64 {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    LAST.fetch_add(1, Ordering::Relaxed) + 1
+}
+
 impl Item {
+    /// A picture or file that is still checked.
+    pub fn loading(kind: Kind, label: impl Into<SharedString>) -> Self {
+        Self { id: next_id(), kind, label: label.into(), state: ItemState::Loading, picture: None, tokens: 0 }
+    }
+
     pub fn picture(picture: Picture) -> Self {
         let format = ImageFormat::from_mime_type(picture.mime).unwrap_or(ImageFormat::Png);
         let image = Arc::new(Image::from_bytes(format, picture.bytes.to_vec()));
         // How providers count a picture.
         let tokens = u64::from(picture.width) * u64::from(picture.height) / 750;
         let label = format!("{} × {}", picture.width, picture.height).into();
+        let size = (picture.width, picture.height);
         Self {
+            id: next_id(),
             kind: Kind::Picture,
             label,
             state: ItemState::Ready(Attachment::Picture(picture)),
-            picture: Some(image),
+            picture: Some((image, size)),
             tokens,
         }
     }
@@ -101,6 +119,7 @@ impl Item {
             label.push('/');
         }
         Self {
+            id: next_id(),
             kind,
             label: label.into(),
             state: ItemState::Ready(Attachment::Path(path.into())),
@@ -113,6 +132,7 @@ impl Item {
         let label = format!("Pasted text · {} lines", text.lines().count()).into();
         let tokens = text.len() as u64 / 4;
         Self {
+            id: next_id(),
             kind: Kind::Paste,
             label,
             state: ItemState::Ready(Attachment::Paste(text)),
@@ -122,13 +142,7 @@ impl Item {
     }
 
     pub fn loading_page(url: &str) -> Self {
-        Self {
-            kind: Kind::Page,
-            label: page_label(url).into(),
-            state: ItemState::Loading,
-            picture: None,
-            tokens: 0,
-        }
+        Self::loading(Kind::Page, page_label(url))
     }
 
     /// The fetched page, or why it could not be fetched.
@@ -162,7 +176,7 @@ impl Item {
 
     fn shown(&self) -> Shown {
         match (&self.picture, &self.state) {
-            (Some(image), _) => Shown::Picture(PictureSource::Image(image.clone())),
+            (Some((image, size)), _) => Shown::Picture(PictureSource::Image(image.clone()), Some(*size)),
             (None, ItemState::Ready(Attachment::Path(path))) if self.kind == Kind::File => Shown::Chip {
                 kind: self.kind,
                 label: self.label.to_string(),
@@ -191,7 +205,7 @@ impl Draft {
             return Some("Take out the page that could not be loaded.");
         }
         if states.clone().any(|state| matches!(state, ItemState::Loading)) {
-            return Some("The page is still loading.");
+            return Some("Still adding an attachment. Send again in a moment.");
         }
         None
     }
@@ -239,7 +253,11 @@ pub fn shown_of(attached: &[Attached], store: &Path) -> Vec<Shown> {
     attached
         .iter()
         .map(|attached| match attached {
-            Attached::Picture { file } => Shown::Picture(PictureSource::File(store.join(file))),
+            Attached::Picture { file } => {
+                let file = store.join(file);
+                let size = attachments::picture_size(&file);
+                Shown::Picture(PictureSource::File(file), size)
+            }
             Attached::Pdf { name, .. } => chip(Kind::Pdf, name),
             Attached::File { path, .. } => {
                 Shown::Chip { kind: Kind::File, label: path.clone(), path: Some(path.clone()) }
@@ -352,7 +370,7 @@ mod tests {
     #[test]
     fn a_draft_waits_for_its_pages() {
         let mut draft = Draft { text: "Read".into(), items: vec![Item::loading_page("https://a.com")] };
-        assert_eq!(draft.problem(), Some("The page is still loading."));
+        assert_eq!(draft.problem(), Some("Still adding an attachment. Send again in a moment."));
         draft.items[0].set_page(Err("a.com answered 404".into()));
         assert_eq!(draft.problem(), Some("Take out the page that could not be loaded."));
         draft.items[0].set_page(Ok(Attachment::Page { url: "https://a.com".into(), text: "Hi".into() }));

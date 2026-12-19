@@ -19,10 +19,10 @@ use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
 };
 
-use crate::features::session::attachments::Draft;
 pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status, Waiting,
 };
+use crate::features::session::{attachments::Draft, words};
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
 pub use session_actions::SessionPopup;
 
@@ -66,6 +66,8 @@ pub enum AppEvent {
     FillComposer(String),
     /// Messages that were not sent, back into the composer of this session (`None` is Home).
     GiveBack(Option<String>, Draft),
+    /// A message that could not be sent, back into the composer of its session, with why.
+    NotSent(Option<String>, Draft, String),
     FocusComposer,
     /// Show the commands at these places among the commands, in the side panel.
     ShowCommands(Range<usize>),
@@ -399,14 +401,16 @@ impl AppState {
         cx.spawn(async move |app, cx| {
             let mut events = match started.await {
                 Ok(events) => events,
-                // Such as a file that is gone: the message goes back to the composer, to fix it.
+                // Such as a file that is gone: nothing was sent, so the message goes back to the composer,
+                // to fix it, and the chat looks as before.
                 Err(error) => {
-                    let failed = Event::Failed { message: format!("{error:#}") };
                     let _ = app.update(cx, |app, cx| {
-                        app.take_events(&id, vec![failed], cx);
-                        if !draft.items.is_empty() {
-                            cx.emit(AppEvent::GiveBack(Some(id.clone()), draft));
-                        }
+                        let Some(session) = app.open.get_mut(&id) else { return };
+                        session.undo_start();
+                        let problem = format!("Not sent: {}", words::failure_reason(&format!("{error:#}")));
+                        cx.emit(AppEvent::NotSent(Some(id.clone()), draft, problem));
+                        app.after_task(&id, cx);
+                        cx.notify();
                     });
                     return;
                 }

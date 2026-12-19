@@ -11,7 +11,7 @@ use codez_app::{
         model_picker::ModelPicker,
         session::{
             SessionView,
-            attachments::{Kind, PictureSource, Shown},
+            attachments::{Draft, Item, Kind, PictureSource, Shown},
         },
     },
     theme,
@@ -114,7 +114,7 @@ impl Screen<'_> {
 }
 
 fn is_picture(shown: &Shown) -> bool {
-    matches!(shown, Shown::Picture(PictureSource::Image(_)))
+    matches!(shown, Shown::Picture(PictureSource::Image(_), Some(_)))
 }
 
 // ---- Story 11 ----
@@ -170,6 +170,30 @@ fn each_session_keeps_its_pictures(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_picture_that_loads_stays_in_its_session(cx: &mut TestAppContext) {
+    let home = tempdir().unwrap();
+    let ids = [save_session(home.path()), save_session(home.path())];
+    let mut screen = open(&home, cx);
+    screen.show(&ids[0]);
+    // The picture is checked in the background, and the user goes on before it is done.
+    let bytes = data_url::DataUrl::process(PIXEL).unwrap().decode_to_vec().unwrap().0;
+    screen.cx.write_to_clipboard(ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png, bytes)));
+    screen.cx.simulate_keystrokes("secondary-v enter");
+    assert!(!screen.last_attached().iter().any(is_picture), "not sent without its picture");
+    screen.app.update(screen.cx, |app, cx| app.open_session(&ids[1], cx));
+    screen.cx.run_until_parked();
+
+    screen.cx.simulate_input("Here");
+    screen.cx.simulate_keystrokes("enter");
+    screen.cx.run_until_parked();
+    assert!(screen.last_attached().is_empty(), "the other session did not get it");
+    screen.show(&ids[0]);
+    screen.cx.simulate_keystrokes("enter");
+    screen.cx.run_until_parked();
+    assert!(screen.last_attached().iter().any(is_picture));
+}
+
+#[gpui_kit::test]
 fn backspace_at_the_start_takes_out_the_last_one(cx: &mut TestAppContext) {
     let home = tempdir().unwrap();
     let id = save_session(home.path());
@@ -205,6 +229,24 @@ fn a_long_paste_becomes_a_chip(cx: &mut TestAppContext) {
     screen.cx.run_until_parked();
     let expected = Shown::Chip { kind: Kind::Paste, label: "Pasted text · 240 lines".into(), path: None };
     assert_eq!(screen.last_attached(), [expected]);
+}
+
+#[gpui_kit::test]
+fn a_message_that_cannot_be_sent_comes_back(cx: &mut TestAppContext) {
+    let home = tempdir().unwrap();
+    let id = save_session(home.path());
+    let mut screen = open(&home, cx);
+    screen.show(&id);
+    let gone = home.path().join("gone.txt");
+    let draft = Draft { text: "Read this".into(), items: vec![Item::path(&gone, Some(home.path()), 10)] };
+    let before = screen.entries();
+
+    screen.app.update(screen.cx, |app, cx| app.send(draft, cx));
+    screen.cx.run_until_parked();
+    assert_eq!(screen.entries(), before, "the chat looks as before");
+    assert_eq!(screen.text(), "Read this", "the message is back in the box");
+    let is_working = screen.app.read_with(screen.cx, |app, _| app.session().unwrap().is_working());
+    assert!(!is_working);
 }
 
 // ---- Story 13 ----

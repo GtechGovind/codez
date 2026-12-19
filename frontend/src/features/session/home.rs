@@ -398,6 +398,7 @@ fn card(
     let (hovered, pressed) = (colors.group, colors.fill);
     let detail = div()
         .line_clamp(2)
+        .text_ellipsis()
         .text_size(scaled(13.0))
         .line_height(scaled(18.85))
         .text_color(colors.quiet)
@@ -435,16 +436,22 @@ impl Render for Home {
             .child(div().mt(px(28.0)).w_full().child(self.composer.clone()))
             .child(div().mt(px(28.0)).mb(px(24.0)).w_full().child(self.cards(cx)))
             .child(quiet_text(note, cx));
-        div()
+        // Centered while it fits. In a small window it scrolls, and never goes under the window's buttons.
+        let page = div()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
+            .min_h_full()
+            .w_full()
+            .px(px(40.0))
+            .py(px(48.0))
+            .child(column);
+        div()
             .relative()
             .size_full()
-            .px(px(40.0))
             .on_action(cx.listener(Self::on_shortcut))
-            .child(column)
+            .child(div().id("home").size_full().overflow_y_scroll().child(page))
             .children(drop_zone(&self.composer, cx))
     }
 }

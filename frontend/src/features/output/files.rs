@@ -244,7 +244,7 @@ fn small_button(
 }
 
 /// Files that the system runs when they are opened, or that are programs or installers.
-fn opens_as_program(path: &std::path::Path) -> bool {
+pub(crate) fn opens_as_program(path: &std::path::Path) -> bool {
     const PROGRAMS: &[&str] = &[
         "app",
         "command",

@@ -48,10 +48,12 @@ impl Composer {
             .items_center()
             .gap(px(if is_home { 2.0 } else { 6.0 }))
             .child(self.measure(cx))
+            // First, so it stays in place while the meter's text changes width.
+            // Its icon lines up with the text above, as the pills' words do on Home.
+            .child(self.add_button(cx).when(!is_home, |button| button.ml(px(-7.0))))
             .child(self.model_pill(is_home, window, cx))
             .children(self.effort_pill(is_home, window, cx))
             .child(div().flex_1())
-            .child(self.add_button(cx))
             .children(meter)
             .child(self.send_button(is_home, window, cx))
     }

@@ -9,9 +9,10 @@ button to add a file, dropping a file does nothing, and a long paste fills the b
 ## Acceptance criteria
 
 - **AC1** Typing `@` opens a list of the project's files and folders that narrows as I type (fuzzy, like the
-  palette). Files the project ignores (`.gitignore`) are left out. Enter or Tab picks one, Esc closes the list.
-- **AC2** A pick becomes a chip in the message: the name, and the folder on hover. Backspace on a chip takes it
-  out whole.
+  palette). Files the project ignores (`.gitignore`) are left out, and files made since show up. Enter or Tab
+  picks one, Esc closes the list (it does not stop the task). With no file that fits, Enter sends.
+- **AC2** A pick keeps `@name` in my sentence and adds the file as a chip, its path on hover (a long path is cut
+  at the start, so the name shows). Backspace at the start of the text takes out the last chip.
 - **AC3** A + button in the bar opens the system file picker. Dropping files or folders on the chat adds them
   too. A file inside the project shows its path from the project folder; a file outside it shows its full path.
 - **AC4** When I send, a text file is sent with what it holds at that moment. Over 2,000 lines, the start is sent
@@ -23,10 +24,14 @@ button to add a file, dropping a file does nothing, and a long paste fills the b
 - **AC7** A link pasted on its own can be turned into a chip with "Add page". When I send, the page is fetched
   and sent as text. A page that cannot be fetched says why, and the message is not sent until I remove it.
 - **AC8** A file whose name looks like a secret (`.env`, `*.pem`, `id_rsa`, `*.key`) is not added until I
-  confirm.
+  confirm. Cancel is the default, so Return or Esc keeps it out.
 - **AC9** The bar shows how much the chips add to the context. If they would fill more than a quarter of it, a
   warning shows before I send (F7).
-- **AC10** My message in the chat shows the chips. A click on a file chip opens it in the side panel (F6).
+- **AC10** My message in the chat shows the chips. A click on a file chip opens the file in its own app (a
+  program is shown in its folder instead, so a click never runs it).
+- **AC12** A file or picture shows as loading until it is checked, and Enter does not send without it. It
+  lands in the session it was added to, even if I switch. If the message cannot be sent (such as a file that is
+  gone), it goes back into the box with the reason, and the chat looks as before.
 - **AC11** The transcript keeps what was sent with each chip, so later turns and an edit of the transcript
   (story 5) know what the AI saw. Chips I have not sent stay with their session.
 
@@ -47,6 +52,9 @@ button to add a file, dropping a file does nothing, and a long paste fills the b
 | 10 | 9 | Add files worth 30% of the context | The warning shows | manual |
 | 11 | 4, 11 | Change a file after adding it, then send | The AI gets the new text, the transcript keeps it | `a_file_is_read_when_it_is_sent` |
 | 11b | 4 | Send with a file that was deleted | Refused, the message goes back into the box | `a_file_that_is_gone_is_not_sent` |
+| 11c | 12 | Send while a picture is still loading, then switch sessions | Not sent without it; it lands in its own session | `a_picture_that_loads_stays_in_its_session` |
+| 11d | 12 | Send a message whose file is gone | Back in the box with the reason, chat as before | `a_message_that_cannot_be_sent_comes_back` |
+| 11e | 3 | Add a 50 KB text file and a 20 KB PDF | Both are added | `a_long_file_is_cut_with_a_note` |
 | 12 | 1–10 | Real model: "@src/main.rs what does this do?" | It answers without searching first | manual |
 
 **Code:** `backend/src/attachments.rs`, `backend/src/llm/client.rs`, `frontend/src/features/session/attachments.rs`,
