@@ -43,3 +43,5 @@ subchats with one tool, `agent`. There are no locks: the prompt asks the agents 
 | 7 | 8 | Sessions with subchats | Each subchat follows its parent in the sidebar | `subchats_follow_their_parent` (frontend) |
 
 **Code:** `backend/src/tools/team.rs`, `backend/src/backend.rs`, `backend/prompts/system_prompt.md`
+
+**Status:** Done

@@ -39,4 +39,4 @@ work belongs together and which chat is open.
 
 **Issue:** [#65](https://github.com/GtechGovind/codez/issues/65) (related: [#35](https://github.com/GtechGovind/codez/issues/35), [#52](https://github.com/GtechGovind/codez/issues/52))
 
-**Status:** Done, uncommitted; archive (AC5) and rename (AC6) left
+**Status:** In progress, in PR #83: archive and delete take subchats along; TC2–6 to write, rename (AC6) to check by hand

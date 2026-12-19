@@ -41,4 +41,4 @@ A **skill** is a folder `<name>/skill.md` with front matter `description: Use wh
 
 **Issue:** [#67](https://github.com/GtechGovind/codez/issues/67) (related: [#48](https://github.com/GtechGovind/codez/issues/48), [#34](https://github.com/GtechGovind/codez/issues/34))
 
-**Status:** Done, uncommitted; manual TCs left
+**Status:** Done, in PR #83; manual TCs left

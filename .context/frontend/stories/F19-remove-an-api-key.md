@@ -34,4 +34,4 @@ while `wiki/Settings.md` says the key can be removed.
 
 **Issue:** [#50](https://github.com/GtechGovind/codez/issues/50) (related: [#46](https://github.com/GtechGovind/codez/issues/46))
 
-**Status:** In progress (round 2 of the audit fixes, #50)
+**Status:** In progress, in PR #83 (round 2 of the audit fixes, #50): Remove is built; TC1–4 to write, TC5 manual

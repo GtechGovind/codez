@@ -36,4 +36,4 @@ the app runs.
 **Code:** `frontend/src/features/sidebar/subchats.rs`, `frontend/src/features/sidebar/session_row.rs`,
 `frontend/src/features/sidebar/mod.rs`, `frontend/src/app.rs` (`step_session`)
 
-**Status:** Done, uncommitted
+**Status:** Done, in PR #83; manual TC left

@@ -44,4 +44,4 @@ because the search is O(rows²) and runs again nearly every frame.
 
 **Issue:** [#68](https://github.com/GtechGovind/codez/issues/68) (related: [#57](https://github.com/GtechGovind/codez/issues/57))
 
-**Status:** Root cause found, fix pending
+**Status:** Mostly done, in PR #83 (#68): at 3000 rows a frame takes about 1.1 ms in a release build; TC3–6 to write, manual TCs left

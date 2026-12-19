@@ -19,6 +19,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("codez-app", include_str!("../prompts/catalog/codez-app/skill.md")),
     ("design-sample", include_str!("../prompts/catalog/design-sample/skill.md")),
     ("git-commit", include_str!("../prompts/catalog/git-commit/skill.md")),
+    ("project-search", include_str!("../prompts/catalog/project-search/skill.md")),
     ("transcript-editing", include_str!("../prompts/catalog/transcript-editing/skill.md")),
 ];
 /// The file of a skill, in a folder of its name.

@@ -45,4 +45,4 @@ delete question is the dialog of F15.
 
 **Issue:** [#66](https://github.com/GtechGovind/codez/issues/66) (related: [#51](https://github.com/GtechGovind/codez/issues/51), [#52](https://github.com/GtechGovind/codez/issues/52))
 
-**Status:** In progress
+**Status:** Done, in PR #83; manual TCs (9 to 11) left

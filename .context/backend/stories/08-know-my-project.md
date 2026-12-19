@@ -91,3 +91,5 @@ Try it on any folder: `cargo run --release --example index -- FOLDER "query one"
 (295 files) the first build takes 67 ms, a refresh with no changes 2 ms, and a search 6 ms.
 
 **Code:** `backend/src/project/` (`store.rs` SQLite, `links.rs` edges, `docs.rs` documents), `backend/src/tools/search.rs`, `backend/src/tools/remember.rs`, `backend/prompts/system_prompt.md`
+
+**Status:** Done, in PR #83; TC12 (manual) left
