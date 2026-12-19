@@ -23,7 +23,7 @@ jobs:
       # Keeps the compiled dependencies between runs. Only main saves, so pull requests start from main's cache.
       - uses: Swatinem/rust-cache@v2
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' || github.head_ref == 'feature/faster-builds' }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Check the style
         run: cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings
       # In release, so the build below reuses what the tests compiled.
