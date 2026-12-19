@@ -9,8 +9,6 @@
 Native Rust. GPU-rendered. Any model. No account. **About 2,100 tokens of overhead.**
 
 [![Release](https://img.shields.io/github/v/release/GtechGovind/codez)](https://github.com/GtechGovind/codez/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/GtechGovind/codez/total)](https://github.com/GtechGovind/codez/releases)
-[![Stars](https://img.shields.io/github/stars/GtechGovind/codez?style=flat)](https://github.com/GtechGovind/codez/stargazers)
 [![macOS](https://github.com/GtechGovind/codez/actions/workflows/macos.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/macos.yml)
 [![Windows](https://github.com/GtechGovind/codez/actions/workflows/windows.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/windows.yml)
 [![Linux](https://github.com/GtechGovind/codez/actions/workflows/linux.yml/badge.svg)](https://github.com/GtechGovind/codez/actions/workflows/linux.yml)
@@ -96,7 +94,7 @@ date, [open an issue](https://github.com/GtechGovind/codez/issues/new/choose). T
 
 ## The numbers
 
-Measured with version 0.0.1 on a Mac with an M5 processor and 32 GB. The context and the tests were counted again
+Measured on a Mac with an M5 processor and 32 GB. The context and the tests were counted again
 on 20 December 2026, with the project index, documents, skills and subchats in place.
 
 | What | Result |
@@ -104,7 +102,7 @@ on 20 December 2026, with the project index, documents, skills and subchats in p
 | Sent to the model before your message: prompt and all tools | **2,102 tokens** (8.2 KB), 0.21% of a window of 1 million |
 | Time Codez adds to a turn, starting `bash` included | **2.7 ms**, average of 200 turns |
 | A command that prints 100 MB | **16 KB** reach the model. All of it stays in a file |
-| Memory with the app open | **288 MB** |
+| Work in parallel | **6** subagents at once, each with its own loop, and **4** reads at a time |
 | Download | **28 MB** on a Mac, **20 MB** on Windows, **24 MB** on Linux |
 | Automatic tests | **487**, none needs a key or costs money |
 
@@ -127,8 +125,7 @@ tokens, and each turn reads 2,000 new tokens and writes 300.
 
 `cargo run --release -p codez-backend --example numbers` prints the context, the time per turn, the long output and
 the costs. It uses a fake AI on your computer, so it needs no key. The tokens are counted with the open
-`o200k_base` tokenizer; each provider counts a little differently. The memory is the "physical footprint" that
-macOS reports for the running app.
+`o200k_base` tokenizer; each provider counts a little differently.
 
 </details>
 
@@ -311,8 +308,6 @@ cargo run -p codez-backend --example chat -- gpt-6-sol
 - **Bugs and requests:** [Issues](https://github.com/GtechGovind/codez/issues/new/choose). [Good first issues](https://github.com/GtechGovind/codez/labels/good%20first%20issue) are a nice place to start.
 - **Code:** pull requests are welcome, small ones too. [CONTRIBUTING.md](CONTRIBUTING.md) shows how to start, and the
   [architecture](.context/frontend/architecture.md) how the parts fit together.
-
-[![Star history](https://api.star-history.com/svg?repos=GtechGovind/codez&type=Date)](https://star-history.com/#GtechGovind/codez&Date)
 
 ## License
 
