@@ -539,8 +539,10 @@ fn library_folders_outside_the_project_are_searched() {
     write(setup.folder.path(), ".codez/library.txt", &list);
 
     let found = setup.search(&["zebra"]);
-    let full = shared.path().join("Handbook/oncall.md");
-    assert!(found.contains(&format!("{}:1-3", full.display())), "{found}");
+    let full = shared.path().join("Handbook/oncall.md").display().to_string();
+    // With `/` on Windows too, because the agent reads it in bash.
+    let full = if cfg!(windows) { full.replace('\\', "/") } else { full };
+    assert!(found.contains(&format!("{full}:1-3")), "{found}");
     assert!(found.contains(".codez/docs/@Handbook/policy.docx.md:1-"), "{found}");
     assert!(found.contains("@Handbook/"), "grouped under the library: {found}");
 }

@@ -28,7 +28,7 @@ jobs:
         run: cargo fmt --check && cargo clippy --locked --workspace --all-targets -- -D warnings
       # Not in release: GPUI's debug selectors, which the window tests look for, need debug assertions.
       - name: Test
-        run: cargo test --locked --workspace
+        run: cargo test --locked --workspace --no-fail-fast
       - name: Build
         run: DMG=1 scripts/mac-app.sh --locked
       - uses: actions/upload-artifact@v7
