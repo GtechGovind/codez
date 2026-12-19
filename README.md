@@ -32,19 +32,23 @@ curl -fsSL https://raw.githubusercontent.com/GtechGovind/codez/main/scripts/inst
 the errors and fixes them, in one autonomous loop. Every command streams live into a terminal beside the chat, so you
 always see exactly what happens.
 
-## Why Codez
+## What makes Codez different
+
+Many tools do one of these things well. Codez brings them all together, in one native app built only for agent work.
 
 | | |
 |---|---|
+| **⚡ Native, end to end** | Pure Rust from the pixels to the processes, drawn on the GPU with GPUI. No Electron, no browser engine, no server. The agent loop adds 2.7 ms to a turn. |
+| **🔓 Every model, no lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. MIT licensed. |
+| **💬 Talk while it works** | Send another message during a task. It waits above the box, and the agent reads it at its next step, without stopping. |
+| **👥 Real parallel work** | Reads run up to 4 at a time, dev servers keep running in the background, and a big task can split over up to 6 subchats, each with its own loop. |
+| **🧭 Knows your project, with no AI** | A SQLite index of symbols, imports and documents, ranked with BM25 and followed along the code graph. Every session starts with a map, so the agent finds code in one step. |
 | **🪶 A featherweight context** | The whole system prompt and all tool schemas are 2,102 tokens. More than 99.7% of a 1M window is left for your code. |
 | **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live cost for every session, day and model. |
-| **⚡ Native speed** | Pure Rust, rendered on the GPU. No Electron, no browser engine. The agent loop adds 2.7 ms to a turn. |
-| **🔓 Zero lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. |
-| **🔐 Local first** | No account, no middleman. Requests go straight to your provider, keys stay in your system's credential store, and sessions are plain JSON on your disk. |
-| **🧭 Knows your project** | Each folder gets a small index on disk, built with no AI, with the links between files and the text of PDFs, Word, PowerPoint and spreadsheets. Every session starts with a map, so the agent finds code in one step. |
-| **👥 Works in parallel** | Reads run up to 4 at a time, servers keep running in the background, and a big task can split over up to 6 subchats. |
 | **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
 | **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away. |
+| **🧹 Leaves nothing behind** | Every command runs in its own process group (a Job Object on Windows). Stop it, and everything it started stops too. |
+| **🔐 Local first** | No account, no middleman. Requests go straight to your provider, keys stay in your system's credential store, and sessions are plain JSON on your disk. |
 
 **And it can be free.** Point Codez at a local model with Ollama, and your code never leaves your computer.
 
@@ -179,31 +183,63 @@ Then add the key of a provider or choose Ollama, pick a folder, and give Codez i
 
 ## How it works
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/architecture-dark.svg">
+  <img src="docs/images/architecture-light.svg" alt="The architecture of Codez: the GPUI window calls the codez-backend library and shows its events. The backend runs the agent loop, schedules the tools, keeps the project index and the sessions, and talks to AI providers, Ollama, your machine and your disk.">
+</picture>
+
+Codez is two Rust crates in one process. [`codez-app`](frontend) is the window: it only shows things. [`codez-backend`](backend)
+is the whole agent as a library with no user interface, about 8,300 lines that you can read in a weekend. The window
+calls the backend, and the backend answers with a stream of events. Nothing in the backend knows the window.
+
+### One task, step by step
+
 ```mermaid
-flowchart LR
-    You -->|task| Loop
-    Loop -->|transcript| AI
-    AI -->|commands| Bash
-    Bash -->|output| Loop
-    AI -->|answer| You
+sequenceDiagram
+    autonumber
+    actor You
+    participant App as Window (GPUI)
+    participant Loop as Agent loop
+    participant AI as Model provider
+    participant Tools as Tools (bash, search, process, agent)
+    You->>App: task, pictures, files
+    App->>Loop: Backend::send
+    loop until a reply has no tool calls
+        Loop->>Loop: save, take in transcript edits and waiting messages
+        Loop->>AI: prompt + transcript (cached)
+        AI-->>App: text streams in
+        AI-->>Loop: tool calls
+        Loop->>Tools: reads 4 at a time, writes one by one
+        Tools-->>App: live output
+        Tools-->>Loop: output, start and end within 16 KB
+        You-)Loop: a message sent while it works waits for the next step
+    end
+    Loop-->>App: Done, with the answer and its cost
 ```
-
-Radically simple by design. One loop and five small tools built around `bash`, in a backend of about 8,000 lines that
-you can read in a weekend:
-
-1. The transcript goes to the model, and the reply streams in.
-2. If the reply asks for commands, Codez runs them in your folder and adds the output to the transcript.
-3. A reply without commands is the answer, and the task ends.
 
 Next to `bash`, the model has `search` for the project index, `remember` for notes that help the next sessions,
 `process` for servers in the background, and `agent` for subchats. The prompt lists skills, files with the
 know-how for one kind of work, and the model reads one only when a task needs it.
 
+### Under the hood
+
+- **Output goes to a file, never a pipe.** A command that leaves a process behind cannot hang the agent, and the
+  full log is always kept. The model reads the start and the end, where the summary and the errors are.
+- **Parallel only when it is safe.** Each `bash` command is checked before it runs. Only known reading programs,
+  with nothing redirected and nothing sent to the background, run side by side.
+- **A project index with no AI.** Files are cut into chunks by symbol without a parser. Imports, links and the text
+  of PDF, Word, PowerPoint and spreadsheets go into one SQLite file that updates only what changed. Search splits a
+  question into queries, ranks them with BM25, and follows the code graph two steps when hits are few.
+- **A cache that is planned.** The system prompt is cached for an hour and the conversation rolls with each turn,
+  so every turn pays full price only for what is new.
+- **Resilient by design.** Requests retry from 1 to 16 seconds and honour the provider's `retry-after`. A refused
+  transcript edit rolls back to the last good version. Even an internal error ends the task cleanly.
+- **Smooth to watch.** Events reach the window in batches, so fast streaming costs one redraw, not one per word.
+  Code colours, Mermaid diagrams and formulas are all drawn in Rust.
+- **Safe pictures.** A picture in a reply can come from the web, but never from your computer or your local network.
+
 Commands run directly on your machine with your own permissions, so Codez can use every tool you can. Work in a
 folder under version control, and every change is easy to review and undo.
-
-The model can edit its own transcript to drop what it no longer needs. If a provider refuses an edit, Codez goes
-back to the last good version.
 
 ### Where your data is
 

@@ -2,13 +2,37 @@
 
 Codez is one loop and five small tools, built around `bash`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/GtechGovind/codez/main/docs/images/architecture-dark.svg">
+  <img src="https://raw.githubusercontent.com/GtechGovind/codez/main/docs/images/architecture-light.svg" alt="The architecture of Codez: the GPUI window calls the codez-backend library and shows its events. The backend runs the agent loop, schedules the tools, keeps the project index and the sessions, and talks to AI providers, Ollama, your machine and your disk.">
+</picture>
+
+Codez is two Rust crates in one process. `codez-app` is the window, built with [GPUI](https://gpui.rs): it only
+shows things. `codez-backend` is the whole agent as a library with no user interface. The window calls `Backend`
+(send, add to the task, take back, stop, retry, sessions, settings, keys), and the backend answers with a stream of
+events (text, commands, their output, usage, messages read, subchats, and the end of the task).
+
 ```mermaid
-flowchart LR
-    You -->|task| Loop
-    Loop -->|transcript| AI
-    AI -->|commands| Bash
-    Bash -->|output| Loop
-    AI -->|answer| You
+sequenceDiagram
+    autonumber
+    actor You
+    participant App as Window (GPUI)
+    participant Loop as Agent loop
+    participant AI as Model provider
+    participant Tools as Tools (bash, search, process, agent)
+    You->>App: task, pictures, files
+    App->>Loop: Backend::send
+    loop until a reply has no tool calls
+        Loop->>Loop: save, take in transcript edits and waiting messages
+        Loop->>AI: prompt + transcript (cached)
+        AI-->>App: text streams in
+        AI-->>Loop: tool calls
+        Loop->>Tools: reads 4 at a time, writes one by one
+        Tools-->>App: live output
+        Tools-->>Loop: output, start and end within 16 KB
+        You-)Loop: a message sent while it works waits for the next step
+    end
+    Loop-->>App: Done, with the answer and its cost
 ```
 
 ## One task, step by step
@@ -24,6 +48,22 @@ flowchart LR
 
 If you stop a task, the running commands are stopped and keep what they printed, its servers in the background
 are stopped too, and a message that was still waiting goes back into the box.
+
+## Under the hood
+
+| Part | Where | What it does |
+|---|---|---|
+| `Backend` | `backend/src/backend.rs` | One task per session, each with its stop token. Messages sent while it works wait in a queue. A panic still ends the task as failed |
+| Agent loop | `backend/src/agent.rs` | Save, take in edits and waiting messages, stream the reply, run the tools, repeat |
+| Tool scheduler | `backend/src/tools/read_only.rs` | A `bash` command runs beside others only if every part is a known reading program, with nothing redirected or sent to the background |
+| `bash` | `backend/src/tools/bash.rs` | Its own process group (a Job Object on Windows). Output goes to a file, never a pipe, and a timeout kills the whole tree |
+| Output | `backend/src/tools/output.rs` | The model reads the start and the end within 16 KB. The middle is never loaded, so gigabytes are safe |
+| `process` | `backend/src/tools/background.rs` | Up to 8 servers or watchers per session, which outlive the task |
+| `agent` | `backend/src/tools/team.rs` | Up to 6 subchats at once, each a session with its own loop. Only the parent leads them |
+| LLM layer | `backend/src/llm/` | One client for every provider through genai. Streams, retries from 1 to 16 seconds and honours `retry-after`, plans the prompt cache, and prices every turn |
+| Project index | `backend/src/project/` | Symbol chunks without a parser, imports and links, document text, in one SQLite file. BM25 search that follows the code graph |
+| Sessions | `backend/src/session/` | Plain JSON. A transcript edit is on trial until the provider accepts it, and rolls back if refused |
+| Bridge | `frontend/src/bridge.rs` | Between GPUI and tokio. Events arrive in batches: one redraw per batch |
 
 ## Why so few tools
 

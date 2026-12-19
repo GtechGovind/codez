@@ -59,7 +59,7 @@
 <header class="bar">
   <a class="brand" href="#top"><img src="assets/app-icon.svg" alt="" width="28" height="28">Codez</a>
   <nav>
-    <a href="#why">Why</a>
+    <a href="#why">Why Codez</a>
     <a href="#numbers">Numbers</a>
     <a href="compare.html">Compare</a>
     <a href="#how">How it works</a>
@@ -90,46 +90,21 @@
 </section>
 
 <section id="why" class="block">
-  <h2>Why Codez</h2>
+  <h2>What makes Codez different</h2>
+  <p class="sub">Many tools do one of these things well. Codez brings them all together, in one native app built only for agent work.</p>
   <div class="grid">
-    <article>
-      <h3>You are in control</h3>
-      <p>Your own API keys, kept in the credential store of your system. Every session is plain JSON in your home
-        folder, and you or the AI can edit what the model sees.</p>
-    </article>
-    <article>
-      <h3>Little context</h3>
-      <p>A short prompt and five small tools: 2,102 tokens before your message. The rest of the window is yours.</p>
-    </article>
-    <article>
-      <h3>Low cost</h3>
-      <p>The conversation is cached at the provider, long output is cut before it reaches the model, and the cost of
-        each session is always on screen.</p>
-    </article>
-    <article>
-      <h3>Fast</h3>
-      <p>A native window in Rust, drawn on the GPU. No browser inside.</p>
-    </article>
-    <article>
-      <h3>Any model</h3>
-      <p>Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, local models with Ollama, or your own endpoint.
-        Switch in the middle of a session.</p>
-    </article>
-    <article>
-      <h3>No account</h3>
-      <p>No sign-up and no server of ours in between. Codez talks straight to the provider you choose, or to a model
-        on your own computer.</p>
-    </article>
-    <article>
-      <h3>Knows your project</h3>
-      <p>Each folder gets a small index, built with no AI, with the links between its files and the text of its
-        documents. Every session starts with a map, so the agent finds code in one step.</p>
-    </article>
-    <article>
-      <h3>Works in parallel</h3>
-      <p>Reads run up to 4 at a time, servers keep running in the background, and a big task can split over up to 6
-        subchats.</p>
-    </article>
+    <article><h3>Native, end to end</h3><p>Pure Rust from the pixels to the processes, drawn on the GPU. No Electron, no browser engine, no server. The agent loop adds 2.7 ms to a turn.</p></article>
+    <article><h3>Every model, no lock-in</h3><p>Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, local models with Ollama, or your own endpoint. Switch in the middle of a session. MIT licensed.</p></article>
+    <article><h3>Talk while it works</h3><p>Send another message during a task. It waits above the box, and the agent reads it at its next step, without stopping.</p></article>
+    <article><h3>Real parallel work</h3><p>Reads run up to 4 at a time, dev servers keep running in the background, and a big task can split over up to 6 subchats, each with its own loop.</p></article>
+    <article><h3>Knows your project, with no AI</h3><p>A SQLite index of symbols, imports and documents, ranked with BM25 and followed along the code graph. Every session starts with a map.</p></article>
+    <article><h3>A featherweight context</h3><p>A short prompt and five small tools: 2,102 tokens before your message. The rest of the window is yours.</p></article>
+    <article><h3>Engineered for low cost</h3><p>Prompt caching on every turn makes the same task about 85% cheaper, and the cost of each session is always on screen.</p></article>
+    <article><h3>A context that edits itself</h3><p>The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself.</p></article>
+    <article><h3>Output that never floods</h3><p>A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away.</p></article>
+    <article><h3>Leaves nothing behind</h3><p>Every command runs in its own process group, a Job Object on Windows. Stop it, and everything it started stops too.</p></article>
+    <article><h3>Local first</h3><p>No account and no server of ours in between. Keys stay in your system's credential store, and sessions are plain JSON on your disk.</p></article>
+    <article><h3>Built to be read</h3><p>The whole agent is a library of about 8,300 lines, with a story and its tests for every feature. You can read it in a weekend.</p></article>
   </div>
 </section>
 
@@ -210,15 +185,26 @@
 
 <section id="how" class="block">
   <h2>How it works</h2>
-  <p class="sub">One loop and five small tools, built around <code>bash</code>.</p>
+  <p class="sub">Two Rust crates in one process. The window only shows things; the whole agent is a library with no user interface.</p>
+  <a href="images/architecture-light.svg" title="Open the diagram full size"><picture class="wide diagram">
+    <source media="(prefers-color-scheme: dark)" srcset="images/architecture-dark.svg">
+    <img src="images/architecture-light.svg" width="1600" height="1290" loading="lazy"
+         alt="The architecture of Codez: the GPUI window calls the codez-backend library and shows its events. The backend runs the agent loop, schedules the tools, keeps the project index and the sessions, and talks to AI providers, Ollama, your machine and your disk.">
+  </picture></a>
   <ol class="steps">
-    <li><b>Send.</b> The transcript goes to the model, and the reply streams in.</li>
-    <li><b>Run.</b> If the reply asks for commands, Codez runs them in your folder and adds the output to the transcript.</li>
-    <li><b>Answer.</b> A reply without commands is the answer, and the task ends.</li>
+    <li><b>Send.</b> The session is saved, edits to the transcript and messages you sent meanwhile are taken in, and the transcript goes to the model. The reply streams in.</li>
+    <li><b>Run.</b> If the reply asks for commands, Codez runs them in your folder: reads 4 at a time, everything else one by one, each in its own process group. Output streams into the terminal.</li>
+    <li><b>Answer.</b> A reply without commands is the answer, and the task ends with its time and cost.</li>
   </ol>
-  <p>Commands run directly on your machine with your own permissions, so Codez can use every tool you can. Work in a
-    folder under version control, and every change is easy to review and undo. The model can also edit its own
-    transcript to drop what it no longer needs.</p>
+  <div class="grid">
+    <article><h3>Output to a file, never a pipe</h3><p>A command that leaves a process behind cannot hang the agent, and the full log is always kept.</p></article>
+    <article><h3>Parallel only when it is safe</h3><p>Each <code>bash</code> command is checked first. Only known reading programs, with nothing redirected, run side by side.</p></article>
+    <article><h3>An index with no AI</h3><p>Symbol chunks without a parser, imports, links and document text in one SQLite file that updates only what changed.</p></article>
+    <article><h3>A cache that is planned</h3><p>The system prompt is cached for an hour and the conversation rolls with each turn, so a turn pays full price only for what is new.</p></article>
+    <article><h3>Resilient by design</h3><p>Retries from 1 to 16 seconds that honour <code>retry-after</code>, automatic rollback of a refused edit, and a clean end even after an internal error.</p></article>
+    <article><h3>Smooth to watch</h3><p>Events reach the window in batches, so fast streaming costs one redraw. Code colours, Mermaid and formulas are drawn in Rust.</p></article>
+  </div>
+  <p class="note">The <a href="https://github.com/GtechGovind/codez/wiki/How-It-Works">wiki</a> follows one task through the code, step by step.</p>
 </section>
 
 <section id="install" class="block">
