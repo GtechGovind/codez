@@ -6,10 +6,12 @@ use gpui_kit::{
 
 use super::{IconName, icon, icon_button};
 
-/// The … button. `on_open` gets the place right below it, for the menu.
+/// The … button. `on_open` gets the place right below it, for the menu. With `opens_left`, the menu's right
+/// edge is under the button's, for a button at the right edge of the window: it holds the menu's width.
 pub fn menu_button(
     id: impl Into<ElementId>,
     color: Hsla,
+    opens_left: Option<f32>,
     cx: &App,
     on_open: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
 ) -> Stateful<Div> {
@@ -20,7 +22,12 @@ pub fn menu_button(
         move |_, window, cx| {
             // The button can be in a row that does something else.
             cx.stop_propagation();
-            on_open(bounds.get().bottom_left() + point(px(0.0), px(4.0)), window, cx);
+            let bounds = bounds.get();
+            let left = match opens_left {
+                Some(menu_width) => bounds.right() - px(menu_width),
+                None => bounds.left(),
+            };
+            on_open(point(left, bounds.bottom() + px(4.0)), window, cx);
         },
     )
 }

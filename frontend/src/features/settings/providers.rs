@@ -227,8 +227,9 @@ impl SettingsView {
                 .child(format!("Running, {}", count(models.len() as u64, "model"))),
             None => div().text_color(colors.secondary).child("Not running"),
         };
-        let address = div().flex_none().text_code().text_color(colors.secondary).child(ollama::ADDRESS);
-        let initial = div().font_weight(FontWeight::SEMIBOLD).child("L");
+        let address = self.app.read(cx).ollama_address.clone().unwrap_or_else(|| ollama::ADDRESS.into());
+        let address = div().flex_none().text_code().text_color(colors.secondary).child(address);
+        let initial = div().font_weight(FontWeight::SEMIBOLD).child("O");
         let text = with_tile(initial, state::OLLAMA.title, detail, cx);
         let row = ui::row(text, address);
         self.highlight(state::OLLAMA, row).into_any_element()

@@ -48,7 +48,7 @@ fn reasons(cx: &App) -> Div {
         (
             IconName::Bolt,
             "No waiting for approvals",
-            "Commands run straight away. Press Esc or Stop whenever you like.",
+            "Commands run straight away, and Esc stops them at any time.",
         ),
         (
             IconName::CirclePlus,

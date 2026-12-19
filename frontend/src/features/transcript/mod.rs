@@ -26,7 +26,8 @@ use crate::{
 };
 use state::{Filter, Fold, Item, Output, Row, Speaker, TranscriptState};
 
-const PAGE_WIDTH: f32 = 720.0;
+/// The chat's text width (680) and this page's padding on both sides, so the text lines up with the chat.
+const PAGE_WIDTH: f32 = 712.0;
 /// A folded row shows two lines, so it needs no more text than this.
 const PREVIEW_CHARS: usize = 400;
 const FILTERS: [Filter; 2] = [Filter::All, Filter::BigOutput];

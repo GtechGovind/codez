@@ -377,10 +377,12 @@ impl Composer {
         if !is_home {
             return card
                 .gap(px(12.0))
+                // The send button is as far from the right edge as from the bottom, and the text starts where
+                // the chat's text does.
                 .pt(px(15.0))
-                .pr(px(13.0))
-                .pb(px(9.0))
-                .pl(px(19.0))
+                .pr(px(11.0))
+                .pb(px(11.0))
+                .pl(px(14.0))
                 .rounded(radius::COMPOSER)
                 .border_color(mix(colors.hairline, colors.line, focused))
                 .shadow(low_shadow())

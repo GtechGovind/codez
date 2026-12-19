@@ -15,6 +15,7 @@ use gpui_kit::{
 use crate::{
     actions::UserAction,
     app::{AppState, Overlay, folder_name},
+    platform::KEY_GAP,
     theme::{TextStyles, colors, motion, tokens},
     ui::{IconName, icon},
 };
@@ -266,7 +267,7 @@ impl Palette {
 fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
     match item {
         Item::Action(shortcut) => {
-            (action_icon(shortcut.action), shortcut.label.into(), shortcut.keys.join(" ").into())
+            (action_icon(shortcut.action), shortcut.label.into(), shortcut.keys.join(KEY_GAP).into())
         }
         Item::StartIn(folder) => {
             (IconName::Folder, format!("Start a session in {}", folder.display()).into(), "".into())
@@ -280,11 +281,11 @@ fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
 
 fn action_icon(action: UserAction) -> IconName {
     match action {
-        UserAction::NewSession => IconName::Pen,
-        UserAction::SwitchModel => IconName::CirclePlus,
+        UserAction::NewSession => IconName::SquarePen,
+        UserAction::SwitchModel => IconName::Sparkle,
         UserAction::OpenFolder => IconName::Folder,
         UserAction::ToggleOutputPane => IconName::PanelRight,
-        UserAction::EditTranscript => IconName::Pen,
+        UserAction::EditTranscript => IconName::Edit,
         _ => IconName::Gear,
     }
 }

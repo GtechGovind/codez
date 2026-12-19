@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui_kit::{
     Animation, AnimationExt, App, Bounds, ElementId, Hsla, IntoElement, Pixels, SharedString, Svg,
-    Transformation, TransformationMatrix, Window, div, percentage, prelude::*, px, svg, white,
+    Transformation, TransformationMatrix, Window, div, percentage, prelude::*, svg, white,
 };
 
 use crate::theme::{colors, motion};
@@ -104,8 +104,9 @@ impl IconName {
     }
 }
 
+/// `size` is in the design's pixels, and grows with the text size setting like the text does.
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Svg {
-    svg().flex_none().size(px(size)).path(name.path()).text_color(color)
+    svg().flex_none().size(crate::theme::tokens::scaled(size)).path(name.path()).text_color(color)
 }
 
 /// The arrow of something that folds. It turns, and at rest it is one of the two icons.
