@@ -366,15 +366,12 @@ impl Drop for Project {
 }
 
 /// The open projects, one index for each folder.
+#[derive(Default)]
 pub struct Projects {
     open: Mutex<HashMap<PathBuf, Arc<Project>>>,
 }
 
 impl Projects {
-    pub fn new() -> Self {
-        Self { open: Mutex::default() }
-    }
-
     pub fn get(&self, folder: &Path) -> Arc<Project> {
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         open.entry(folder.into()).or_insert_with(|| Arc::new(Project::new(folder))).clone()

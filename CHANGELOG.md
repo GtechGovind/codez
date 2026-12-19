@@ -5,6 +5,14 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Commands that only read, such as `ls`, `cat`, `grep`, `git status` and `search`, run at the same time when the
+  agent asks for several at once, at most 4. Anything that writes still runs alone and in order.
+- The agent can start a server or a watcher in the background and keep working beside it. It reads the
+  output or stops it with the new `process` tool. The side panel lists them with their output and a Stop
+  button, and they all stop when you press Stop, delete the session or quit.
+
 ### Changed
 
 - The index of a project is kept in a `.codez` folder inside the project, not in `.codez` in the home folder. It ignores itself in git.

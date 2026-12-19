@@ -211,12 +211,13 @@ impl Session {
         self.folder.join("project-map.md")
     }
 
-    /// Where the full output of a tool call goes: `outputs/<turn>-<number>.txt`. A copied session starts
-    /// counting its turns again, so a number that is taken is passed over.
-    pub fn output_file(&self, number: usize) -> PathBuf {
+    /// Where the full outputs of the `count` tool calls of this turn go: `outputs/<turn>-<number>.txt`,
+    /// numbered from 1. A copied session starts counting its turns again, so a number that is taken is
+    /// passed over. Calls that run at the same time never share a file.
+    pub fn output_files(&self, count: usize) -> Vec<PathBuf> {
         let turn = self.info.usage.turns;
         let file = |number| self.folder.join("outputs").join(format!("{turn:04}-{number}.txt"));
-        (number..).map(file).find(|file| !file.exists()).expect("there is always a next number")
+        (1..).map(file).filter(|file| !file.exists()).take(count).collect()
     }
 
     fn fill_from(&mut self, original: &Session) -> Result<()> {

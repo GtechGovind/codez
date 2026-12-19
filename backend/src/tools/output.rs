@@ -106,6 +106,18 @@ pub fn read_trimmed(path: &Path, limit: usize) -> Result<String> {
     Ok(format!("{start}\n...[{removed} bytes cut; full output: {path}]...\n{end}"))
 }
 
+/// The last `bytes` bytes of a file, from the start of a line if there is one in them.
+pub fn read_end(path: &Path, bytes: u64) -> Result<String> {
+    let mut file = File::open(path)?;
+    let size = file.metadata()?.len();
+    if size <= bytes {
+        return read_text(&mut file, size);
+    }
+    file.seek(SeekFrom::Start(size - bytes))?;
+    let text = read_text(&mut file, bytes)?;
+    Ok(text.split_once('\n').map_or(text.clone(), |(_, rest)| rest.to_owned()))
+}
+
 /// The full text of an output that [`read_trimmed`] cut. `None` if it was not cut, or the file is gone.
 ///
 /// Only the file's name is taken from the text, and the file must be in `folder`: a command can print

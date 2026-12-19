@@ -8,7 +8,8 @@ network, no AI library.
 | **Session** | One conversation about one project folder |
 | **Transcript** | The messages of a session, in order. This is all the AI sees |
 | **Message** | One entry in the transcript: from the **user**, from the **assistant** (the AI), or the **output** of a tool call |
-| **Tool call** | A request from the assistant to run a tool: `bash`, `search` or `remember` |
+| **Tool call** | A request from the assistant to run a tool: `bash`, `search`, `remember` or `process`. Calls that only read run at the same time |
+| **Background process** | A command started with `bash` and `background: true`, such as a server. It belongs to the session and keeps running until it ends, the user stops it, or the app quits |
 | **Project index** | The chunks of a project's files, kept on disk for `search` and the project map. Built with no AI |
 | **Task** | Everything that happens from one user message to the final answer |
 | **Turn** | One request to the AI and the tool calls it asked for. A task is one or more turns |
@@ -30,8 +31,10 @@ Session
 2. The session is saved. If the transcript file was edited, the edit is taken in first.
 3. The transcript is sent to the AI. Its reply streams to the app as events.
 4. No tool calls in the reply: save, and the task is done.
-5. Otherwise each tool call runs and its output is added to the transcript, with a status line.
+5. Otherwise the tool calls run: reads in a row together, every other call alone. Their outputs are added
+   to the transcript in order, with a status line.
 6. Back to step 2.
 
-However the task ends, the session is saved with its task end. If the user stops it, the running command is
-killed and keeps what it printed, and the commands after it get a note that they did not run.
+However the task ends, the session is saved with its task end. If the user stops it, the running commands
+are killed and keep what they printed, the commands that did not start get a note, and the background
+processes of the session are killed too.
