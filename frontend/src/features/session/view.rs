@@ -199,13 +199,16 @@ impl SessionPage {
             let path = SharedString::from(folder.display().to_string());
             letter_tile(&name, order, 20.0).id("folder").tooltip(ui::tooltip(path.clone()))
         });
+        let is_menu_open = matches!(app.popup, Some(SessionPopup::Menu { .. }));
         let menu = app.current.clone().map(|id| {
             let app = self.app.clone();
-            ui::menu_button("session-menu", colors(cx).secondary, cx, move |place, _, cx| {
+            let width = Some(crate::features::session_menu::MENU_WIDTH);
+            ui::menu_button("session-menu", colors(cx).secondary, width, cx, move |place, _, cx| {
                 app.update(cx, |app, cx| app.open_popup(SessionPopup::Menu { id: id.clone(), place }, cx));
             })
             .ml(px(-5.0))
-            .tooltip(ui::tooltip("Rename, pin, archive and more"))
+            // Not over its own open menu.
+            .when(!is_menu_open, |button| button.tooltip(ui::tooltip("Rename, pin, archive and more")))
         });
         let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
         let title =
@@ -301,9 +304,10 @@ impl SessionPage {
                 }
                 cx.notify();
             }));
-        // A bar over the whole width would keep the mouse from the text beside the button.
+        // Centred also when it says what came. The row has no hitbox, so the mouse still reaches the text beside
+        // the button.
         let button = motion::rise(button, shown);
-        Some(div().absolute().bottom(px(10.0)).left_1_2().ml(px(-17.0)).child(button))
+        Some(div().absolute().bottom(px(10.0)).left_0().right_0().flex().justify_center().child(button))
     }
 
     fn find_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {

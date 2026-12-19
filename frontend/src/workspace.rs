@@ -439,7 +439,7 @@ impl Workspace {
         TitleBar::new().bg(shell).border_color(shell).children(self.menu_button(window, cx))
     }
 
-    fn toasts(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn toasts(&mut self, left: f32, right: f32, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let current = self.app.read(cx).toasts.clone();
         for toast in &current {
             if self.toasts.iter().all(|shown| shown.toast.id != toast.id) {
@@ -454,7 +454,7 @@ impl Workspace {
             rows.extend(open.map(|open| shown.row(is_open, open, &self.app, cx)));
             open.is_some()
         });
-        let place = div().absolute().bottom(px(24.0 - TOAST_GAP)).left_0().right_0();
+        let place = div().absolute().bottom(px(24.0 - TOAST_GAP)).left(px(left)).right(px(right));
         place.flex().flex_col().items_center().children(rows)
     }
 }
@@ -536,6 +536,15 @@ impl Render for Workspace {
         let top = WindowTop::of(window);
         let place = self.sidebar_place(window, cx);
         let slide = self.slide(place, window, cx);
+        // Toasts are centred on the page, not on the window with the sidebar and the side panel in it.
+        let app = self.app.read(cx);
+        let has_pane = route == Route::Session && app.current.is_some();
+        let toast_left = if route != Route::Onboarding && place == SidebarPlace::Beside {
+            SIDEBAR_WIDTH + GAP
+        } else {
+            0.0
+        };
+        let toast_right = slide.output_width.filter(|_| has_pane).map_or(0.0, |width| width + GAP);
         let has_sidebar =
             route == Route::Settings && !title_bar::is_compact(window) || place != SidebarPlace::Folded;
         let above_sidebar = if has_sidebar { 1.0 } else { 0.0 };
@@ -571,7 +580,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(screen))
             .child(self.session_menu.clone())
             .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
-            .child(self.toasts(window, cx))
+            .child(self.toasts(toast_left, toast_right, window, cx))
             .child(self.palette.clone())
     }
 }

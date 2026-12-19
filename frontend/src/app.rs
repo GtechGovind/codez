@@ -14,7 +14,7 @@ use std::{
 };
 
 use anyhow::Result;
-use codez_backend::domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings};
+use codez_backend::domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd};
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
 };
@@ -22,6 +22,7 @@ use gpui_kit::{
 pub use crate::features::session::state::{
     Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status,
 };
+use crate::features::session::words;
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder};
 pub use session_actions::SessionPopup;
 
@@ -109,6 +110,8 @@ pub struct AppState {
     pub rejected: HashSet<&'static str>,
     /// The models of Ollama. `None` if it is not running.
     pub ollama_models: Option<Vec<String>>,
+    /// Where Ollama answered the last time, such as a custom address.
+    pub ollama_address: Option<String>,
     /// Goes up when a key is saved, so that an older check of the keys does not undo it.
     key_generation: u64,
     pub toasts: Vec<Toast>,
@@ -146,6 +149,7 @@ impl AppState {
             rejected: HashSet::new(),
             key_generation: 0,
             ollama_models: None,
+            ollama_address: None,
             toasts: Vec::new(),
             next_toast: 0,
             background: BackgroundList::default(),
@@ -260,8 +264,17 @@ impl AppState {
         self.open.get_mut(self.current.as_ref()?)
     }
 
+    /// A session that is not open yet shows how its last task ended, so a failed one is red from the start.
     pub fn status(&self, id: &str) -> Status {
-        self.open.get(id).map_or(Status::Idle, SessionState::status)
+        if let Some(session) = self.open.get(id) {
+            return session.status();
+        }
+        let info = self.sessions.iter().find(|session| session.id == id);
+        match info.and_then(|info| info.last_task.as_ref()) {
+            Some(TaskEnd::Done { .. }) => Status::Done,
+            Some(TaskEnd::Failed { .. }) => Status::Failed,
+            _ => Status::Idle,
+        }
     }
 
     /// The folder of the current session, or the one the next session will use.
@@ -652,17 +665,19 @@ impl AppState {
                 saved || env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty())
             };
             let with_key = models::providers().filter(|provider| *provider != models::OLLAMA).filter(has_key);
-            let ollama_models = ollama::installed_models(endpoint.as_deref()).ok();
-            (with_key.map(|provider| provider.id).collect(), ollama_models)
+            let ollama = ollama::installed_models(endpoint.as_deref()).ok();
+            (with_key.map(|provider| provider.id).collect(), ollama)
         });
         cx.spawn(async move |app, cx| {
-            let (connected, ollama_models) = checked.await;
+            let (connected, ollama) = checked.await;
             let _ = app.update(cx, |app, cx| {
                 // A key saved or deleted during the check is newer than what the check read.
                 if app.key_generation == generation {
                     app.connected = Some(connected);
                 }
-                app.ollama_models = ollama_models;
+                let (address, models) = ollama.unzip();
+                app.ollama_models = models;
+                app.ollama_address = address.or(app.ollama_address.take());
                 cx.notify();
             });
         })
@@ -671,7 +686,9 @@ impl AppState {
 
     // ---- Toasts ----
 
+    /// A problem, in plain words: one sentence, with paths shortened to the file's name.
     pub fn toast(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
+        let text = words::error_sentence(&text.into());
         self.add_toast(text.into(), false, None, cx);
     }
 

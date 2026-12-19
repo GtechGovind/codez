@@ -19,6 +19,9 @@ use crate::{
     },
 };
 
+/// The menu's width, so a button at the right edge can open it to the left.
+pub const MENU_WIDTH: f32 = 302.0;
+
 pub struct SessionMenu {
     app: Entity<AppState>,
     shown: Option<SessionPopup>,
@@ -113,7 +116,7 @@ impl SessionMenu {
 
         let (on_shortcut, on_key) = (session.id.clone(), session.id.clone());
         let card = div()
-            .w(px(302.0))
+            .w(px(MENU_WIDTH))
             .p(px(6.0))
             .rounded(radius::GROUP)
             .border_1()

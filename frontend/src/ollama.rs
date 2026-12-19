@@ -14,17 +14,21 @@ pub const ADDRESS: &str = "localhost:11434";
 const CONNECT_TIMEOUT: Duration = Duration::from_millis(300);
 const TIMEOUT: Duration = Duration::from_secs(2);
 
-/// The names of the installed models. An error means that Ollama is not running.
+/// The names of the installed models, and where Ollama answered. An error means that Ollama is not running.
 ///
 /// `endpoint` is where the agent reaches Ollama, if it is not on this computer. `OLLAMA_HOST` is asked too,
 /// and then the usual address.
-pub fn installed_models(endpoint: Option<&str>) -> Result<Vec<String>> {
+pub fn installed_models(endpoint: Option<&str>) -> Result<(String, Vec<String>)> {
     let from_variable = std::env::var("OLLAMA_HOST").ok();
     let places = [endpoint, from_variable.as_deref()].into_iter().flatten().filter_map(socket_address);
     let mut last_error = None;
     for address in places.chain([SocketAddr::from(([127, 0, 0, 1], 11434))]) {
         match models_at(address) {
-            Ok(models) => return Ok(models),
+            // The usual place keeps its usual name.
+            Ok(models) if address.port() == 11434 && address.ip().is_loopback() => {
+                return Ok((ADDRESS.into(), models));
+            }
+            Ok(models) => return Ok((address.to_string(), models)),
             Err(error) => last_error = Some(error),
         }
     }

@@ -24,6 +24,8 @@ pub struct Onboarding {
     app: Entity<AppState>,
     state: OnboardingState,
     key: Entity<InputState>,
+    /// What the key field shows when it is empty.
+    key_placeholder: &'static str,
 }
 
 impl Onboarding {
@@ -40,7 +42,7 @@ impl Onboarding {
         })
         .detach();
         let state = OnboardingState::new(app.read(cx).folder());
-        Self { app, state, key }
+        Self { app, state, key, key_placeholder: "Paste your key" }
     }
 
     fn show(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,6 +136,15 @@ fn dots(current: Step, window: &mut Window, cx: &mut App) -> Div {
 impl Render for Onboarding {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let step = self.state.step;
+        // A key that is saved already shows as dots, not as an empty field.
+        let placeholder = match self.app.read(cx).is_connected(self.state.provider) {
+            true => "••••••••••••  saved. Paste a new key to replace it",
+            false => "Paste your key",
+        };
+        if placeholder != self.key_placeholder {
+            self.key_placeholder = placeholder;
+            self.key.update(cx, |key, cx| key.set_placeholder(placeholder, window, cx));
+        }
         let (width, content) = match step {
             Step::Welcome => (460.0, self.welcome(cx)),
             Step::ConnectModel => (520.0, self.connect_model(cx)),

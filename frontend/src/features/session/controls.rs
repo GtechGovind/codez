@@ -79,7 +79,8 @@ impl Composer {
             .font_weight(FontWeight::MEDIUM)
             .child(div().min_w_0().max_w(px(220.0)).truncate().child(label))
             .child(chevron(11.0, ink, open))
-            .tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)")));
+            // Not over its own open menu.
+            .when(!is_open, |pill| pill.tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)"))));
         let picker = open.map(|t| self.menu(is_home, self.model_picker.clone(), is_open, t, window));
         div().relative().min_w_0().child(pill).children(picker)
     }
@@ -94,15 +95,15 @@ impl Composer {
         }
         let level = models::split_effort(app.model()).1;
         let label = models::effort_label(level);
-        let symbol = match is_home {
-            true => icon(IconName::Bars, 14.0, colors(cx).quiet),
-            false => icon(IconName::Effort, 13.0, colors(cx).ink),
-        };
+        // The same sign and weight as on Home, only the colour differs, like the model's name.
+        let ink = if is_home { colors(cx).quiet } else { colors(cx).ink };
         let pill = pill("effort", Overlay::Effort, open, is_home, 0.0, cx)
-            .when(is_home, |pill| pill.font_weight(FontWeight::MEDIUM))
-            .child(symbol)
+            .font_weight(FontWeight::MEDIUM)
+            .child(icon(IconName::Effort, 13.0, ink))
             .when(self.fit.effort_text, |pill| pill.child(label))
-            .tooltip(ui::tooltip(format!("Effort: {label}. How much the AI thinks")));
+            .when(!is_open, |pill| {
+                pill.tooltip(ui::tooltip(format!("Effort: {label}. How much the AI thinks")))
+            });
         let menu = open.map(|t| self.menu(is_home, self.effort_menu(is_open, cx), is_open, t, window));
         Some(div().relative().flex_none().child(pill).children(menu))
     }

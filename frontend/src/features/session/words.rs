@@ -115,7 +115,36 @@ pub fn failure_reason(message: &str) -> String {
     const MOST_CHARS: usize = 300;
     let reason = http_reason(message).unwrap_or_else(|| message.lines().next().unwrap_or_default().into());
     let reason: String = reason.trim_end_matches('.').chars().take(MOST_CHARS).collect();
-    format!("{reason}.")
+    format!("{}.", capitalized(&reason))
+}
+
+/// An error as a short sentence for a toast: its first line, starting with a capital, and long paths only by
+/// their last part.
+pub fn error_sentence(error: &str) -> String {
+    let line = error.lines().next().unwrap_or_default().trim().trim_end_matches('.');
+    let words: Vec<String> = line
+        .split(' ')
+        .map(|word| {
+            let is_path = word.matches(['/', '\\']).count() >= 2;
+            match is_path {
+                true => {
+                    let end = word.trim_end_matches([',', ':', ')', '"', '\'']);
+                    let name = end.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(end);
+                    format!("{name}{}", &word[end.len()..])
+                }
+                false => word.to_owned(),
+            }
+        })
+        .collect();
+    format!("{}.", capitalized(&words.join(" ")))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn http_reason(message: &str) -> Option<String> {
@@ -124,4 +153,17 @@ fn http_reason(message: &str) -> Option<String> {
     let body: Option<Value> = serde_json::from_str(body).ok();
     let text = body.as_ref().and_then(|body| body.pointer("/error/message")?.as_str());
     Some(text.map_or_else(|| format!("Error {code}"), |text| format!("Error {code}: {text}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_read_as_sentences() {
+        let error = "could not open /Users/me/.codez/sessions/abc/info.json: denied";
+        assert_eq!(error_sentence(error), "Could not open info.json: denied.");
+        assert_eq!(error_sentence("the folder is gone.\nCaused by: x"), "The folder is gone.");
+        assert_eq!(failure_reason("the provider refused"), "The provider refused.");
+    }
 }

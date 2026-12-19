@@ -173,7 +173,7 @@ fn an_error_offers_a_way_out() {
 #[test]
 fn every_error_has_a_readable_reason() {
     assert_eq!(words::failure_reason("HTTP 503 Service Unavailable: <html>"), "Error 503.");
-    assert_eq!(words::failure_reason("connection problem: timed out"), "connection problem: timed out.");
+    assert_eq!(words::failure_reason("connection problem: timed out"), "Connection problem: timed out.");
     let title = words::failure_title(Failure::of("connection problem: timed out"), None);
     assert_eq!(title, "The AI provider does not answer");
 }
