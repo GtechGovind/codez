@@ -120,7 +120,9 @@ async fn prompt(session: &Session, tools: &Tools) -> String {
         (false, Some(_)) => format!("{SUBCHAT_NOTE}\n\n"),
         (false, None) => String::new(),
     };
+    // A Windows checkout can have \r\n line ends.
     PROMPT
+        .replace("\r\n", "\n")
         .replace("{team}\n", &team)
         .replace("{folder}", &bash_path(&session.info.folder))
         .replace("{transcript}", &bash_path(session.transcript.file()))
