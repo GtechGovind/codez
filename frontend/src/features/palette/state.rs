@@ -14,6 +14,7 @@ const ACTIONS: [UserAction; 6] = [
     UserAction::EditTranscript,
     UserAction::OpenSettings,
 ];
+pub const USAGE: &str = "Usage and cost";
 /// One letter is in nearly every session.
 const LEAST_LETTERS: usize = 2;
 /// Nobody reads more. Another word finds the rest.
@@ -24,6 +25,8 @@ pub enum Item {
     Action(&'static Shortcut),
     /// Start a session in this folder.
     StartIn(PathBuf),
+    /// The Usage page, which has no shortcut.
+    ShowUsage,
     OpenSession(Session),
 }
 
@@ -61,7 +64,12 @@ impl PaletteState {
         let sessions = sessions.iter().filter(|session| search.is_some() && has_words(&session.title, text));
         let sessions = sessions.take(MOST_SESSIONS).map(|info| Item::OpenSession(Session::of(info, "")));
         Self {
-            items: folder.into_iter().chain(actions(text).map(Item::Action)).chain(sessions).collect(),
+            items: folder
+                .into_iter()
+                .chain(actions(text).map(Item::Action))
+                .chain(has_words(USAGE, text).then_some(Item::ShowUsage))
+                .chain(sessions)
+                .collect(),
             selected: 0,
             search,
         }
@@ -153,6 +161,13 @@ fn has_words(text: &str, words: &str) -> bool {
 
 /// A full path, as typed. "Copy as path" in Windows puts quotes around it.
 pub fn typed_path(text: &str) -> Option<PathBuf> {
-    let path = Path::new(text.trim().trim_matches('"'));
+    let text = text.trim().trim_matches('"');
+    // `~/Downloads` is the Downloads folder in the home folder, as in a terminal.
+    if let Some(rest) = text.strip_prefix("~/").or_else(|| (text == "~").then_some("")) {
+        return std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(|home| Path::new(&home).join(rest));
+    }
+    let path = Path::new(text);
     path.is_absolute().then(|| path.into())
 }

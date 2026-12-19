@@ -41,7 +41,8 @@ pub fn is_high(share: f32) -> bool {
 /// The text beside the ring: `24% · $0.21`.
 pub fn summary(fill: &ContextFill, cost_usd: Option<f64>) -> String {
     let used = fill.percent().unwrap_or_else(|| tokens_text(fill.tokens));
-    match cost_usd {
+    // Nothing spent yet, or a free local model: the cost says nothing.
+    match cost_usd.filter(|cost| *cost > 0.0) {
         Some(cost) => format!("{used} · {}", cost_text(cost)),
         None => used,
     }
@@ -57,8 +58,9 @@ pub fn percent_text(share: f32) -> String {
     format!("{:.0}%", share * 100.0)
 }
 
+/// The one way the app writes money: `$0`, `<$0.01`, `$0.34`.
 pub fn cost_text(cost_usd: f64) -> String {
-    format!("${cost_usd:.2}")
+    crate::features::usage::state::dollars(cost_usd)
 }
 
 /// `950`, `48.2k`, `1.05M`.
@@ -113,6 +115,8 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
                 replies += command.text.len();
                 output += command.output.len();
             }
+            // A picture is about 1,500 tokens, as many as 6,000 letters.
+            Entry::Attached(shown) => user += shown.len() * 6_000,
             Entry::Ending(_) => {}
         }
     }

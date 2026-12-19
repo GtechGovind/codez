@@ -16,3 +16,6 @@ The Rust library in `backend/`. The words it uses are in [../domain.md](../domai
 | 8 | [Know my project](stories/08-know-my-project.md) | Done, TC12 left |
 | 9 | [Run reads together](stories/09-run-reads-together.md) | Done, TC5 left |
 | 10 | [Keep a server running](stories/10-keep-a-server-running.md) | Done, TC6 left |
+| 11 | [Show it a picture](stories/11-show-it-a-picture.md) | Done, manual TCs left |
+| 12 | [Add files and context to my message](stories/12-add-files-and-context.md) | Done, manual TCs left |
+| 13 | [Send while it works](stories/13-send-while-it-works.md) | Done, manual TCs left |

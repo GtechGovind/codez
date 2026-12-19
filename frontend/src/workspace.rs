@@ -1,16 +1,17 @@
 //! The layout of the window: sidebar, sheet, output pane, and what opens above them.
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc};
 
 use anyhow::Result;
 use gpui_kit::{
-    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, Div, DragMoveEvent, EmptyView, Entity,
-    MouseButton, MouseDownEvent, Pixels, Stateful, Task, TaskExt, Window, WindowBounds, WindowOptions,
-    canvas, component::TitleBar, deferred, div, point, prelude::*, px, size,
+    AnimationExt, AnyElement, AnyWindowHandle, App, Bounds, Context, DispatchPhase, Div, DragMoveEvent,
+    EmptyView, Entity, ExternalPaths, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, Stateful, Task,
+    TaskExt, Window, WindowBounds, WindowOptions, canvas, component::TitleBar, deferred, div, point,
+    prelude::*, px, size,
 };
 
 use crate::{
-    actions::Quit,
+    actions::{Quit, Run, UserAction},
     app::{AppState, Route, SessionPopup, Toast},
     features::{
         model_picker::ModelPicker, onboarding::Onboarding, output::OutputPane, palette::Palette,
@@ -19,7 +20,7 @@ use crate::{
     },
     preferences::{Preferences, WindowPlace},
     theme::{self, TextStyles, colors, motion, radius, tokens},
-    title_bar::{self, MENU_SIZE, WindowTop},
+    title_bar::{self, HEADER_HEIGHT, MENU_SIZE, WindowTop},
     ui::{self, IconName},
 };
 
@@ -77,9 +78,13 @@ pub struct Workspace {
     sidebar_kind: SidebarPlace,
     /// The last width of the output pane, for the time in which it leaves.
     pane_width: f32,
+    /// The pane lies over the session, also while it leaves.
+    pane_over: bool,
     toasts: Vec<ShownToast>,
     /// While the output pane is resized: how far from its edge the mouse holds it.
     edge_grip: Option<f32>,
+    /// The files being dragged over the window, for a drop that GPUI does not deliver.
+    dragged: Vec<PathBuf>,
     onboarding: Entity<Onboarding>,
     sidebar: Entity<Sidebar>,
     session: Entity<SessionView>,
@@ -196,14 +201,26 @@ fn follow_system_theme(app: &Entity<AppState>, window: &mut Window, _: &mut App)
 
 impl Workspace {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |_, _, cx| cx.notify()).detach();
+        // A sidebar that lies over a narrow window goes away once a session is picked, or another page shown.
+        let mut shown = (app.read(cx).current.clone(), app.read(cx).route);
+        cx.observe(&app, move |workspace: &mut Self, app, cx| {
+            let now = (app.read(cx).current.clone(), app.read(cx).route);
+            if now != shown {
+                shown = now;
+                workspace.is_peeking = false;
+            }
+            cx.notify();
+        })
+        .detach();
         let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
         Self {
             is_peeking: false,
             sidebar_kind: SidebarPlace::Beside,
             pane_width: 0.0,
+            pane_over: false,
             toasts: Vec::new(),
             edge_grip: None,
+            dragged: Vec::new(),
             onboarding: cx.new(|cx| Onboarding::new(app.clone(), window, cx)),
             sidebar: cx.new(|cx| Sidebar::new(app.clone(), window, cx)),
             session: cx.new(|cx| SessionView::new(app.clone(), model_picker.into(), window, cx)),
@@ -228,6 +245,20 @@ impl Workspace {
             }
             place => place,
         }
+    }
+
+    /// Closes the side panel while it lies over the session.
+    fn close_pane(&mut self, cx: &mut Context<Self>) {
+        if self.pane_over && self.is_pane_wanted(cx) {
+            self.app.update(cx, |app, cx| {
+                app.save_preferences(|preferences| preferences.output_pane_open = false, cx)
+            });
+        }
+    }
+
+    fn is_pane_wanted(&self, cx: &App) -> bool {
+        let app = self.app.read(cx);
+        app.preferences.output_pane_open && app.current.is_some() && app.route == Route::Session
     }
 
     /// `None` if the output pane is closed, or if the session would get too narrow beside it.
@@ -294,7 +325,16 @@ impl Workspace {
     /// not slide in again when the user comes back.
     fn slide(&mut self, place: SidebarPlace, window: &mut Window, cx: &mut Context<Self>) -> Slide {
         let output_width = self.output_width(place, window, self.app.read(cx));
-        self.pane_width = output_width.unwrap_or(self.pane_width);
+        // Too narrow to lie beside the session: the pane lies over it, at most as wide as the window allows.
+        let over_width = (output_width.is_none() && self.is_pane_wanted(cx)).then(|| {
+            self.app
+                .read(cx)
+                .preferences
+                .output_pane_width
+                .min(f32::from(window.viewport_size().width) - 2.0 * GAP)
+        });
+        self.pane_width = output_width.or(over_width).unwrap_or(self.pane_width);
+        self.pane_over = over_width.is_some() || (output_width.is_none() && self.pane_over);
         if place != SidebarPlace::Folded {
             self.sidebar_kind = place;
         }
@@ -303,13 +343,14 @@ impl Workspace {
             motion::glide(id, to, time, window, cx)
         };
         let sidebar = open("sidebar-slide", place != SidebarPlace::Folded);
-        Slide { place, sidebar, output_width, pane: open("pane-slide", output_width.is_some()) }
+        let pane = open("pane-slide", output_width.is_some() || over_width.is_some());
+        Slide { place, sidebar, output_width, pane, pane_over: over_width.is_some() }
     }
 
     /// The sidebar, the sheet and the output pane. The sheet has its last width from the start, because the
     /// chat measures all its rows again when its width changes. Only what lies beside it moves.
     fn main_screen(&self, slide: Slide, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let Slide { place, sidebar, output_width, pane } = slide;
+        let Slide { place, sidebar, output_width, pane, pane_over } = slide;
         let app = self.app.read(cx);
         let page: AnyElement = match app.route {
             Route::Transcript => fade_in("transcript", self.transcript.clone()),
@@ -340,8 +381,9 @@ impl Workspace {
                     .child(page),
             )
             .when(has_pane, |screen| {
-                screen.children(output_width.map(room)).when(output_width.is_some() || pane > 0.0, |screen| {
-                    screen.child(self.output_pane(output_width.is_some(), pane, top, cx))
+                let is_open = output_width.is_some() || pane_over;
+                screen.children(output_width.map(room)).when(is_open || pane > 0.0, |screen| {
+                    screen.child(self.output_pane(is_open, pane, top, cx))
                 })
             })
             .when(place != SidebarPlace::Folded || sidebar > 0.0, |screen| {
@@ -354,13 +396,28 @@ impl Workspace {
     }
 
     fn output_pane(&self, is_open: bool, shown: f32, top: WindowTop, cx: &mut Context<Self>) -> Div {
+        let (top_gap, bottom_gap) = match self.pane_over {
+            true => (top.sheet_gap() + px(HEADER_HEIGHT), px(PANE_ABOVE_COMPOSER)),
+            false => (top.sheet_gap(), px(GAP)),
+        };
+        // A click on the chat closes it. The header is left out: its own button closes it there.
+        let header_end = top.sheet_gap() + px(HEADER_HEIGHT);
+        let close = cx.listener(move |workspace, event: &MouseDownEvent, _, cx| {
+            if event.position.y > header_end {
+                workspace.close_pane(cx);
+            }
+        });
         div()
             .absolute()
-            .top(top.sheet_gap())
-            .bottom(px(GAP))
+            .top(top_gap)
+            .bottom(bottom_gap)
             .right(px(GAP - SLIDE * (1.0 - shown)))
             .w(px(self.pane_width))
             .opacity(shown)
+            .when(self.pane_over, |pane| {
+                let pane = pane.rounded(radius::GROUP).shadow(tokens::high_shadow()).occlude();
+                pane.when(is_open, |pane| pane.on_mouse_down_out(close))
+            })
             .child(self.output.clone())
             .map(|pane| match is_open {
                 true => pane.child(self.output_edge(self.pane_width, cx)),
@@ -394,12 +451,15 @@ impl Workspace {
             .absolute()
             .top_0()
             .left(px(-SLIDE * (1.0 - shown)))
-            .bottom(px(GAP))
+            // A drawer from the window's edge: full height, rounded only where it ends.
+            .bottom_0()
             .w(px(SIDEBAR_WIDTH + 2.0 * GAP))
             .px(px(GAP))
             .pt(top.sheet_gap() + top.sidebar_gap())
+            .pb(px(GAP))
             .bg(colors(cx).shell)
-            .rounded(radius::GROUP)
+            .rounded_tr(radius::GROUP)
+            .rounded_br(radius::GROUP)
             .shadow(tokens::high_shadow())
             .occlude()
             .opacity(shown)
@@ -439,7 +499,14 @@ impl Workspace {
         TitleBar::new().bg(shell).border_color(shell).children(self.menu_button(window, cx))
     }
 
-    fn toasts(&mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn toasts(
+        &mut self,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         let current = self.app.read(cx).toasts.clone();
         for toast in &current {
             if self.toasts.iter().all(|shown| shown.toast.id != toast.id) {
@@ -454,13 +521,17 @@ impl Workspace {
             rows.extend(open.map(|open| shown.row(is_open, open, &self.app, cx)));
             open.is_some()
         });
-        let place = div().absolute().bottom(px(24.0 - TOAST_GAP)).left_0().right_0();
+        let place = div().absolute().bottom(px(bottom - TOAST_GAP)).left(px(left)).right(px(right));
         place.flex().flex_col().items_center().children(rows)
     }
 }
 
 /// Between two toasts.
 const TOAST_GAP: f32 = 8.0;
+/// From the bottom of a session page: above its message box and the line under it.
+const TOAST_ABOVE_COMPOSER: f32 = 190.0;
+/// Over the session, the side panel leaves its header and the message box free.
+const PANE_ABOVE_COMPOSER: f32 = 170.0;
 
 impl ShownToast {
     /// Its place opens and closes with it, so the toasts above move up and down with it. A new toast comes
@@ -504,6 +575,8 @@ struct Slide {
     /// `None` if the pane is closed, or closes.
     output_width: Option<f32>,
     pane: f32,
+    /// The pane lies over the session, because the window is too narrow for both.
+    pane_over: bool,
 }
 
 /// Lies over something that is leaving, so that it takes no clicks.
@@ -536,6 +609,17 @@ impl Render for Workspace {
         let top = WindowTop::of(window);
         let place = self.sidebar_place(window, cx);
         let slide = self.slide(place, window, cx);
+        // Toasts are centred on the page, not on the window with the sidebar and the side panel in it.
+        let app = self.app.read(cx);
+        let has_pane = route == Route::Session && app.current.is_some();
+        let toast_left = if route != Route::Onboarding && place == SidebarPlace::Beside {
+            SIDEBAR_WIDTH + GAP
+        } else {
+            0.0
+        };
+        let toast_right = slide.output_width.filter(|_| has_pane).map_or(0.0, |width| width + GAP);
+        // Above the message box, never over it.
+        let toast_bottom = if has_pane { TOAST_ABOVE_COMPOSER } else { 24.0 };
         let has_sidebar =
             route == Route::Settings && !title_bar::is_compact(window) || place != SidebarPlace::Folded;
         let above_sidebar = if has_sidebar { 1.0 } else { 0.0 };
@@ -554,7 +638,73 @@ impl Render for Workspace {
         };
         // On a Mac the menu button lies on the page, beside the window buttons.
         let floating_menu = (top != WindowTop::Bar).then(|| self.menu_button(window, cx)).flatten();
+        // In a narrow window the sidebar lies over the page: its shortcut and Esc open and close it there.
+        let peek = cx.listener(|workspace, Run(action): &Run, window, cx| {
+            let is_narrow = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
+            // The find bar would open under the side panel.
+            if *action == UserAction::FindInSession && workspace.pane_over {
+                workspace.close_pane(cx);
+                return;
+            }
+            match action {
+                UserAction::ToggleSidebar if is_narrow => workspace.is_peeking = !workspace.is_peeking,
+                UserAction::Stop if workspace.is_peeking => workspace.is_peeking = false,
+                _ => return,
+            }
+            cx.stop_propagation();
+            cx.notify();
+        });
+        // After everything above it had its turn: a menu, a list or a large picture closes first.
+        let close_pane = cx.listener(|workspace, Run(action): &Run, _, cx| {
+            let app = workspace.app.read(cx);
+            let is_above = app.popup.is_some() || app.overlay.is_some();
+            if *action == UserAction::Stop && !is_above && workspace.pane_over && workspace.is_pane_wanted(cx)
+            {
+                workspace.close_pane(cx);
+            } else {
+                // An action stops here unless it is let through.
+                cx.propagate();
+            }
+        });
+        // Files dropped anywhere, the sidebar too, go to the message box. Its frame takes them first.
+        let drop = cx.listener(|workspace, dropped: &ExternalPaths, window, cx| {
+            if workspace.app.read(cx).route == Route::Session {
+                let paths = dropped.paths().to_vec();
+                SessionView::add_dropped(&workspace.session, paths, window, cx);
+            }
+        });
+        // Right after a key press GPUI sees no element under the mouse, so no `on_drop` runs. The drop is
+        // caught here instead, with the paths of the last drag move.
+        let drag = cx.listener(|workspace, drag: &DragMoveEvent<ExternalPaths>, _, cx| {
+            workspace.dragged = drag.drag(cx).paths().to_vec();
+        });
+        let this = cx.entity();
+        let catch = canvas(
+            |_, _, _| {},
+            move |_, _, window, _| {
+                window.on_mouse_event(move |_: &MouseUpEvent, phase, window, cx| {
+                    let is_lost = phase == DispatchPhase::Capture
+                        && cx.has_active_drag()
+                        && window.last_input_was_keyboard();
+                    if !is_lost {
+                        return;
+                    }
+                    let paths = this.update(cx, |workspace, _| std::mem::take(&mut workspace.dragged));
+                    let workspace = this.read(cx);
+                    let (session, route) = (workspace.session.clone(), workspace.app.read(cx).route);
+                    if !paths.is_empty() && route == Route::Session {
+                        cx.stop_active_drag(window);
+                        SessionView::add_dropped(&session, paths, window, cx);
+                    }
+                });
+            },
+        );
         div()
+            .capture_action(peek)
+            .on_drag_move(drag)
+            .child(catch.absolute().size_0())
+            .on_action(close_pane)
+            .on_drop(drop)
             .relative()
             .flex()
             .flex_col()
@@ -571,7 +721,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(screen))
             .child(self.session_menu.clone())
             .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
-            .child(self.toasts(window, cx))
+            .child(self.toasts(toast_left, toast_right, toast_bottom, window, cx))
             .child(self.palette.clone())
     }
 }

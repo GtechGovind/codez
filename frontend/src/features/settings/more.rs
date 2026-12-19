@@ -29,7 +29,13 @@ impl SettingsView {
         if let Some(storage) = self.storage {
             place += &format!(" · {} · {}", count(storage.files, "file"), storage.size());
         }
-        let place = div().text_code().text_color(colors(cx).secondary).child(place);
+        let place = div()
+            .min_w_0()
+            .truncate()
+            .text_ellipsis_start()
+            .text_code()
+            .text_color(colors(cx).secondary)
+            .child(place);
         let show = cx.listener(|view, _, _, cx| {
             let home = view.app.read(cx).home();
             let sessions = home.join("sessions");
@@ -38,6 +44,8 @@ impl SettingsView {
         });
         let show =
             Button::new("show-sessions", format!("Show in {FILE_MANAGER}"), ButtonStyle::Link).on_click(show);
+        // A link has room around its words; this lines its last letter up with the other controls.
+        let show = div().mr(px(-4.0)).child(show);
         div().child(ui::group(vec![self.row(SESSIONS_FOLDER, Some(place), show).into_any_element()], cx))
     }
 
@@ -52,6 +60,8 @@ fn key_cap(key: &'static str, cx: &App) -> Div {
         .flex()
         .items_center()
         .justify_center()
+        // One sign is always as wide as a letter, so the keys line up from row to row.
+        .when(key.chars().count() == 1, |cap| cap.w(px(26.0)))
         .min_w(px(26.0))
         .h(px(26.0))
         .px(px(7.0))

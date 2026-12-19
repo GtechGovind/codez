@@ -27,9 +27,13 @@ pub fn task_time(seconds: f64) -> String {
     }
 }
 
-/// How long a command took: `9.8 s`, `2m 14s`.
+/// How long a command took: `<0.1s`, `9.8s`, `2m 14s`. The chat and the side panel both write it so.
 pub fn command_time(seconds: f64) -> String {
-    if seconds < 60.0 { format!("{seconds:.1} s") } else { task_time(seconds) }
+    match seconds {
+        _ if seconds < 0.05 => "<0.1s".into(),
+        _ if seconds < 60.0 => format!("{seconds:.1}s"),
+        _ => task_time(seconds),
+    }
 }
 
 /// `90 s`, `2 min`.
@@ -43,7 +47,7 @@ pub fn time_limit(seconds: f64) -> String {
 }
 
 fn money(dollars: f64) -> String {
-    if dollars > 0.0 && dollars < 0.01 { "<$0.01".into() } else { format!("${dollars:.2}") }
+    crate::features::usage::state::dollars(dollars)
 }
 
 /// While the AI writes a command: `Writing a command, 2.1k characters`.
@@ -115,13 +119,63 @@ pub fn failure_reason(message: &str) -> String {
     const MOST_CHARS: usize = 300;
     let reason = http_reason(message).unwrap_or_else(|| message.lines().next().unwrap_or_default().into());
     let reason: String = reason.trim_end_matches('.').chars().take(MOST_CHARS).collect();
-    format!("{reason}.")
+    format!("{}.", capitalized(&reason))
+}
+
+/// An error as a short sentence for a toast: its first line, starting with a capital, and long paths only by
+/// their last part.
+pub fn error_sentence(error: &str) -> String {
+    let line = error.lines().next().unwrap_or_default().trim().trim_end_matches('.');
+    let words: Vec<String> = line
+        .split(' ')
+        .map(|word| {
+            let is_path = word.matches(['/', '\\']).count() >= 2;
+            match is_path {
+                true => {
+                    let end = word.trim_end_matches([',', ':', ')', '"', '\'']);
+                    let name = end.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next().unwrap_or(end);
+                    format!("{name}{}", &word[end.len()..])
+                }
+                false => word.to_owned(),
+            }
+        })
+        .collect();
+    format!("{}.", capitalized(&words.join(" ")))
+}
+
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 fn http_reason(message: &str) -> Option<String> {
     let (status, body) = message.strip_prefix("HTTP ")?.split_once(": ")?;
     let code = status.split(' ').next()?;
-    let body: Option<Value> = serde_json::from_str(body).ok();
-    let text = body.as_ref().and_then(|body| body.pointer("/error/message")?.as_str());
+    // Providers say why in different places: OpenAI style, Ollama style, or as plain text.
+    let text = match serde_json::from_str::<Value>(body) {
+        Ok(json) => ["/error/message", "/error", "/message", "/detail"]
+            .iter()
+            .find_map(|place| json.pointer(place)?.as_str().map(str::to_owned)),
+        Err(_) => Some(body.trim().to_owned()).filter(|text| !text.is_empty() && !text.starts_with('<')),
+    };
     Some(text.map_or_else(|| format!("Error {code}"), |text| format!("Error {code}: {text}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_read_as_sentences() {
+        let error = "could not open /Users/me/.codez/sessions/abc/info.json: denied";
+        assert_eq!(error_sentence(error), "Could not open info.json: denied.");
+        assert_eq!(error_sentence("the folder is gone.\nCaused by: x"), "The folder is gone.");
+        assert_eq!(failure_reason("the provider refused"), "The provider refused.");
+        let ollama = r#"HTTP 400 Bad Request: {"error":"model 'qwen3' does not support tools"}"#;
+        assert_eq!(failure_reason(ollama), "Error 400: model 'qwen3' does not support tools.");
+        assert_eq!(failure_reason("HTTP 502 Bad Gateway: <html>"), "Error 502.");
+    }
 }

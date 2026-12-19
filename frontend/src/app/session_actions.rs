@@ -182,7 +182,7 @@ impl AppState {
     }
 
     /// Shows Home if this session is on screen. Home keeps its folder.
-    fn leave_session(&mut self, id: &str, cx: &mut Context<Self>) {
+    pub(super) fn leave_session(&mut self, id: &str, cx: &mut Context<Self>) {
         if self.current.as_deref() != Some(id) {
             return;
         }

@@ -24,7 +24,7 @@ fn ring_shows_usage() {
 
     let unknown = fill(48_200, "ollama::qwen3-coder:30b");
     assert_eq!(unknown.share(), None);
-    assert_eq!(summary(&unknown, Some(0.0)), "48.2k · $0.00");
+    assert_eq!(summary(&unknown, Some(0.0)), "48.2k", "a free model shows no cost");
 }
 
 #[test]

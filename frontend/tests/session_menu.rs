@@ -33,7 +33,7 @@ fn open(cx: &mut TestAppContext) -> (Setup, &mut VisualTestContext) {
     let ids = ["First", "Second"].map(|title| {
         let mut session = store.create(home.path()).unwrap();
         session.info.title = title.into();
-        session.transcript.push(Message::User { text: title.into() });
+        session.transcript.push(Message::User { text: title.into(), attached: Vec::new() });
         session.save().unwrap();
         session.info.id
     });
@@ -196,7 +196,7 @@ fn rename_is_not_for_the_settings(cx: &mut TestAppContext) {
 fn a_working_session_stays(cx: &mut TestAppContext) {
     let (setup, cx) = open(cx);
     setup.app.update(cx, |app, cx| {
-        app.send("Work", cx);
+        app.send("Work".into(), cx);
         // The task itself only starts when this test waits, and it never does.
         assert!(app.is_working(&setup.ids[1]));
         for act in [AppState::ask_to_delete, AppState::archive_session, AppState::duplicate_session] {

@@ -6,6 +6,8 @@ mod files;
 pub mod state;
 pub mod text;
 
+pub(crate) use files::opens_as_program;
+
 use std::{
     collections::HashSet,
     ops::Range,

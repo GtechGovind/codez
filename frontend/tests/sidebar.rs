@@ -105,18 +105,18 @@ fn archived_sessions_are_apart() {
 fn status_dot_follows_the_task() {
     let colors = Colors::light();
     let info = session("1", "F:/Codez", 0);
-    let mut session = SessionState::new(SessionDetails { info, messages: vec![] });
+    let mut session = SessionState::new(SessionDetails { info, messages: vec![] }, Default::default());
     let now = Instant::now();
     assert_eq!(dot_color(session.status(), &colors), None, "a ring");
 
-    session.start("Add retry", now);
+    session.start(&"Add retry".into(), now);
     assert_eq!(session.status(), Status::Working { since: now });
     assert_eq!(dot_color(session.status(), &colors), Some(colors.working));
 
     session.apply(Event::Done { text: String::new() }, now);
     assert_eq!(dot_color(session.status(), &colors), Some(colors.done));
 
-    session.start("Again", now);
+    session.start(&"Again".into(), now);
     session.apply(Event::Failed { message: "HTTP 500".into() }, now);
     assert_eq!(dot_color(session.status(), &colors), Some(colors.stop));
 }

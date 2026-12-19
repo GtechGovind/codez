@@ -204,7 +204,7 @@ fn row(
     let label = if choice.is_broken { colors.secondary } else { colors.ink };
     let name = div().flex_1().min_w_0().truncate().text_color(label).child(choice.label.clone());
     let note = match (choice.is_broken, shows_provider) {
-        (true, _) => Some(("Fix".to_owned(), colors.accent)),
+        (true, _) => Some(("Set up".to_owned(), colors.accent)),
         (false, true) => Some((choice.provider.clone(), colors.secondary)),
         (false, false) => None,
     };

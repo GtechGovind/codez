@@ -166,7 +166,11 @@ fn items_of(messages: &[Message]) -> Vec<Item> {
             items.push(Item { speaker, text: text.into(), output, message: place });
         };
         match message {
-            Message::User { text } => add(Speaker::You, text, None),
+            Message::User { text, attached } => {
+                let names = attached.iter().map(|attached| format!("[{}]", attached.label()));
+                let text = [text.clone()].into_iter().chain(names).collect::<Vec<_>>().join("\n");
+                add(Speaker::You, text.trim(), None)
+            }
             Message::Assistant(reply) => {
                 if !reply.text.trim().is_empty() {
                     add(Speaker::Codez, &reply.text, None);

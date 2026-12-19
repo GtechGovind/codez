@@ -1,5 +1,6 @@
 //! The name of a session, edited in its place in the list.
 
+use crate::theme::tokens::scaled;
 use gpui_kit::{
     AnimationExt, Context, Div, Entity, ScrollAnchor, Stateful, Subscription, Window,
     component::input::{Input, InputEvent, InputState},
@@ -102,7 +103,7 @@ impl Sidebar {
             .flex()
             .flex_none()
             .items_center()
-            .h(px(CHAT_HEIGHT))
+            .h(scaled(CHAT_HEIGHT))
             .pl(px(DOT_LEFT))
             .gap(px(DOT_GAP - 8.0))
             .on_mouse_down_out(cx.listener(|sidebar, _, _, cx| sidebar.leave_name(cx)))

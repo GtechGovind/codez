@@ -1,7 +1,9 @@
 //! Step 2: an API key, or Ollama.
 
 use anyhow::{Context as _, Result};
-use gpui_kit::{Context, Div, FontWeight, Stateful, Window, component::input::Input, div, prelude::*, px};
+use gpui_kit::{
+    App, Context, Div, FontWeight, Stateful, Window, component::input::Input, div, prelude::*, px,
+};
 
 use super::{
     Onboarding, Step, heading, label, next_button,
@@ -18,6 +20,20 @@ use crate::{
     ui::{self, IconName},
 };
 
+fn ollama_field(cx: &App) -> Div {
+    let field = div()
+        .flex()
+        .items_center()
+        .h(px(42.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .bg(colors(cx).group)
+        .text_ui()
+        .text_color(colors(cx).secondary)
+        .child("Runs on this computer, so it needs no key.");
+    div().child(label("Ollama")).child(field)
+}
+
 impl Onboarding {
     pub(super) fn connect_model(&self, cx: &mut Context<Self>) -> Div {
         let provider = self.state.provider;
@@ -31,7 +47,11 @@ impl Onboarding {
         div()
             .child(heading("Step 2 of 3", "Connect a model", text, cx))
             .child(div().flex().flex_col().gap(px(10.0)).mt(px(24.0)).children(rows))
-            .when(provider != OLLAMA, |step| step.child(self.key_field(cx)))
+            // Ollama takes the key field's place, so the page keeps its height and nothing jumps under the mouse.
+            .map(|step| match provider == OLLAMA {
+                true => step.child(ollama_field(cx)),
+                false => step.child(self.key_field(cx)),
+            })
             .children(self.result_line(cx))
             .when_some(key_page(provider), |step, page| step.child(key_note(page, cx)))
             .child(self.footer(Step::Welcome, next, cx))

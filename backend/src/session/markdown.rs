@@ -14,7 +14,10 @@ pub fn to_markdown(title: &str, messages: &[Message]) -> String {
     for message in messages {
         let writer = if matches!(message, Message::User { .. }) { "User" } else { "Codez" };
         let content = match message {
-            Message::User { text } => vec![without_notes(text).trim().to_owned()],
+            Message::User { text, attached } => {
+                let names = attached.iter().map(|attached| format!("*Attached: {}*", attached.label()));
+                [without_notes(text).trim().to_owned()].into_iter().chain(names).collect()
+            }
             Message::Assistant(reply) => {
                 let command = |input: &serde_json::Value| match input["command"].as_str() {
                     Some(command) => block("bash", command),
@@ -70,7 +73,7 @@ mod tests {
             signatures: Vec::new(),
         };
         let messages = [
-            Message::User { text: "Look\n[codez] a note".into() },
+            Message::user("Look\n[codez] a note"),
             Message::Assistant(AssistantMessage {
                 text: "Looking.".into(),
                 tool_calls: vec![call],

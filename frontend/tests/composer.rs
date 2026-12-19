@@ -21,7 +21,7 @@ use tokio::runtime::Runtime;
 fn save_session(home: &Path, messages: &[&str]) -> String {
     let mut session = SessionStore::new(home.join("sessions")).create(home).unwrap();
     for text in messages {
-        session.transcript.push(Message::User { text: (*text).into() });
+        session.transcript.push(Message::User { text: (*text).into(), attached: Vec::new() });
     }
     session.save().unwrap();
     session.info.id

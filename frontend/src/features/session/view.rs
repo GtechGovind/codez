@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use super::{
+    attach_box::drop_zone,
     chat::Chat,
     command_rows::{command_row, group_row, last_glow},
     composer::Composer,
@@ -24,6 +25,7 @@ use super::{
     message::{reply, user_bubble},
     state::{Ending, Entry, Row},
     thinking::thinking_row,
+    tiles::sent_row,
 };
 use crate::{
     actions::{ScrollChat, UserAction},
@@ -36,7 +38,10 @@ use crate::{
 };
 
 /// Of the composer. The messages are a little narrower.
-const COMPOSER_WIDTH: f32 = 710.0;
+/// The message box's text starts this far in from its edge, so the box is that much wider than the chat on each
+/// side, and the two texts line up at any width.
+const COMPOSER_INSET: f32 = 15.0;
+const COMPOSER_WIDTH: f32 = CHAT_WIDTH + 2.0 * COMPOSER_INSET;
 const CHAT_WIDTH: f32 = 680.0;
 /// At both sides of the page.
 const PADDING: f32 = 24.0;
@@ -139,8 +144,10 @@ impl SessionPage {
     }
 
     /// Whether the side panel shows the commands that start at this entry.
-    pub fn is_shown(&self, entry: usize) -> bool {
-        self.chat().is_some_and(|chat| chat.shown == Some(entry))
+    /// The command is the one in the side panel, while that is open.
+    pub fn is_shown(&self, entry: usize, cx: &App) -> bool {
+        self.app.read(cx).preferences.output_pane_open
+            && self.chat().is_some_and(|chat| chat.shown == Some(entry))
     }
 
     /// Shows these commands in the side panel, or the file that they wrote.
@@ -199,13 +206,16 @@ impl SessionPage {
             let path = SharedString::from(folder.display().to_string());
             letter_tile(&name, order, 20.0).id("folder").tooltip(ui::tooltip(path.clone()))
         });
+        let is_menu_open = matches!(app.popup, Some(SessionPopup::Menu { .. }));
         let menu = app.current.clone().map(|id| {
             let app = self.app.clone();
-            ui::menu_button("session-menu", colors(cx).secondary, cx, move |place, _, cx| {
+            let width = Some(crate::features::session_menu::MENU_WIDTH);
+            ui::menu_button("session-menu", colors(cx).secondary, width, cx, move |place, _, cx| {
                 app.update(cx, |app, cx| app.open_popup(SessionPopup::Menu { id: id.clone(), place }, cx));
             })
             .ml(px(-5.0))
-            .tooltip(ui::tooltip("Rename, pin, archive and more"))
+            // Not over its own open menu.
+            .when(!is_menu_open, |button| button.tooltip(ui::tooltip("Rename, pin, archive and more")))
         });
         let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
         let title =
@@ -301,9 +311,10 @@ impl SessionPage {
                 }
                 cx.notify();
             }));
-        // A bar over the whole width would keep the mouse from the text beside the button.
+        // Centred also when it says what came. The row has no hitbox, so the mouse still reaches the text beside
+        // the button.
         let button = motion::rise(button, shown);
-        Some(div().absolute().bottom(px(10.0)).left_1_2().ml(px(-17.0)).child(button))
+        Some(div().absolute().bottom(px(10.0)).left_0().right_0().flex().justify_center().child(button))
     }
 
     fn find_bar(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
@@ -348,6 +359,19 @@ impl SessionPage {
                 let moves = !matches!(shown, Entry::Reply(_) | Entry::Ending(Ending::Done { .. }));
                 let content = match shown {
                     Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
+                    Entry::Attached(shown) => {
+                        // The file as it is now, in its own app. A program is shown in its folder instead,
+                        // so that a click never runs it.
+                        let folder = session.info.folder.clone();
+                        let on_file = move |path: String, cx: &mut App| {
+                            let path = folder.join(path);
+                            match crate::features::output::opens_as_program(&path) || path.is_dir() {
+                                true => cx.reveal_path(&path),
+                                false => cx.open_with_system(&path),
+                            }
+                        };
+                        sent_row(entry, &shown, on_file, cx).into_any_element()
+                    }
                     Entry::Reply(source) => {
                         let folder = session.info.folder.clone();
                         reply(&chat.text(index)?, &source, folder, cx).into_any_element()
@@ -393,7 +417,8 @@ impl Render for SessionPage {
             .on_action(cx.listener(Self::scroll))
             .child(self.header(window, cx))
             .children(messages)
-            .child(div().flex().flex_none().justify_center().px(px(PADDING)).child(composer))
+            .child(div().flex().flex_none().justify_center().px(px(PADDING - COMPOSER_INSET)).child(composer))
             .children(self.find_bar(window, cx))
+            .children(drop_zone(&self.composer, cx))
     }
 }

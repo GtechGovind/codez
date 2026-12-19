@@ -38,6 +38,11 @@ pub enum Event {
     UsageUpdated {
         usage: Usage,
     },
+    /// The AI read these messages, which the user sent while the task ran (`Backend::add_to_task`). They
+    /// are now in the transcript, in this order.
+    MessagesRead {
+        ids: Vec<u64>,
+    },
     /// The task is finished. `text` is the final answer.
     Done {
         text: String,

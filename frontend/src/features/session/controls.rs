@@ -14,7 +14,7 @@ use crate::{
         TextStyles, colors, motion, radius,
         tokens::{self, high_shadow, scaled, text_size},
     },
-    ui::{self, IconName, icon, step_slider},
+    ui::{self, IconName, fixed_icon, icon, step_slider},
 };
 
 /// Between a menu and the edge of the window.
@@ -48,6 +48,9 @@ impl Composer {
             .items_center()
             .gap(px(if is_home { 2.0 } else { 6.0 }))
             .child(self.measure(cx))
+            // First, so it stays in place while the meter's text changes width.
+            // Its icon lines up with the text above, as the pills' words do on Home.
+            .child(self.add_button(cx).when(!is_home, |button| button.ml(px(-7.0))))
             .child(self.model_pill(is_home, window, cx))
             .children(self.effort_pill(is_home, window, cx))
             .child(div().flex_1())
@@ -79,7 +82,8 @@ impl Composer {
             .font_weight(FontWeight::MEDIUM)
             .child(div().min_w_0().max_w(px(220.0)).truncate().child(label))
             .child(chevron(11.0, ink, open))
-            .tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)")));
+            // Not over its own open menu.
+            .when(!is_open, |pill| pill.tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)"))));
         let picker = open.map(|t| self.menu(is_home, self.model_picker.clone(), is_open, t, window));
         div().relative().min_w_0().child(pill).children(picker)
     }
@@ -94,15 +98,15 @@ impl Composer {
         }
         let level = models::split_effort(app.model()).1;
         let label = models::effort_label(level);
-        let symbol = match is_home {
-            true => icon(IconName::Bars, 14.0, colors(cx).quiet),
-            false => icon(IconName::Effort, 13.0, colors(cx).ink),
-        };
+        // The same sign and weight as on Home, only the colour differs, like the model's name.
+        let ink = if is_home { colors(cx).quiet } else { colors(cx).ink };
         let pill = pill("effort", Overlay::Effort, open, is_home, 0.0, cx)
-            .when(is_home, |pill| pill.font_weight(FontWeight::MEDIUM))
-            .child(symbol)
+            .font_weight(FontWeight::MEDIUM)
+            .child(icon(IconName::Effort, 13.0, ink))
             .when(self.fit.effort_text, |pill| pill.child(label))
-            .tooltip(ui::tooltip(format!("Effort: {label}. How much the AI thinks")));
+            .when(!is_open, |pill| {
+                pill.tooltip(ui::tooltip(format!("Effort: {label}. How much the AI thinks")))
+            });
         let menu = open.map(|t| self.menu(is_home, self.effort_menu(is_open, cx), is_open, t, window));
         Some(div().relative().flex_none().child(pill).children(menu))
     }
@@ -144,27 +148,32 @@ impl Composer {
         let tooltip = if is_working { "Stop (Esc)" } else { "Send (Enter)" };
         let stop = if is_working { 1.0 } else { 0.0 };
         let stop = motion::glide("stop", stop, motion::STANDARD, window, cx);
-        let arrow = icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
+        // The button and its sign grow with the text, like every other icon.
+        let k = self.app.read(cx).preferences.text_size / 16.0;
+        let arrow = fixed_icon(IconName::ArrowUp, 17.0 * k, on_ink.opacity(1.0 - stop))
             .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
-        let side = 9.0 * stop;
+        let side = 9.0 * k * stop;
+        let middle = 8.5 * k - side / 2.0;
         let square = div()
             .absolute()
-            .top(px(8.5 - side / 2.0))
-            .left(px(8.5 - side / 2.0))
+            .top(px(middle))
+            .left(px(middle))
             .size(px(side))
-            .rounded(px(2.0))
+            .rounded(px(2.0 * k))
             .bg(on_ink.opacity(stop));
-        let symbol = div().relative().size(px(17.0)).child(arrow).child(square);
+        let symbol = div().relative().size(px(17.0 * k)).child(arrow).child(square);
         div()
             .id("send-or-stop")
             .flex()
             .flex_none()
             .items_center()
             .justify_center()
-            .size(px(if is_home { 36.0 } else { 34.0 }))
+            .size(px(if is_home { 36.0 } else { 34.0 } * k))
             .rounded_full()
             .bg(ink)
             .when(is_stopping, |button| button.opacity(0.45))
+            // Nothing to send yet.
+            .when(!is_working && self.draft(cx).is_empty(), |button| button.opacity(0.3))
             .cursor_pointer()
             // GPUI cannot scale a button, so a press changes its colour instead.
             .hover(move |button| button.bg(ink.opacity(0.88)))

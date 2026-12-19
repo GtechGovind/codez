@@ -11,6 +11,7 @@ The index of a project is the exception: it is kept in a `.codez` folder inside 
 | `sessions/<id>/session.json` | Title, folder, dates and usage |
 | `sessions/<id>/transcript.json` | The messages |
 | `sessions/<id>/outputs/` | The full output of every command |
+| `sessions/<id>/attachments/` | The pictures and PDFs you sent |
 
 All files are plain JSON, so you can read, back up, or move them with any tool.
 
@@ -21,7 +22,8 @@ Windows. Codez never writes them to a file.
 
 ## What leaves your computer
 
-Only what a session sends to the AI provider you choose: the transcript. With a local model in Ollama, nothing
+Only what a session sends to the AI provider you choose: the transcript, with the pictures, files and pages you
+added to your messages. With a local model in Ollama, nothing
 leaves your computer at all.
 
 ## Another data folder

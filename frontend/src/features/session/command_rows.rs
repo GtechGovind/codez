@@ -51,7 +51,7 @@ pub fn command_row(
     };
     let is_timed_out = matches!(command.result, Some(CommandResult::TimedOut { .. }));
     let look =
-        Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry), is_timed_out };
+        Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry, cx), is_timed_out };
     let parts = Parts { lead, title: line.title, hint: line.hint, failed, end };
     row(command_line(("command", entry), parts, look, window, cx).on_click(open))
 }
@@ -74,7 +74,7 @@ pub fn group_row(
     let Line { icon: name, title, hint, .. } = hints::group_line(&commands);
     let lead = icon(name, 14.0, colors(cx).secondary).into_any_element();
     let parts = Parts { lead, title, hint, failed: words::failed_count(&commands), end: None };
-    let look = Look { is_shown: page.is_shown(range.start), ..Look::default() };
+    let look = Look { is_shown: page.is_shown(range.start, cx), ..Look::default() };
     let id = ("commands", range.start);
     let open = cx.listener(move |page, _, _, cx| page.show_commands(range.clone(), None, cx));
     row(command_line(id, parts, look, window, cx).on_click(open))
@@ -164,7 +164,8 @@ fn command_line(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(14.0))
+        // As large as its icon, which grows with the text.
+        .size(scaled(14.0))
         .child(div().opacity(1.0 - glow).child(parts.lead))
         .children(spinner);
     div()
@@ -172,7 +173,7 @@ fn command_line(
         .flex()
         .items_center()
         .gap(px(9.0))
-        .h(px(34.0))
+        .h(scaled(34.0))
         .mx(px(-12.0))
         // It takes the room of the text alone, so nothing moves when the background comes.
         .my(px(-4.5))
@@ -203,9 +204,14 @@ fn clock(command: &Command, glow: f32) -> Div {
 }
 
 /// Takes the room that is left, so that the time is always at the right edge.
+/// The dot has the same room on both sides.
 fn hint(text: String) -> Div {
-    let hint = div().flex_1().min_w_0().truncate().text_size(scaled(13.0));
-    hint.when(!text.is_empty(), |hint| hint.child(format!("· {text}")))
+    let hint = div().flex().flex_1().min_w_0().gap(px(5.0)).text_size(scaled(13.0));
+    hint.when(!text.is_empty(), |hint| {
+        hint.ml(px(-4.0))
+            .child(div().flex_none().child("·"))
+            .child(div().flex_1().min_w_0().truncate().child(text))
+    })
 }
 
 /// The icon of a finished command. First it is a check that draws itself, if the command went well and

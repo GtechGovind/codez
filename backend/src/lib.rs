@@ -7,6 +7,7 @@
 //! [`tools`] -> [`session`].
 
 pub mod agent;
+pub mod attachments;
 mod backend;
 pub mod domain;
 mod files;

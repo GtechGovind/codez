@@ -37,7 +37,7 @@ const MAX_FILE_BYTES: u64 = 1_000_000;
 /// More files than this are not indexed, so that a folder such as the home folder stays usable.
 const MAX_FILES: usize = 50_000;
 /// Folders that are never code, also without a `.gitignore`.
-const SKIPPED_FOLDERS: &[&str] = &[".git", STORE, "node_modules", "__pycache__", ".venv", "venv"];
+pub(crate) const SKIPPED_FOLDERS: &[&str] = &[".git", STORE, "node_modules", "__pycache__", ".venv", "venv"];
 /// A file changed less than this long ago may change again within the same time stamp, so it is read again
 /// at the next refresh, the way git does.
 const RACY: Duration = Duration::from_secs(2);
@@ -334,7 +334,9 @@ pub fn module_of(path: &str) -> &str {
 fn read_file(path: &str, full: &Path, modified: u64, size: u64) -> FileEntry {
     let empty = FileEntry { modified, size, lines: 0, chunks: Vec::new() };
     let name = path.rsplit('/').next().unwrap_or(path);
+    // A file that may hold keys, such as `.env`, is never copied into the index, where any grep finds it.
     if size > MAX_FILE_BYTES
+        || crate::attachments::looks_secret(Path::new(name))
         || SKIPPED_NAMES.contains(&name)
         || SKIPPED_ENDINGS.iter().any(|end| name.ends_with(end))
     {

@@ -14,8 +14,23 @@ use crate::ui::IconName;
 const WITH_SECOND_WORD: [&str; 13] =
     ["cargo", "git", "npm", "pnpm", "yarn", "go", "docker", "gh", "brew", "make", "pip", "kubectl", "uv"];
 /// They run until they are stopped.
-const SERVERS: [&str; 8] =
-    ["npm run dev", "npm start", "pnpm dev", "yarn dev", "http.server", "runserver", "vite", "next dev"];
+const SERVERS: [&str; 15] = [
+    "npm run dev",
+    "npm start",
+    "npm run start",
+    "pnpm dev",
+    "yarn dev",
+    "http.server",
+    "runserver",
+    "vite",
+    "next dev",
+    "flask run",
+    "uvicorn",
+    "rails server",
+    "php -S",
+    "cargo watch",
+    "serve",
+];
 /// A group names this many different things.
 const MOST_HINTS: usize = 3;
 
@@ -81,8 +96,9 @@ pub fn line(command: &Command) -> Line {
     let deed = words.as_ref().map_or(Deed::Other, Deed::of);
     if let Some(words) = words.filter(|_| deed.is_file()) {
         let verb = match (deed, &command.result) {
-            (Deed::Created, None) => "Creating",
-            (Deed::Created, _) => "Created",
+            // A whole file was written; it may have been there before.
+            (Deed::Created, None) => "Writing",
+            (Deed::Created, _) => "Wrote",
             (_, None) => "Changing",
             _ => "Changed",
         };
@@ -119,7 +135,7 @@ pub fn group_line(commands: &[&Command]) -> Line {
     let mut hints = Vec::new();
     let (created, changed) = (files(&[Deed::Created]), files(&[Deed::Created, Deed::Changed]));
     if changed > 0 {
-        let verb = if created == changed { "created" } else { "changed" };
+        let verb = if created == changed { "wrote" } else { "changed" };
         hints.push(format!("{verb} {}", plural(changed, "file")));
     }
     for command in commands {
@@ -177,7 +193,13 @@ pub fn purpose(command: &Command) -> String {
 /// `cargo build`, `python3`, without the folder of the program and without variables before it.
 fn program(command: &str) -> String {
     let line = useful_line(command);
-    let mut words = line.split_whitespace().skip_while(|word| word.contains('='));
+    // Words that only say how the program runs, not which one.
+    const BEFORE: [&str; 5] = ["sudo", "time", "nohup", "exec", "env"];
+    let mut words =
+        line.split_whitespace().skip_while(|word| word.contains('=') || BEFORE.contains(word)).peekable();
+    if words.peek().is_some_and(|word| ["for", "while", "until"].contains(word)) {
+        return "a loop".into();
+    }
     let Some(program) = words.next().map(|word| word.rsplit('/').next().unwrap_or(word)) else {
         return String::new();
     };
@@ -200,7 +222,7 @@ fn file_names(paths: &[String]) -> String {
 
 /// `0.2s`, `2m 14s`, as a terminal writes it.
 pub fn seconds_text(seconds: f64) -> String {
-    if seconds < 60.0 { format!("{seconds:.1}s") } else { super::words::task_time(seconds) }
+    super::words::command_time(seconds)
 }
 
 #[cfg(test)]
@@ -261,7 +283,7 @@ mod tests {
     fn the_chat_names_the_deed_and_not_the_command() {
         let write = "mkdir -p src && cat > src/retry.rs <<'EOF'\nfn a() {}\nfn b() {}\nEOF";
         let written = finished(write, "[exit 0, 0.1s]");
-        assert_eq!(shown(&written), "Created a file · retry.rs");
+        assert_eq!(shown(&written), "Wrote a file · retry.rs");
         assert_eq!(line(&written).lines, Some(2));
         let edited = finished("sed -i s/a/b/ src/client.rs", "[exit 0, 0.1s]");
         assert_eq!(shown(&edited), "Changed a file · client.rs");
@@ -284,7 +306,7 @@ mod tests {
     fn a_running_command() {
         let running = |text: &str| shown(&Command { text: text.into(), ..Command::default() });
         assert_eq!(running("cargo test"), "Running a command · tests");
-        assert_eq!(running("cat > a.rs <<'EOF'\nx\nEOF"), "Creating a file · a.rs");
+        assert_eq!(running("cat > a.rs <<'EOF'\nx\nEOF"), "Writing a file · a.rs");
         assert_eq!(running("rg x"), "Running a command · searching the code");
     }
 

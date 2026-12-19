@@ -57,7 +57,7 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(UserAction::Stop, "Stop the agent", "escape", &["Esc"]),
     shortcut(UserAction::SwitchModel, "Switch model", "secondary-m", &[MAIN_KEY, "M"]),
     shortcut(UserAction::OpenFolder, "Open a folder", "secondary-o", &[MAIN_KEY, "O"]),
-    shortcut(UserAction::ToggleOutputPane, "Show or hide output pane", "secondary-j", &[MAIN_KEY, "J"]),
+    shortcut(UserAction::ToggleOutputPane, "Show or hide side panel", "secondary-j", &[MAIN_KEY, "J"]),
     shortcut(UserAction::EditTranscript, "Edit transcript", "secondary-e", &[MAIN_KEY, "E"]),
     shortcut(UserAction::PreviousSession, "Previous session", "secondary-up", &[MAIN_KEY, "↑"]),
     shortcut(UserAction::NextSession, "Next session", "secondary-down", &[MAIN_KEY, "↓"]),

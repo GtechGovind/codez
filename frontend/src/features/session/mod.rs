@@ -1,5 +1,7 @@
 //! Stories F4, F6 and F7: the session on screen, or Home.
 
+mod attach_box;
+pub mod attachments;
 mod chat;
 mod check;
 mod command_rows;
@@ -19,10 +21,13 @@ pub mod recall;
 mod shell;
 pub mod state;
 mod thinking;
+mod tiles;
 pub mod view;
 pub mod words;
 
-use gpui_kit::{AnyView, Context, Entity, Window, div, prelude::*};
+use std::path::PathBuf;
+
+use gpui_kit::{AnyView, App, Context, Entity, Window, div, prelude::*};
 
 use crate::app::AppState;
 use composer::Composer;
@@ -33,6 +38,7 @@ pub struct SessionView {
     app: Entity<AppState>,
     home: Entity<Home>,
     pub page: Entity<SessionPage>,
+    composer: Entity<Composer>,
 }
 
 impl SessionView {
@@ -48,9 +54,16 @@ impl SessionView {
         let composer = cx.new(|cx| Composer::new(app.clone(), model_picker, window, cx));
         Self {
             home: cx.new(|cx| Home::new(app.clone(), composer.clone(), window, cx)),
-            page: cx.new(|cx| SessionPage::new(app.clone(), composer, window, cx)),
+            page: cx.new(|cx| SessionPage::new(app.clone(), composer.clone(), window, cx)),
+            composer,
             app,
         }
+    }
+
+    /// Files dropped anywhere on the window, also on the sidebar, go to the message box.
+    pub fn add_dropped(view: &Entity<Self>, paths: Vec<PathBuf>, window: &mut Window, cx: &mut App) {
+        let composer = view.read(cx).composer.clone();
+        composer.update(cx, |composer, cx| composer.add_paths(paths, window, cx));
     }
 }
 

@@ -13,6 +13,7 @@ use std::{
 use codez_backend::{
     Backend,
     agent::run_task,
+    domain::Message,
     llm::AiClient,
     project::{Project, Refreshed, map::map, search::search},
     session::SessionStore,
@@ -73,6 +74,7 @@ fn hits(found: &str) -> Vec<&str> {
 async fn opening_a_folder_builds_the_index() {
     let (folder, home) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     write(folder.path(), "main.py", "def main():\n    pass\n");
+    write(folder.path(), ".env", "SECRET=only-a-test\n");
     let backend = Backend::new(home.path(), test_keys("project-open"));
     backend.create_session(folder.path()).unwrap();
 
@@ -83,7 +85,9 @@ async fn opening_a_folder_builds_the_index() {
         }
         sleep(Duration::from_millis(50));
     }
-    assert!(fs::read_to_string(&index).unwrap().contains("\"main\""));
+    let stored = fs::read_to_string(&index).unwrap();
+    assert!(stored.contains("\"main\""));
+    assert!(!stored.contains("only-a-test"), "a secret never goes into the index");
 }
 
 #[test]
@@ -322,9 +326,11 @@ async fn the_map_is_frozen_for_a_session() {
         SessionStore::new(setup.home.path().join("sessions")).create(setup.folder.path()).unwrap();
     let stop = CancellationToken::new();
 
-    run_task(&client, &tools, &mut session, "first", &stop, &|_| {}).await.unwrap();
+    session.add_user_message(Message::user("first"));
+    run_task(&client, &tools, &mut session, &Vec::new, &stop, &|_| {}).await.unwrap();
     write(setup.folder.path(), "src/new.rs", "pub fn brand_new() {}\n");
-    run_task(&client, &tools, &mut session, "second", &stop, &|_| {}).await.unwrap();
+    session.add_user_message(Message::user("second"));
+    run_task(&client, &tools, &mut session, &Vec::new, &stop, &|_| {}).await.unwrap();
 
     let requests = ai.requests();
     let system = |at: usize| requests[at]["system"].to_string();

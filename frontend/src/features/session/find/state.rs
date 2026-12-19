@@ -29,7 +29,7 @@ impl Matches {
                 Entry::User(_) | Entry::Reply(_) => {
                     shown_text(entry).map(|text| ranges_of(query, text.as_ref())).unwrap_or_default()
                 }
-                Entry::Command(_) | Entry::Ending(_) => Vec::new(),
+                Entry::Command(_) | Entry::Attached(_) | Entry::Ending(_) => Vec::new(),
             };
             ranges.into_iter().map(move |range| Match { entry, range })
         };

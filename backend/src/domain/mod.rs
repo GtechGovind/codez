@@ -5,13 +5,15 @@
 mod event;
 mod message;
 mod process;
+mod prompt;
 mod session;
 mod settings;
 mod usage;
 
 pub use event::Event;
-pub use message::{AssistantMessage, Message, ToolCall, without_notes};
+pub use message::{AssistantMessage, Attached, Message, ToolCall, without_notes};
 pub use process::{BackgroundProcess, ProcessState};
+pub use prompt::{Attachment, Picture, Prompt};
 pub use session::{SearchHit, SessionDetails, SessionInfo, TaskEnd, title_of};
 pub use settings::Settings;
 pub use usage::{ModelUsage, Tokens, Usage};

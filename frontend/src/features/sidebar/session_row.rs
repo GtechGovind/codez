@@ -9,6 +9,7 @@ use gpui_kit::{
 };
 
 use super::{CHAT_HEIGHT, Sidebar, clock::Clock, pressed, quiet_text};
+use crate::theme::tokens::scaled;
 use crate::{
     app::{Route, SessionPopup, Status},
     theme::{Colors, TextStyles, colors, motion, radius},
@@ -74,7 +75,7 @@ impl Sidebar {
             let popup = SessionPopup::Menu { id: menu_id.clone(), place };
             menu_app.update(cx, |app, cx| app.open_popup(popup, cx));
         };
-        let menu_button = ui::menu_button("menu", colors.ink, cx, {
+        let menu_button = ui::menu_button("menu", colors.ink, None, cx, {
             let open_menu = open_menu.clone();
             move |place, _, cx| open_menu(place, cx)
         });
@@ -86,7 +87,7 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .gap(px(DOT_GAP))
-            .h(px(CHAT_HEIGHT))
+            .h(scaled(CHAT_HEIGHT))
             .pl(px(DOT_LEFT))
             .pr(px(10.0))
             .text_caption()
@@ -182,7 +183,8 @@ pub(super) fn slot(row: impl IntoElement, height: f32, shown: f32) -> AnyElement
     if shown >= 1.0 {
         return row.into_any_element();
     }
-    let row = div().relative().flex_none().top(px(-height * (1.0 - shown) / 2.0)).child(row);
+    // In the design's pixels, which grow with the text size, like the rows.
+    let row = div().relative().flex_none().top(scaled(-height * (1.0 - shown) / 2.0)).child(row);
     let slot = div().flex().flex_col().flex_none().overflow_hidden();
-    slot.h(px(height * shown)).opacity(shown).child(row).into_any_element()
+    slot.h(scaled(height * shown)).opacity(shown).child(row).into_any_element()
 }

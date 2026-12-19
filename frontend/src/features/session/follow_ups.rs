@@ -5,7 +5,7 @@ use super::{
     state::{Command, CommandResult, Entry},
 };
 
-const TEST_RUNNERS: [&str; 17] = [
+const TEST_RUNNERS: [&str; 25] = [
     "cargo test",
     "cargo nextest",
     "npm test",
@@ -23,6 +23,14 @@ const TEST_RUNNERS: [&str; 17] = [
     "make test",
     "phpunit",
     "dotnet test",
+    "unittest",
+    "rspec",
+    "mix test",
+    "swift test",
+    "bun test",
+    "deno test",
+    "ctest",
+    "tox",
 ];
 /// A shorter answer, such as a greeting, has nothing to explain.
 const SHORT_ANSWER: usize = 120;
@@ -84,7 +92,14 @@ fn went_well(command: &Command) -> bool {
 
 /// A command that reads or searches only names a test runner: `grep -rn pytest setup.cfg`.
 pub fn runs_tests(command: &str) -> bool {
-    !only_looks(command) && TEST_RUNNERS.iter().any(|runner| contains_word(command, runner))
+    // Such as `python3 test_parser.py` or `node tests.js`.
+    let runs_a_test_file = command.split_whitespace().skip(1).any(|word| {
+        let name = word.rsplit('/').next().unwrap_or(word);
+        let is_script = [".py", ".js", ".ts", ".rb", ".sh"].iter().any(|end| name.ends_with(end));
+        is_script && (name.starts_with("test") || name.contains("_test.") || name.contains(".test."))
+    });
+    !only_looks(command)
+        && (runs_a_test_file || TEST_RUNNERS.iter().any(|runner| contains_word(command, runner)))
 }
 
 pub fn commits(command: &str) -> bool {

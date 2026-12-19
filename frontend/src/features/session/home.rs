@@ -11,7 +11,8 @@ use gpui_kit::{
     px, relative, white,
 };
 
-use super::{composer::Composer, controls::chevron};
+use super::{attach_box::drop_zone, composer::Composer, controls::chevron};
+use crate::workspace::{COMPACT_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, FolderGroup, folder_name, group_by_folder},
@@ -398,6 +399,7 @@ fn card(
     let (hovered, pressed) = (colors.group, colors.fill);
     let detail = div()
         .line_clamp(2)
+        .text_ellipsis()
         .text_size(scaled(13.0))
         .line_height(scaled(18.85))
         .text_color(colors.quiet)
@@ -424,25 +426,40 @@ fn card(
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let note = "Codez runs commands in this folder without asking. Esc stops it.";
+        // The page's width: the window, less the sidebar beside it and the margins.
+        let window_width = f32::from(window.viewport_size().width);
+        let has_sidebar = self.app.read(cx).preferences.sidebar_open && window_width >= COMPACT_WIDTH;
+        let sidebar = if has_sidebar { SIDEBAR_WIDTH + 16.0 } else { 0.0 };
+        let title_room = px((window_width - sidebar - 2.0 * 16.0 - 2.0 * 40.0).min(WIDTH));
         let column = div()
             .flex()
             .flex_col()
             .items_center()
             .w_full()
             .max_w(px(WIDTH))
-            .child(title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.02))
+            .child(
+                title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.02).fit(title_room),
+            )
             .child(div().mt(px(24.0)).max_w_full().child(self.folder_tabs(window, cx)))
             .child(div().mt(px(28.0)).w_full().child(self.composer.clone()))
             .child(div().mt(px(28.0)).mb(px(24.0)).w_full().child(self.cards(cx)))
             .child(quiet_text(note, cx));
-        div()
+        // Centered while it fits. In a small window it scrolls, and never goes under the window's buttons.
+        let page = div()
             .flex()
             .flex_col()
             .items_center()
             .justify_center()
-            .size_full()
+            .min_h_full()
+            .w_full()
             .px(px(40.0))
+            .py(px(48.0))
+            .child(column);
+        div()
+            .relative()
+            .size_full()
             .on_action(cx.listener(Self::on_shortcut))
-            .child(column)
+            .child(div().id("home").size_full().overflow_y_scroll().child(page))
+            .children(drop_zone(&self.composer, cx))
     }
 }

@@ -6,6 +6,7 @@ use gpui_kit::{Context, FontWeight, div, prelude::*, px};
 use super::{Sidebar, clock::Clock, pressed};
 use crate::{
     app::Route,
+    features::usage::state::{dollars, is_free},
     theme::{TextStyles, colors, radius},
     ui,
 };
@@ -19,18 +20,25 @@ const BAR_HEIGHT: f32 = 14.0;
 pub struct Costs {
     /// In dollars, the oldest day first and today last. A session without a known price adds 0.
     pub per_day: [f64; DAYS],
+    /// There were sessions in these days, all with local models.
+    pub is_free: bool,
 }
 
 impl Costs {
     pub fn of(sessions: &[SessionInfo], clock: Clock) -> Self {
         let mut costs = Self::default();
+        let mut has_sessions = false;
+        let mut all_free = true;
         for session in sessions {
             let days_ago = clock.days_ago(session.updated_at);
             if !(0..DAYS as i64).contains(&days_ago) {
                 continue;
             }
             costs.per_day[DAYS - 1 - days_ago as usize] += session.usage.cost_usd.unwrap_or(0.0);
+            has_sessions = true;
+            all_free &= is_free(session);
         }
+        costs.is_free = has_sessions && all_free;
         costs
     }
 
@@ -74,12 +82,13 @@ impl Sidebar {
             .on_click(cx.listener(|sidebar, _, _, cx| {
                 sidebar.app.update(cx, |app, cx| app.show(Route::Usage, cx));
             }))
-            .child(div().flex().items_end().gap(px(2.0)).w(px(44.0)).h(px(BAR_HEIGHT)).children(bars))
-            .child(
-                div()
-                    .text_caption()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("${:.2}", costs.today())),
-            )
+            .when(!costs.is_free, |card| {
+                card.child(div().flex().items_end().gap(px(2.0)).w(px(44.0)).h(px(BAR_HEIGHT)).children(bars))
+            })
+            .child(div().text_caption().font_weight(FontWeight::SEMIBOLD).child(if costs.is_free {
+                "Free".into()
+            } else {
+                dollars(costs.today())
+            }))
     }
 }

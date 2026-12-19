@@ -2,15 +2,18 @@
 //!
 //! It translates between the types of the genai library and ours.
 
-use std::time::{Duration, Instant};
+use std::{
+    path::PathBuf,
+    time::{Duration, Instant},
+};
 
 use futures::StreamExt;
 use genai::{
     Client, ServiceTarget,
     adapter::AdapterKind,
     chat::{
-        CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart, MessageContent,
-        StopReason, StreamEnd, Tool, ToolCall as GenaiToolCall, ToolResponse,
+        Binary, CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart,
+        MessageContent, StopReason, StreamEnd, Tool, ToolCall as GenaiToolCall, ToolResponse,
     },
     resolver::{AuthData, Endpoint},
 };
@@ -19,7 +22,7 @@ use tokio::time::sleep;
 
 use super::{AiError, ErrorKind, without_effort};
 use crate::{
-    domain::{AssistantMessage, Event, Message, Settings, Tokens, ToolCall},
+    domain::{AssistantMessage, Attached, Event, Message, Settings, Tokens, ToolCall},
     tools::ToolSpec,
 };
 
@@ -36,6 +39,8 @@ pub struct AiClient {
     client: Client,
     model: String,
     is_anthropic: bool,
+    /// Where the pictures and PDFs of the user's messages are.
+    attachments: PathBuf,
 }
 
 pub struct Reply {
@@ -67,7 +72,19 @@ impl AiClient {
             client,
             model: settings.model.clone(),
             is_anthropic: AdapterKind::from_model(&settings.model)? == AdapterKind::Anthropic,
+            attachments: PathBuf::new(),
         })
+    }
+
+    /// The session's folder of pictures and PDFs.
+    pub fn with_attachments(mut self, folder: PathBuf) -> Self {
+        self.attachments = folder;
+        self
+    }
+
+    /// Ollama's models read pictures at most.
+    pub fn reads_pdf(&self) -> bool {
+        AdapterKind::from_model(&self.model).is_ok_and(|kind| kind != AdapterKind::Ollama)
     }
 
     pub fn model(&self) -> &str {
@@ -154,12 +171,50 @@ impl AiClient {
 
     fn chat_message(&self, message: &Message) -> ChatMessage {
         match message {
-            Message::User { text } => ChatMessage::user(text.as_str()),
+            Message::User { text, attached } => ChatMessage::user(self.user_content(text, attached)),
             Message::Output { call_id, text } => {
                 ChatMessage::from(ToolResponse::new(call_id.as_str(), text.as_str()))
             }
             Message::Assistant(message) => ChatMessage::assistant(self.assistant_content(message)),
         }
+    }
+
+    /// The text first, then what the user added to it. Text attachments are marked, so the AI knows
+    /// where each one starts and ends.
+    fn user_content(&self, text: &str, attached: &[Attached]) -> MessageContent {
+        if attached.is_empty() {
+            return MessageContent::from_text(text);
+        }
+        let mut parts = Vec::new();
+        if !text.trim().is_empty() {
+            parts.push(ContentPart::Text(text.into()));
+        }
+        let file = |file: &str, name: Option<&str>| match Binary::from_file(self.attachments.join(file)) {
+            Ok(binary) => {
+                ContentPart::Binary(Binary { name: name.map(Into::into).or(binary.name.clone()), ..binary })
+            }
+            Err(_) => ContentPart::Text(format!(
+                "[codez] {} that the user sent is gone.",
+                name.unwrap_or("A picture")
+            )),
+        };
+        for attached in attached {
+            parts.push(match attached {
+                Attached::Picture { file: name } => file(name, None),
+                Attached::Pdf { name, file: stored } => file(stored, Some(name)),
+                Attached::File { path, text } => {
+                    ContentPart::Text(format!("<file path=\"{path}\">\n{text}\n</file>"))
+                }
+                Attached::Folder { path, tree } => {
+                    ContentPart::Text(format!("<folder path=\"{path}\">\n{tree}\n</folder>"))
+                }
+                Attached::Paste { text } => ContentPart::Text(format!("<pasted>\n{text}\n</pasted>")),
+                Attached::Page { url, text } => {
+                    ContentPart::Text(format!("<page url=\"{url}\">\n{text}\n</page>"))
+                }
+            });
+        }
+        MessageContent::from_parts(parts)
     }
 
     fn assistant_content(&self, message: &AssistantMessage) -> MessageContent {

@@ -5,7 +5,10 @@ use std::{
     env,
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -16,7 +19,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     agent::run_task,
-    domain::{BackgroundProcess, Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage},
+    attachments::{self, MAX_PICTURES, Opened, attach},
+    domain::{
+        Attachment, BackgroundProcess, Event, Message, Picture, Prompt, SearchHit, SessionDetails,
+        SessionInfo, Settings, TaskEnd, Usage,
+    },
     files::{read_json, write_json},
     keys::Keys,
     llm::{AiClient, check_model, provider_of},
@@ -100,8 +107,8 @@ impl Backend {
         self.sessions.edit(id, |session| session.is_archived = is_archived)
     }
 
-    /// A new session with the same messages, folder and model, and ` (copy)` behind its title. Its usage
-    /// starts at zero.
+    /// A new session with the same messages, folder, model and last result, and `Copy of ` before its title.
+    /// Its usage starts at zero, so that no cost is counted twice.
     pub fn duplicate_session(&self, id: &str) -> Result<SessionInfo> {
         Ok(self.sessions.duplicate(id)?.info)
     }
@@ -165,11 +172,25 @@ impl Backend {
 
     // ---- Tasks ----
 
-    /// Starts a task and returns at once. The events end with `Done`, `Stopped` or `Failed`.
+    /// Starts a task and returns at once. The events end with `Done`, `Stopped` or `Failed`. Refused while
+    /// a task of the session runs: use [`Backend::add_to_task`] then.
     ///
     /// Must be called inside a tokio runtime.
-    pub fn send(&self, session_id: &str, text: &str) -> Result<UnboundedReceiver<Event>> {
-        ensure!(!text.trim().is_empty(), "write a message first");
+    pub fn send(&self, session_id: &str, prompt: impl Into<Prompt>) -> Result<UnboundedReceiver<Event>> {
+        let prompt = prompt.into();
+        ensure!(!prompt.is_empty(), "write a message first");
+        self.start(session_id, Some(prompt))
+    }
+
+    /// Runs the last task again after it failed or was stopped, without a new message: the AI goes on from the
+    /// transcript as it is, which ends with the user's message or with what was done for it.
+    pub fn retry(&self, session_id: &str) -> Result<UnboundedReceiver<Event>> {
+        let session = self.sessions.open(session_id)?;
+        ensure!(!session.transcript.messages().is_empty(), "write a message first");
+        self.start(session_id, None)
+    }
+
+    fn start(&self, session_id: &str, prompt: Option<Prompt>) -> Result<UnboundedReceiver<Event>> {
         let task = self.running.start(session_id)?;
 
         let mut session = self.sessions.open(session_id)?;
@@ -178,10 +199,15 @@ impl Backend {
             settings.model = model.clone();
         }
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
-        let ai = AiClient::new(&settings, api_key)?;
+        let ai = AiClient::new(&settings, api_key)?.with_attachments(session.attachments_folder());
+        let message = match &prompt {
+            Some(prompt) => {
+                Some(user_message(prompt, &session.info.folder, &session.attachments_folder(), &ai)?)
+            }
+            None => None,
+        };
         let project = self.projects.get(&session.info.folder);
         let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
-        let text = text.trim().to_owned();
 
         let (sender, receiver) = unbounded_channel();
         // Only the parent manages subchats.
@@ -194,27 +220,69 @@ impl Backend {
             // Sending only fails when the app no longer listens. The task still completes.
             let on_event = |event| drop(sender.send(event));
             let (started, before) = (Instant::now(), session.info.usage.clone());
-            session.info.last_task = None;
-            // A bug that panics must still end the task with `Failed`, or the app waits for it forever.
-            let work = AssertUnwindSafe(run_task(&ai, &tools, &mut session, &text, &task.stop, &on_event));
-            let result = work.catch_unwind().await.unwrap_or_else(|panic| {
-                let message = panic
-                    .downcast_ref::<&str>()
-                    .map(|text| text.to_string())
-                    .or_else(|| panic.downcast_ref::<String>().cloned())
-                    .unwrap_or_default();
-                Err(anyhow!("Codez hit an internal error: {message}"))
-            });
-            let last_event = finish(&mut session, &before, started.elapsed(), result);
-            if !matches!(last_event, Event::Done { .. }) {
-                // The last turn did not report its time.
-                on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
+            if let Some(message) = message {
+                session.add_user_message(message);
             }
-            // End the task first, so that the app can send again as soon as it sees the last event.
-            drop(task);
-            on_event(last_event);
+            let mut task = task;
+            loop {
+                session.info.last_task = None;
+                let waiting = || task.take_waiting();
+                // A bug that panics must still end the task with `Failed`, or the app waits for it forever.
+                let work =
+                    AssertUnwindSafe(run_task(&ai, &tools, &mut session, &waiting, &task.stop, &on_event));
+                let result = work.catch_unwind().await.unwrap_or_else(|panic| {
+                    let message = panic
+                        .downcast_ref::<&str>()
+                        .map(|text| text.to_string())
+                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                        .unwrap_or_default();
+                    Err(anyhow!("Codez hit an internal error: {message}"))
+                });
+                let last_event = finish(&mut session, &before, started.elapsed(), result);
+                if !matches!(last_event, Event::Done { .. }) {
+                    // The last turn did not report its time. Messages that still wait are dropped: the app
+                    // gives them back to the user.
+                    on_event(Event::UsageUpdated { usage: session.info.usage.clone() });
+                    drop(task);
+                    on_event(last_event);
+                    return;
+                }
+                // End the task first, so that the app can send again as soon as it sees the last event. A
+                // message that came after the final answer goes on with the same task.
+                match task.close() {
+                    Ok(()) => return on_event(last_event),
+                    Err(still_open) => task = still_open,
+                }
+            }
         });
         Ok(receiver)
+    }
+
+    /// Adds a message to the running task of the session. The AI reads it at its next step, and
+    /// `Event::MessagesRead` then names the returned id. Refused if no task runs, also when the task has
+    /// just given its final answer: send it as a new task then.
+    pub fn add_to_task(&self, session_id: &str, prompt: impl Into<Prompt>) -> Result<u64> {
+        let prompt = prompt.into();
+        ensure!(!prompt.is_empty(), "write a message first");
+        ensure!(self.running.is_running(session_id), "{NOT_RUNNING}");
+        let session = self.sessions.open(session_id)?;
+        let mut settings = self.settings()?;
+        if let Some(model) = &session.info.model {
+            settings.model = model.clone();
+        }
+        let ai = AiClient::new(&settings, None)?;
+        let message = user_message(&prompt, &session.info.folder, &session.attachments_folder(), &ai)?;
+        self.running.add(session_id, message)
+    }
+
+    /// Takes back a message that waits for the AI. False if the AI has read it, or the task has ended.
+    pub fn take_back(&self, session_id: &str, id: u64) -> bool {
+        self.running.take_back(session_id, id)
+    }
+
+    /// True while a task of the session runs.
+    pub fn is_working(&self, session_id: &str) -> bool {
+        self.running.is_running(session_id)
     }
 
     /// Stops the running task, and the background processes of the session.
@@ -223,6 +291,33 @@ impl Backend {
         if let Some(background) = self.lock_background().get(session_id) {
             background.stop_all();
         }
+    }
+
+    // ---- Attachments ----
+
+    /// Checks a picture from the clipboard and makes it small enough to send.
+    pub fn read_picture(&self, bytes: &[u8]) -> Result<Picture> {
+        attachments::picture(bytes)
+    }
+
+    /// Checks a dropped or picked file or folder.
+    pub fn open_attachment(&self, path: &Path) -> Result<Opened> {
+        attachments::open(path)
+    }
+
+    /// Fetches a web page as text, to add it to a message.
+    pub async fn fetch_page(&self, url: &str) -> Result<Attachment> {
+        attachments::fetch_page(url).await
+    }
+
+    /// The files and folders of a project for `@`. Reads the whole folder, so not on the UI thread.
+    pub fn project_files(&self, folder: &Path) -> Vec<String> {
+        attachments::project_files(folder)
+    }
+
+    /// Where the pictures and PDFs of a session's messages are.
+    pub fn attachments_folder(&self, session_id: &str) -> Result<PathBuf> {
+        self.sessions.attachments_folder(session_id)
     }
 
     // ---- Background processes ----
@@ -317,15 +412,37 @@ fn done(before: &Usage, after: &Usage) -> TaskEnd {
     }
 }
 
-/// The sessions that have a task running now.
-#[derive(Clone, Default)]
-struct RunningTasks(Arc<Mutex<HashMap<String, CancellationToken>>>);
+/// Why a message could not be added to a task.
+const NOT_RUNNING: &str = "no task is running in this session";
 
-/// A running task. Dropping it marks the session as free.
+/// Turns what the user sends into a message of the transcript.
+fn user_message(prompt: &Prompt, folder: &Path, store: &Path, ai: &AiClient) -> Result<Message> {
+    let pictures =
+        prompt.attachments.iter().filter(|attachment| matches!(attachment, Attachment::Picture(_))).count();
+    ensure!(pictures <= MAX_PICTURES, "at most {MAX_PICTURES} pictures fit in one message");
+    let attached =
+        prompt.attachments.iter().map(|attachment| attach(attachment, folder, store, ai.reads_pdf()));
+    Ok(Message::User { text: prompt.text.trim().to_owned(), attached: attached.collect::<Result<_>>()? })
+}
+
+/// The sessions that have a task running now, with the messages that wait for it.
+#[derive(Clone, Default)]
+struct RunningTasks {
+    tasks: Arc<Mutex<HashMap<String, Running>>>,
+    next_id: Arc<AtomicU64>,
+}
+
+struct Running {
+    stop: CancellationToken,
+    waiting: Vec<(u64, Message)>,
+}
+
+/// A running task. Dropping it marks the session as free, and drops the messages that still wait.
 struct RunningTask {
     session_id: String,
     stop: CancellationToken,
     tasks: RunningTasks,
+    is_closed: bool,
 }
 
 impl RunningTasks {
@@ -335,23 +452,70 @@ impl RunningTasks {
             bail!("this session is already working on a task");
         }
         let stop = CancellationToken::new();
-        tasks.insert(session_id.into(), stop.clone());
-        Ok(RunningTask { session_id: session_id.into(), stop, tasks: self.clone() })
+        tasks.insert(session_id.into(), Running { stop: stop.clone(), waiting: Vec::new() });
+        Ok(RunningTask { session_id: session_id.into(), stop, tasks: self.clone(), is_closed: false })
     }
 
     fn stop(&self, session_id: &str) {
-        if let Some(stop) = self.lock().get(session_id) {
-            stop.cancel();
+        if let Some(running) = self.lock().get(session_id) {
+            running.stop.cancel();
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, HashMap<String, CancellationToken>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    fn is_running(&self, session_id: &str) -> bool {
+        self.lock().contains_key(session_id)
+    }
+
+    fn add(&self, session_id: &str, message: Message) -> Result<u64> {
+        let mut tasks = self.lock();
+        let running = tasks.get_mut(session_id).filter(|running| !running.stop.is_cancelled());
+        let running = running.context(NOT_RUNNING)?;
+        let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+        running.waiting.push((id, message));
+        Ok(id)
+    }
+
+    fn take_back(&self, session_id: &str, id: u64) -> bool {
+        let mut tasks = self.lock();
+        let Some(running) = tasks.get_mut(session_id) else { return false };
+        let before = running.waiting.len();
+        running.waiting.retain(|(waiting, _)| *waiting != id);
+        running.waiting.len() < before
+    }
+
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Running>> {
+        self.tasks.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl RunningTask {
+    /// The messages that wait, in the order they were sent. They are no longer waiting after this.
+    fn take_waiting(&self) -> Vec<(u64, Message)> {
+        let mut tasks = self.tasks.lock();
+        tasks
+            .get_mut(&self.session_id)
+            .map(|running| std::mem::take(&mut running.waiting))
+            .unwrap_or_default()
+    }
+
+    /// Marks the session as free, unless a message waits: then the task goes on.
+    fn close(mut self) -> Result<(), Self> {
+        let mut tasks = self.tasks.lock();
+        if tasks.get(&self.session_id).is_some_and(|running| !running.waiting.is_empty()) {
+            drop(tasks);
+            return Err(self);
+        }
+        tasks.remove(&self.session_id);
+        drop(tasks);
+        self.is_closed = true;
+        Ok(())
     }
 }
 
 impl Drop for RunningTask {
     fn drop(&mut self) {
-        self.tasks.lock().remove(&self.session_id);
+        if !self.is_closed {
+            self.tasks.lock().remove(&self.session_id);
+        }
     }
 }

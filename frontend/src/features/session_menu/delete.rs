@@ -24,9 +24,10 @@ impl SessionMenu {
     ) -> Div {
         let colors = colors(cx);
         let title = if session.title.is_empty() { "New session" } else { &session.title };
+        // The folder by its name: a full path breaks the sentence over several lines.
         let text = format!(
-            "The transcript is removed from Codez. Files in {} are not touched. This can't be undone.",
-            session.folder.display()
+            "The transcript is removed from Codez. The files in {} are not touched. This can't be undone.",
+            crate::app::folder_name(&session.folder)
         );
         let cancel = Button::new("cancel", "Cancel", ButtonStyle::Secondary)
             .focus(&self.cancel_focus)

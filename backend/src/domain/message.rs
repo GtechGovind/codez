@@ -8,6 +8,9 @@ use serde_json::Value;
 pub enum Message {
     User {
         text: String,
+        /// What the user added to the message: pictures, files, pages.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attached: Vec<Attached>,
     },
     Assistant(AssistantMessage),
     /// The result of a tool call.
@@ -15,6 +18,49 @@ pub enum Message {
         call_id: String,
         text: String,
     },
+}
+
+/// Something the user added to a message, as it was sent. Pictures and PDFs are files in the session's
+/// `attachments` folder, so that the transcript stays small. The rest is kept as the text the AI saw.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Attached {
+    Picture {
+        file: String,
+    },
+    Pdf {
+        name: String,
+        file: String,
+    },
+    /// `path` is from the project folder, or a full one outside it.
+    File {
+        path: String,
+        text: String,
+    },
+    Folder {
+        path: String,
+        tree: String,
+    },
+    Paste {
+        text: String,
+    },
+    Page {
+        url: String,
+        text: String,
+    },
+}
+
+impl Attached {
+    /// A short name for the app and the Markdown of a session.
+    pub fn label(&self) -> String {
+        match self {
+            Self::Picture { .. } => "Picture".into(),
+            Self::Pdf { name, .. } => name.clone(),
+            Self::File { path, .. } | Self::Folder { path, .. } => path.clone(),
+            Self::Paste { text } => format!("Pasted text · {} lines", text.lines().count()),
+            Self::Page { url, .. } => url.clone(),
+        }
+    }
 }
 
 /// A reply from the AI.
@@ -40,6 +86,12 @@ pub struct ToolCall {
     /// Like `reasoning`, for providers that sign each call.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub signatures: Vec<String>,
+}
+
+impl Message {
+    pub fn user(text: impl Into<String>) -> Self {
+        Self::User { text: text.into(), attached: Vec::new() }
+    }
 }
 
 impl ToolCall {

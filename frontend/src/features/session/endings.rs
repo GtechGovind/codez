@@ -23,7 +23,12 @@ pub fn ending_row(
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
-    let is_last = page.app.read(cx).session().is_some_and(|session| entry + 1 == session.entries.len());
+    // Its ways out go once a retry runs.
+    let is_last = page
+        .app
+        .read(cx)
+        .session()
+        .is_some_and(|session| entry + 1 == session.entries.len() && !session.is_working());
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
             done_line(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
@@ -101,9 +106,9 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
     // Trying again makes sense only with another model.
     if failure == Failure::NoSuchModel {
         let change = button("switch-model", "Change model", ButtonStyle::Primary).on_click(switch_model);
-        return row.child(change).child(continue_button("Try again", ButtonStyle::Secondary, cx));
+        return row.child(change).child(retry_button("Try again", ButtonStyle::Secondary, cx));
     }
-    row.child(continue_button("Try again", ButtonStyle::Primary, cx))
+    row.child(retry_button("Try again", ButtonStyle::Primary, cx))
         .child(button("switch-model", "Switch model", ButtonStyle::Secondary).on_click(switch_model))
         .child(button("open-settings", "Open Settings", ButtonStyle::Link).on_click(open_settings))
 }
@@ -141,7 +146,7 @@ fn stopped_row(
         .bg(colors.group)
         .child(div().flex_none().size(px(10.0)).rounded(px(2.5)).bg(colors.secondary))
         .child(div().flex_1().min_w_0().text_body().child(text))
-        .when(is_last, |row| row.child(continue_button("Continue", ButtonStyle::Secondary, cx)))
+        .when(is_last, |row| row.child(retry_button("Continue", ButtonStyle::Secondary, cx)))
 }
 
 fn ended_a_command(session: &SessionState, ending: usize) -> bool {
@@ -149,10 +154,11 @@ fn ended_a_command(session: &SessionState, ending: usize) -> bool {
     matches!(before, Some(Entry::Command(Command { result: Some(CommandResult::Stopped), .. })))
 }
 
-/// Goes on with the task. The AI still sees everything that happened before.
-fn continue_button(label: &'static str, style: ButtonStyle, cx: &Context<SessionPage>) -> Button {
-    let send = cx.listener(|page: &mut SessionPage, _: &ClickEvent, _, cx| {
-        page.app.update(cx, |app, cx| app.send(words::CONTINUE, cx));
+/// Runs the failed task again from the transcript as it is: the user's message is not sent twice, and no
+/// "Continue" is written in their name.
+fn retry_button(label: &'static str, style: ButtonStyle, cx: &Context<SessionPage>) -> Button {
+    let retry = cx.listener(|page: &mut SessionPage, _: &ClickEvent, _, cx| {
+        page.app.update(cx, AppState::retry);
     });
-    Button::new("continue", label, style).small().on_click(send)
+    Button::new("try-again", label, style).small().on_click(retry)
 }

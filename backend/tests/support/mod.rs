@@ -9,6 +9,7 @@ use std::{
         Arc, Mutex, Once,
         atomic::{AtomicUsize, Ordering},
     },
+    time::Duration,
 };
 
 use codez_backend::{
@@ -37,6 +38,14 @@ pub struct FakeReply {
     body: String,
     /// More header lines, each ending with `\r\n`.
     headers: String,
+    /// How long the AI takes before it answers.
+    delay: Duration,
+}
+
+impl FakeReply {
+    pub fn after(self, delay: Duration) -> Self {
+        Self { delay, ..self }
+    }
 }
 
 impl FakeAi {
@@ -97,7 +106,8 @@ async fn read_request(stream: &mut TcpStream) -> Value {
 }
 
 async fn answer(mut stream: TcpStream, reply: FakeReply) {
-    let FakeReply { status, body, headers } = reply;
+    let FakeReply { status, body, headers, delay } = reply;
+    tokio::time::sleep(delay).await;
     let kind = if status == 200 { "text/event-stream" } else { "application/json" };
     let length = body.len();
     let response = format!(
@@ -113,7 +123,7 @@ pub fn error(status: u16, message: &str) -> FakeReply {
 }
 
 pub fn error_body(status: u16, body: Value) -> FakeReply {
-    FakeReply { status, body: body.to_string(), headers: String::new() }
+    FakeReply { status, body: body.to_string(), headers: String::new(), delay: Duration::ZERO }
 }
 
 /// A rate limit that asks to wait `seconds`.
@@ -181,7 +191,7 @@ fn anthropic_reply(text: &str, calls: &[(&str, String)], stop_reason: &str) -> F
         .iter()
         .map(|event| format!("event: {}\ndata: {event}\n\n", event["type"].as_str().unwrap()))
         .collect();
-    FakeReply { status: 200, body, headers: String::new() }
+    FakeReply { status: 200, body, headers: String::new(), delay: Duration::ZERO }
 }
 
 /// A reply in OpenAI's chat format: text, then one call of the given tool.
@@ -202,7 +212,7 @@ pub fn openai(text: &str, tool: &str, input: &str) -> FakeReply {
     ];
     let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
     body.push_str("data: [DONE]\n\n");
-    FakeReply { status: 200, body, headers: String::new() }
+    FakeReply { status: 200, body, headers: String::new(), delay: Duration::ZERO }
 }
 
 /// Real providers give every call its own id.

@@ -2,7 +2,7 @@ use std::borrow::Cow;
 
 use gpui_kit::{
     Animation, AnimationExt, App, Bounds, ElementId, Hsla, IntoElement, Pixels, SharedString, Svg,
-    Transformation, TransformationMatrix, Window, div, percentage, prelude::*, px, svg, white,
+    Transformation, TransformationMatrix, Window, div, percentage, prelude::*, svg, white,
 };
 
 use crate::theme::{colors, motion};
@@ -54,9 +54,12 @@ icons! {
     Fold, 1.8, r#"<path d="M4 12h16M12 3v5M9 5.5 12 8.5l3-3M12 21v-5M9 18.5l3-3 3 3"/>"#;
     Folder, 1.8, r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>"#;
     FolderX, 1.8, r#"<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M10 11l4 4M14 11l-4 4"/>"#;
+    Globe, 1.8, r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.4 2.5 3.6 5.5 3.6 9s-1.2 6.5-3.6 9c-2.4-2.5-3.6-5.5-3.6-9S9.6 5.5 12 3z"/>"#;
     Gear, 1.8, r#"<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.2 2.2M16.2 16.2l2.2 2.2M5.6 18.4l2.2-2.2M16.2 7.8l2.2-2.2"/>"#;
+    Image, 1.8, r#"<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>"#;
     Key, 2.4, r#"<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>"#;
     Keyboard, 2.4, r#"<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>"#;
+    Paperclip, 1.8, r#"<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>"#;
     Lines, 2.0, r#"<path d="M4 6h16M4 12h10M4 18h7"/>"#;
     Menu, 2.0, r#"<path d="M4 7h16M4 12h16M4 17h16"/>"#;
     PanelLeft, 1.8, r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>"#;
@@ -101,8 +104,14 @@ impl IconName {
     }
 }
 
+/// An icon that keeps its size whatever the text size, for one drawn in a box of fixed size.
+pub fn fixed_icon(name: IconName, size: f32, color: Hsla) -> Svg {
+    svg().flex_none().size(gpui_kit::px(size)).path(name.path()).text_color(color)
+}
+
+/// `size` is in the design's pixels, and grows with the text size setting like the text does.
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Svg {
-    svg().flex_none().size(px(size)).path(name.path()).text_color(color)
+    svg().flex_none().size(crate::theme::tokens::scaled(size)).path(name.path()).text_color(color)
 }
 
 /// The arrow of something that folds. It turns, and at rest it is one of the two icons.

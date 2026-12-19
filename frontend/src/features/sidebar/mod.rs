@@ -19,7 +19,7 @@ use gpui_kit::{
 };
 
 use crate::{
-    actions::{UserAction, shortcut_of},
+    actions::{Run, UserAction, shortcut_of},
     app::{AppState, FolderGroup, Overlay, folder_name, group_by_folder},
     platform::KEY_GAP,
     theme::{
@@ -199,7 +199,9 @@ impl Sidebar {
                 has_hidden_chats |= !is_shown;
                 rows.push((session.id.clone().into(), is_shown));
             }
-            rows.push((show_all_key(group.path), is_open && has_hidden_chats));
+            // Once all show, the same row folds them again.
+            let can_fold = shows_all && place > CHATS_SHOWN;
+            rows.push((show_all_key(group.path), is_open && (has_hidden_chats || can_fold)));
         }
         rows.push((MORE_FOLDERS.into(), has_hidden_folders && !self.are_all_folders_shown));
         rows.extend(
@@ -249,12 +251,18 @@ impl Sidebar {
         let key = show_all_key(group.path);
         if let Some(open) = shown.get(&key) {
             let folder = group.path.to_path_buf();
+            let shows_all = self.unfolded.contains(group.path);
             let show = cx.listener(move |sidebar, _: &ClickEvent, _, cx| {
-                sidebar.unfolded.insert(folder.clone());
+                if !sidebar.unfolded.remove(&folder) {
+                    sidebar.unfolded.insert(folder.clone());
+                }
                 cx.notify();
             });
-            let label = format!("Show all {}", group.sessions.len());
-            let row = more_row(key, IconName::ChevronDown, label, cx).on_click(show);
+            let (sign, label) = match shows_all {
+                true => (IconName::ChevronUp, "Show fewer".to_owned()),
+                false => (IconName::ChevronDown, format!("Show all {}", group.sessions.len())),
+            };
+            let row = more_row(key, sign, label, cx).on_click(show);
             rows.push(slot(row, CHAT_HEIGHT, *open));
         }
         rows
@@ -311,9 +319,9 @@ impl Sidebar {
     }
 
     /// A click does the same as the shortcut of `action`.
+    /// As the shortcut would, so that the window can take it first, such as Hide in a narrow window.
     fn run(&self, action: UserAction) -> impl Fn(&ClickEvent, &mut Window, &mut App) + use<> {
-        let app = self.app.clone();
-        move |_, _, cx| app.update(cx, |app, cx| app.run(action, cx))
+        move |_, window, cx| window.dispatch_action(Box::new(Run(action)), cx)
     }
 }
 
@@ -383,10 +391,7 @@ fn fold_row(
 ) -> Stateful<Div> {
     let colors = colors(cx);
     let (hovered, pressed) = (colors.on_shell, pressed(colors.on_shell));
-    let chevron = div()
-        .flex_none()
-        .when(!is_folded, |chevron| chevron.invisible().group_hover("row", |chevron| chevron.visible()))
-        .child(ui::Chevron::new("chevron", is_folded, 12.0, colors.quiet));
+    let chevron = div().flex_none().child(ui::Chevron::new("chevron", is_folded, 12.0, colors.quiet));
     div()
         .id(id)
         .group("row")
@@ -394,7 +399,7 @@ fn fold_row(
         .flex_none()
         .items_center()
         .gap(px(9.0))
-        .h(px(FOLDER_HEIGHT))
+        .h(scaled(FOLDER_HEIGHT))
         .mt(px(FOLDER_GAP))
         .pl(px(8.0))
         .pr(px(10.0))
@@ -421,7 +426,7 @@ fn more_row(id: impl Into<ElementId>, chevron: IconName, label: String, cx: &App
         .flex_none()
         .items_center()
         .gap(px(9.0))
-        .h(px(CHAT_HEIGHT))
+        .h(scaled(CHAT_HEIGHT))
         .pl(px(8.0))
         .pr(px(10.0))
         .rounded(radius::ROW)

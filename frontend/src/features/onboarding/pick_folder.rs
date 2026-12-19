@@ -62,7 +62,9 @@ impl Onboarding {
             .flex_1()
             .min_w_0()
             .child(div().text_body().font_weight(FontWeight::SEMIBOLD).truncate().child(name))
-            .child(div().text_code().text_color(colors.secondary).truncate().child(detail));
+            .child(
+                div().text_code().text_color(colors.secondary).truncate().text_ellipsis_start().child(detail),
+            );
         div()
             .flex()
             .items_center()
@@ -162,7 +164,7 @@ impl Onboarding {
             app.save_preferences(|preferences| preferences.onboarded = true, cx);
             app.new_session_in(Some(folder), cx);
             if let Some(task) = task {
-                app.send(task, cx);
+                app.send(task.into(), cx);
             }
         });
     }
