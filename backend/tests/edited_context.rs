@@ -162,11 +162,15 @@ async fn an_edit_with_a_byte_order_mark_is_used() {
 async fn an_edit_after_a_refused_one_is_taken_in() {
     let mut setup = Setup::new().await;
     // The AI's edit adds messages, the provider refuses it, then the file is edited again.
-    let grow = format!(
-        "python3 -c \"import json,sys; p=sys.argv[1]; d=json.load(open(p)); d['messages']=d['messages']*3; \
-         json.dump(d,open(p,'w'))\" '{}'",
-        bash_path(&setup.file())
-    );
+    // Made here and copied in by the command, so that the test needs no other program. Without a revision,
+    // the edit is taken in.
+    let mut grown: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(setup.file()).unwrap()).unwrap();
+    let messages: Vec<_> = grown["messages"].as_array().unwrap().iter().cycle().take(9).cloned().collect();
+    grown = serde_json::json!({ "messages": messages });
+    let grown_file = setup.home.path().join("grown.json");
+    fs::write(&grown_file, grown.to_string()).unwrap();
+    let grow = format!("cp '{}' '{}'", bash_path(&grown_file), bash_path(&setup.file()));
     let replies = vec![anthropic("Growing.", &[&grow]), error(400, "bad message"), anthropic("Done.", &[])];
     setup.run("Grow it", replies).await;
     assert!(fs::read_to_string(setup.file()).unwrap().contains("refused your edited transcript"));
