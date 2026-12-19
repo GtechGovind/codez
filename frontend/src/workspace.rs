@@ -642,6 +642,11 @@ impl Render for Workspace {
         // In a narrow window the sidebar lies over the page: its shortcut and Esc open and close it there.
         let peek = cx.listener(|workspace, Run(action): &Run, window, cx| {
             let is_narrow = f32::from(window.viewport_size().width) < COMPACT_WIDTH;
+            // The find bar would open under the side panel.
+            if *action == UserAction::FindInSession && workspace.pane_over {
+                workspace.close_pane(cx);
+                return;
+            }
             match action {
                 UserAction::ToggleSidebar if is_narrow => workspace.is_peeking = !workspace.is_peeking,
                 UserAction::Stop if workspace.is_peeking => workspace.is_peeking = false,
