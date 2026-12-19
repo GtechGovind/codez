@@ -31,8 +31,7 @@ In `.codez` in your home folder, as plain JSON. Keys are in the credential store
 
 ### macOS asks whether Codez may use my key
 
-Choose **Always Allow**. It asks once for each new version, because the app is not signed with a developer
-certificate.
+Choose **Always Allow**. Codez keeps your key in the macOS keychain, and macOS asks once before an app reads it.
 
 ### How can I help?
 
