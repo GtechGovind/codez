@@ -11,7 +11,7 @@ use codez_app::{
     app::AppState,
     assets::{self, AppAssets},
     bridge::Bridge,
-    theme, web, workspace,
+    demo, theme, web, workspace,
 };
 use codez_backend::{Backend, keys::Keys};
 
@@ -37,7 +37,9 @@ fn main() -> Result<()> {
         platform::mac_menu::add(cx);
         let app = AppState::start(home, bridge, cx);
         theme::apply(&app.read(cx).preferences.clone(), cx);
-        workspace::open_window(app, cx);
+        workspace::open_window(app.clone(), cx);
+        // Only with CODEZ_DEMO=1: a tour of the window, for watching it.
+        demo::start(app, cx);
     });
     Ok(())
 }

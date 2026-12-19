@@ -724,5 +724,6 @@ impl Render for Workspace {
             .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
             .child(self.toasts(toast_left, toast_right, toast_bottom, window, cx))
             .child(self.palette.clone())
+            .children(crate::demo::caption(cx))
     }
 }
