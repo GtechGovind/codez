@@ -198,13 +198,17 @@ impl SessionState {
             started: now,
             usage_before: self.info.usage.clone(),
             first_entry: self.entries.len(),
-            turn_start: self.entries.len() + 1,
+            turn_start: self.entries.len(),
             retry: None,
             waiting_since: now,
             command_characters: 0,
             is_stopping: false,
         });
         self.push_message(draft);
+        if let Some(task) = &mut self.task {
+            // Try again sends no new message, so the reply starts right here.
+            task.turn_start = self.entries.len();
+        }
         self.follow_ups.clear();
     }
 

@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use codez_app::{
     app::{Command, CommandResult, Ending, Entry, Failure, Row, SessionState, Status},
     features::session::{
+        attachments::Draft,
         follow_ups::follow_ups,
         hints,
         recall::{Arrow, recall},
@@ -164,10 +165,12 @@ fn an_error_offers_a_way_out() {
     assert_eq!(title, "OpenAI rejected the API key");
     assert_eq!(words::failure_reason(message), "Error 401: invalid x-api-key.");
 
-    // "Try again" sends this message.
-    session.start(&words::CONTINUE.into(), now);
+    // "Try again" goes on without a new message, and the reply comes after the error.
+    session.start(&Draft::default(), now);
     assert!(session.is_working());
-    assert_eq!(session.entries[2], Entry::User("Continue".into()));
+    apply(&mut session, [text("Fixed.")], now);
+    assert_eq!(session.entries.len(), 3);
+    assert_eq!(session.entries[2], Entry::Reply("Fixed.".into()));
 }
 
 #[test]
