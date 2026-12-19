@@ -5,6 +5,12 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Changed
+
+- Many small UI fixes: tooltips no longer cover open menus, sidebar dots show a chat's last result from the
+  start, toasts are centred and read as plain sentences, icons grow with the text size, and the message box,
+  transcript and Settings line up with the rest of the app.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added
