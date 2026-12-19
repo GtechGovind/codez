@@ -115,10 +115,8 @@ Or get the installer from the [latest release](https://github.com/GtechGovind/co
 | Debian, Ubuntu | `Codez-…-linux-x86_64.deb` | Ubuntu 24.04, Debian 13 or newer, Vulkan |
 | Other Linux | `Codez-…-linux-x86_64.tar.gz` | glibc 2.35 or newer, a current Vulkan driver |
 
-The first start of a downloaded installer takes one extra click:
-
-- **macOS:** open Codez once, then choose **Open Anyway** in System Settings, under Privacy & Security.
-- **Windows:** choose **More info**, then **Run anyway**.
+On a Mac, Codez is signed and notarized by Apple, so it opens like any other app. On Windows, the first start
+of the installer takes one extra click: choose **More info**, then **Run anyway**.
 
 `SHA256SUMS.txt` in the release has the checksum of each file.
 

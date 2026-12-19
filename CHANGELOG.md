@@ -19,6 +19,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The Mac app is signed with a Developer ID and notarized by Apple, so it opens without a warning and without
+  **Open Anyway**.
 - The index of a project is kept in a `.codez` folder inside the project, not in `.codez` in the home folder. It ignores itself in git.
 
 ## [0.1.0] - 2026-12-19
