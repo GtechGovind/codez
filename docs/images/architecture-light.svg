@@ -69,10 +69,10 @@
 <text x="1321" y="311" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">your login shell&#x27;s <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="0.94em">PATH</tspan></text>
 <text x="1321" y="329" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">native Mac menus</text>
 <text x="1321" y="347" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">light and dark themes</text>
-<line x1="120" y1="402" x2="120" y2="466" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="120" y1="402" x2="120" y2="466" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="136" y="421" width="620.05" height="24" rx="12" fill="#F7F6F3" stroke="#D6D2CA" stroke-width="1"/>
 <text x="148" y="437.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="start">calls <tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="0.94em">Backend</tspan>: send · add_to_task · take_back · stop · retry · sessions · settings · keys</text>
-<line x1="860" y1="466" x2="860" y2="402" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="860" y1="466" x2="860" y2="402" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="876" y="421" width="685.55" height="24" rx="12" fill="#F7F6F3" stroke="#D6D2CA" stroke-width="1"/>
 <text x="888" y="437.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="start">events: Text · ToolStarted · ToolOutput · ToolFinished · UsageUpdated · MessagesRead · Subchat · Done</text>
 <rect x="30" y="480" width="1540" height="600" rx="16" fill="#EFEDE8" stroke="#C9541F" stroke-width="1.4"/>
@@ -110,19 +110,19 @@
 <text x="810" y="664" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#C9541F" text-anchor="end">agent.rs</text>
 <rect x="71" y="684" width="166" height="34" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="154.0" y="705.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">① save, take in edits</text>
-<line x1="237" y1="701" x2="255" y2="701" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="237" y1="701" x2="255" y2="701" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="257" y="684" width="166" height="34" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="340.0" y="705.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">② add waiting messages</text>
-<line x1="423" y1="701" x2="441" y2="701" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="423" y1="701" x2="441" y2="701" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="443" y="684" width="166" height="34" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="526.0" y="705.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">③ stream the reply</text>
-<line x1="609" y1="701" x2="627" y2="701" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="609" y1="701" x2="627" y2="701" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="629" y="684" width="166" height="34" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="712.0" y="705.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">④ run the tools</text>
-<path d="M 712 718 L 712 748 Q 712 758 702 758 L 164 758 Q 154 758 154 748 L 154 722" fill="none" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<path id="loop" d="M 712 718 L 712 748 Q 712 758 702 758 L 164 758 Q 154 758 154 748 L 154 722" fill="none" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <text x="440" y="778" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="400" fill="#5F5D58" text-anchor="middle">repeat until a reply has no tool calls, then that reply is the answer</text>
-<line x1="265" y1="620" x2="265" y2="638" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
-<line x1="825" y1="715" x2="843" y2="715" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="265" y1="620" x2="265" y2="638" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
+<line x1="825" y1="715" x2="843" y2="715" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="845" y="640" width="700" height="150" rx="10" fill="#FFFFFF" stroke="#D6D2CA" stroke-width="1"/>
 <rect x="845" y="650" width="3.5" height="130" rx="1.75" fill="#C9541F"/>
 <text x="861" y="664" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#1C1B19" text-anchor="start">Tool scheduler</text>
@@ -160,24 +160,24 @@
 <text x="1279" y="856" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">subchats, up to 6 at once</text>
 <text x="1279" y="874" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">each a session with its own loop</text>
 <text x="1279" y="892" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">only the parent leads them</text>
-<line x1="1195" y1="790" x2="1195" y2="808" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="1195" y1="790" x2="1195" y2="808" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="55" y="930" width="770" height="130" rx="10" fill="#FFFFFF" stroke="#D6D2CA" stroke-width="1"/>
 <rect x="55" y="940" width="3.5" height="110" rx="1.75" fill="#23855A"/>
 <text x="71" y="954" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="650" fill="#1C1B19" text-anchor="start">Project index, built with no AI</text>
 <text x="810" y="954" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11" font-weight="600" fill="#23855A" text-anchor="end">project/</text>
 <rect x="71" y="968" width="170" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="156.0" y="987.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">walk, as git does</text>
-<line x1="241" y1="983" x2="257" y2="983" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="241" y1="983" x2="257" y2="983" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="259" y="968" width="170" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="344.0" y="987.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">symbols, no parser</text>
 <rect x="437" y="968" width="170" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="522.0" y="987.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">imports, links</text>
 <rect x="615" y="968" width="196" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="713.0" y="987.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">PDF, Word, slides, sheets</text>
-<path d="M 156 998 L 156 1018 L 168 1018" fill="none" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M 156 998 L 156 1018 L 168 1018" fill="none" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="170" y="1004" width="300" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="320.0" y="1023.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#23855A" text-anchor="middle"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="0.94em">index.db</tspan> · SQLite, updates only what changed</text>
-<line x1="470" y1="1019" x2="486" y2="1019" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="470" y1="1019" x2="486" y2="1019" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <rect x="488" y="1004" width="150" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
 <text x="563.0" y="1023.5" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="500" fill="#1C1B19" text-anchor="middle">map in the prompt</text>
 <rect x="646" y="1004" width="165" height="30" rx="7" fill="#F4F2EE" stroke="#D6D2CA" stroke-width="1"/>
@@ -197,10 +197,10 @@
 <text x="1221" y="994" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">keys in the system&#x27;s credential store</text>
 <text x="1221" y="1012" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">pictures up to 2000 px, files, folders,</text>
 <text x="1221" y="1030" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">PDFs and web pages</text>
-<line x1="315" y1="1082" x2="315" y2="1128" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
-<line x1="710" y1="1082" x2="710" y2="1128" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
-<line x1="1015" y1="1082" x2="1015" y2="1128" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
-<line x1="1375" y1="1082" x2="1375" y2="1128" stroke="#8A867E" stroke-width="1.6" marker-end="url(#a)"/>
+<line x1="315" y1="1082" x2="315" y2="1128" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
+<line x1="710" y1="1082" x2="710" y2="1128" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
+<line x1="1015" y1="1082" x2="1015" y2="1128" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
+<line x1="1375" y1="1082" x2="1375" y2="1128" stroke="#8A867E" stroke-width="1.6" class="flow" marker-end="url(#a)"/>
 <text x="323" y="1110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#5F5D58" text-anchor="start">HTTPS, streamed</text>
 <text x="718" y="1110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#5F5D58" text-anchor="start">localhost</text>
 <text x="1023" y="1110" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="400" fill="#5F5D58" text-anchor="start">commands</text>
@@ -229,5 +229,86 @@
 <text x="1221" y="1176" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="0.94em">~/.codez</tspan>: settings and sessions</text>
 <text x="1221" y="1194" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start"><tspan font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="0.94em">&lt;project&gt;/.codez</tspan>: the index</text>
 <text x="1221" y="1212" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="start">OS credential store: API keys</text>
+<style>
+.flow { stroke-dasharray: 5 5; animation: flow 1s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -10; } }
+.hl { opacity: 0; animation: hl 22s linear infinite; }
+@keyframes hl { 0% { opacity: 0; } 1.09% { opacity: 1; } 8.00% { opacity: 1; } 9.09% { opacity: 0; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .flow, .hl, .dot { animation: none; } .dot { display: none; } }
+</style>
+<g class="hl" style="animation-delay:0.000s">
+<rect x="806" y="177" width="170" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">1 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">You send a task, with pictures or files</text>
+</g>
+<g class="hl" style="animation-delay:2.000s">
+<rect x="1302" y="137" width="246" height="116" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="133" y="418" width="626.05" height="30" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="52" y="505" width="426" height="118" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">2 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">The window calls Backend::send through the bridge</text>
+</g>
+<g class="hl" style="animation-delay:4.000s">
+<rect x="492" y="505" width="336" height="118" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">3 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">The prompt is built: 2,102 tokens with every tool</text>
+</g>
+<g class="hl" style="animation-delay:6.000s">
+<rect x="68" y="681" width="172" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="254" y="681" width="172" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="842" y="927" width="346" height="136" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">4 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">The session is saved, edits and waiting messages are taken in</text>
+</g>
+<g class="hl" style="animation-delay:8.000s">
+<rect x="440" y="681" width="172" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="842" y="505" width="336" height="118" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="1192" y="505" width="356" height="118" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="52" y="1127" width="526" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="592" y="1127" width="236" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">5 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">The reply streams in from the provider, with the cache</text>
+</g>
+<g class="hl" style="animation-delay:10.000s">
+<rect x="873" y="418" width="691.55" height="30" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="1302" y="137" width="246" height="116" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="806" y="177" width="170" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">6 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">Text streams back to the window as events</text>
+</g>
+<g class="hl" style="animation-delay:12.000s">
+<rect x="626" y="681" width="172" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="842" y="637" width="706" height="156" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">7 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">Tool calls go to the scheduler: reads run 4 at a time</text>
+</g>
+<g class="hl" style="animation-delay:14.000s">
+<rect x="52" y="807" width="288" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="354" y="807" width="288" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="52" y="927" width="776" height="136" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="842" y="1127" width="346" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">8 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">bash runs in your folder, search asks the index</text>
+</g>
+<g class="hl" style="animation-delay:16.000s">
+<rect x="873" y="418" width="691.55" height="30" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="450" y="225" width="170" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="52" y="137" width="366" height="106" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">9 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">Output streams live into the terminal, 16 KB go to the model</text>
+</g>
+<g class="hl" style="animation-delay:18.000s">
+<rect x="52" y="637" width="776" height="156" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">10 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">Repeat until a reply has no tool calls</text>
+</g>
+<g class="hl" style="animation-delay:20.000s">
+<rect x="806" y="177" width="170" height="40" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="1192" y="505" width="356" height="118" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<rect x="842" y="927" width="346" height="136" rx="12" fill="#D98E04" fill-opacity="0.10" stroke="#D98E04" stroke-width="2.5"/>
+<text x="1570" y="46" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="650" fill="#D98E04" text-anchor="end">11 / 11</text>
+<text x="1570" y="72" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="500" fill="#1C1B19" text-anchor="end">Done: the answer, with its time and its cost</text>
+</g>
+<circle class="dot" r="5" fill="#D98E04"><animateMotion dur="3s" repeatCount="indefinite"><mpath href="#loop"/></animateMotion></circle>
 <text x="800.0" y="1268" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="400" fill="#5F5D58" text-anchor="middle">Everything in one process. The window depends on the backend, never the other way around.</text>
 </svg>
