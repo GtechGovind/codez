@@ -469,7 +469,14 @@ impl Workspace {
         TitleBar::new().bg(shell).border_color(shell).children(self.menu_button(window, cx))
     }
 
-    fn toasts(&mut self, left: f32, right: f32, window: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn toasts(
+        &mut self,
+        left: f32,
+        right: f32,
+        bottom: f32,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> impl IntoElement {
         let current = self.app.read(cx).toasts.clone();
         for toast in &current {
             if self.toasts.iter().all(|shown| shown.toast.id != toast.id) {
@@ -484,13 +491,15 @@ impl Workspace {
             rows.extend(open.map(|open| shown.row(is_open, open, &self.app, cx)));
             open.is_some()
         });
-        let place = div().absolute().bottom(px(24.0 - TOAST_GAP)).left(px(left)).right(px(right));
+        let place = div().absolute().bottom(px(bottom - TOAST_GAP)).left(px(left)).right(px(right));
         place.flex().flex_col().items_center().children(rows)
     }
 }
 
 /// Between two toasts.
 const TOAST_GAP: f32 = 8.0;
+/// From the bottom of a session page: above its message box and the line under it.
+const TOAST_ABOVE_COMPOSER: f32 = 190.0;
 
 impl ShownToast {
     /// Its place opens and closes with it, so the toasts above move up and down with it. A new toast comes
@@ -577,6 +586,8 @@ impl Render for Workspace {
             0.0
         };
         let toast_right = slide.output_width.filter(|_| has_pane).map_or(0.0, |width| width + GAP);
+        // Above the message box, never over it.
+        let toast_bottom = if has_pane { TOAST_ABOVE_COMPOSER } else { 24.0 };
         let has_sidebar =
             route == Route::Settings && !title_bar::is_compact(window) || place != SidebarPlace::Folded;
         let above_sidebar = if has_sidebar { 1.0 } else { 0.0 };
@@ -624,7 +635,7 @@ impl Render for Workspace {
             .child(div().flex_1().min_h_0().child(screen))
             .child(self.session_menu.clone())
             .children(floating_menu.map(|menu| menu.absolute().top(top.menu_gap()).left(top.buttons_end())))
-            .child(self.toasts(toast_left, toast_right, window, cx))
+            .child(self.toasts(toast_left, toast_right, toast_bottom, window, cx))
             .child(self.palette.clone())
     }
 }

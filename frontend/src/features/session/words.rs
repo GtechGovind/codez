@@ -43,7 +43,7 @@ pub fn time_limit(seconds: f64) -> String {
 }
 
 fn money(dollars: f64) -> String {
-    if dollars > 0.0 && dollars < 0.01 { "<$0.01".into() } else { format!("${dollars:.2}") }
+    crate::features::usage::state::dollars(dollars)
 }
 
 /// While the AI writes a command: `Writing a command, 2.1k characters`.

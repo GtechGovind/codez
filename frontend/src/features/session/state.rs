@@ -635,7 +635,9 @@ impl Failure {
             Self::NoKey
         } else if starts(&["HTTP 401", "HTTP 403"]) {
             Self::KeyRejected
-        } else if message.starts_with("The model ") && message.contains(" does not exist") {
+        } else if starts(&["HTTP 404"])
+            || message.starts_with("The model ") && message.contains(" does not exist")
+        {
             Self::NoSuchModel
         } else if starts(&["connection problem", "HTTP 5", "Web call failed"]) {
             Self::Unreachable

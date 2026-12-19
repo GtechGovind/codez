@@ -1,5 +1,6 @@
 //! The sidebar of the settings.
 
+use crate::theme::tokens::scaled;
 use gpui_kit::{
     AnyElement, Context, Div, FontWeight, Hsla, MouseButton, Stateful, component::input::Input, div,
     prelude::*, px, white,
@@ -60,7 +61,7 @@ impl SettingsView {
     /// For a narrow window: no list of pages, so that the sheet has room.
     pub(super) fn compact_nav(&self, top: WindowTop, cx: &Context<Self>) -> impl IntoElement {
         let search = div().flex_1().max_w(px(280.0)).child(self.search_field(cx));
-        let nav = div().flex().flex_none().items_center().justify_between();
+        let nav = div().flex().flex_none().items_center().justify_between().gap(px(12.0));
         nav.when(top == WindowTop::Buttons, |nav| nav.h(px(44.0)).pl(top.buttons_end() - px(8.0)))
             .child(div().flex().items_center().gap(px(8.0)).child(self.back(cx)).child(settings_title()))
             .child(search)
@@ -114,7 +115,7 @@ impl SettingsView {
             .flex_none()
             .items_center()
             .gap(px(9.0))
-            .h(px(32.0))
+            .h(scaled(32.0))
             .pl(px(8.0))
             .pr(px(10.0))
             .text_ui()
@@ -133,6 +134,8 @@ impl SettingsView {
     /// The small fact at the end of an item, or a red dot if the page needs the user.
     fn nav_detail(&self, page: Page, cx: &Context<Self>) -> Option<AnyElement> {
         let app = self.app.read(cx);
+        // With large text the page's name needs the room more.
+        let has_room = app.preferences.text_size <= 16.0;
         let fact = match page {
             Page::Providers => {
                 let dot = div().flex_none().size(px(7.0)).rounded_full().bg(colors(cx).stop_text);
@@ -143,7 +146,7 @@ impl SettingsView {
             Page::About => env!("CARGO_PKG_VERSION").into(),
             Page::Agent | Page::Models | Page::Shortcuts => return None,
         };
-        Some(quiet_text(fact, cx).into_any_element())
+        has_room.then(|| quiet_text(fact, cx).into_any_element())
     }
 }
 

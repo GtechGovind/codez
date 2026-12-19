@@ -141,7 +141,7 @@ impl OutputPane {
     }
 
     fn file_tools(&self, file: &WrittenFile, cx: &Context<Self>) -> Div {
-        let kind = if file.is_new { "New file" } else { "Changed file" };
+        let kind = if file.is_new { "Written in full" } else { "Changed file" };
         let text = &self.files.text;
         let note = match self.files.is_missing {
             true => kind.to_owned(),

@@ -1,5 +1,6 @@
 use gpui_kit::{
-    App, FontWeight, IntoElement, SharedString, TextRun, Window, canvas, font, point, prelude::*, px, size,
+    App, FontWeight, IntoElement, Pixels, SharedString, TextRun, Window, canvas, font, point, prelude::*, px,
+    size,
 };
 
 use crate::theme::{
@@ -15,16 +16,24 @@ pub struct Title {
     size: f32,
     weight: FontWeight,
     spacing: f32,
+    widest: Option<Pixels>,
 }
 
 pub fn title(text: impl Into<SharedString>, size: f32, weight: FontWeight, spacing: f32) -> Title {
-    Title { text: text.into(), size, weight, spacing }
+    Title { text: text.into(), size, weight, spacing, widest: None }
+}
+
+impl Title {
+    /// Makes the text smaller where it would be wider than this, such as large text in a narrow window.
+    pub fn fit(mut self, widest: Pixels) -> Self {
+        self.widest = Some(widest);
+        self
+    }
 }
 
 impl RenderOnce for Title {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let font_size = scaled(self.size).to_pixels(window.rem_size());
-        let spacing = font_size * self.spacing;
+        let mut font_size = scaled(self.size).to_pixels(window.rem_size());
         let color = colors(cx).ink;
         let mut font = font(FONT);
         font.weight = self.weight;
@@ -36,8 +45,15 @@ impl RenderOnce for Title {
             underline: None,
             strikethrough: None,
         };
-        let line = window.text_system().shape_line(self.text.clone(), font_size, &[run], None);
         let letters = self.text.chars().count() as f32;
+        let mut line =
+            window.text_system().shape_line(self.text.clone(), font_size, std::slice::from_ref(&run), None);
+        let width = line.width + font_size * self.spacing * letters;
+        if let Some(widest) = self.widest.filter(|widest| width > *widest && *widest > px(0.0)) {
+            font_size *= widest / width;
+            line = window.text_system().shape_line(self.text.clone(), font_size, &[run], None);
+        }
+        let spacing = font_size * self.spacing;
         let room = size((line.width + spacing * letters).max(px(0.0)), (font_size * 1.21).ceil());
         canvas(
             |_, _, _| {},

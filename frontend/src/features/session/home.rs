@@ -16,6 +16,7 @@ use super::{
     composer::Composer,
     controls::chevron,
 };
+use crate::workspace::{COMPACT_WIDTH, SIDEBAR_WIDTH};
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, FolderGroup, folder_name, group_by_folder},
@@ -429,13 +430,20 @@ fn card(
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let note = "Codez runs commands in this folder without asking. Esc stops it.";
+        // The page's width: the window, less the sidebar beside it and the margins.
+        let window_width = f32::from(window.viewport_size().width);
+        let has_sidebar = self.app.read(cx).preferences.sidebar_open && window_width >= COMPACT_WIDTH;
+        let sidebar = if has_sidebar { SIDEBAR_WIDTH + 16.0 } else { 0.0 };
+        let title_room = px((window_width - sidebar - 2.0 * 16.0 - 2.0 * 40.0).min(WIDTH));
         let column = div()
             .flex()
             .flex_col()
             .items_center()
             .w_full()
             .max_w(px(WIDTH))
-            .child(title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.02))
+            .child(
+                title("Let's build something.", text_size::DISPLAY, FontWeight::BOLD, -0.02).fit(title_room),
+            )
             .child(div().mt(px(24.0)).max_w_full().child(self.folder_tabs(window, cx)))
             .child(div().mt(px(28.0)).w_full().child(self.composer.clone()))
             .child(div().mt(px(28.0)).mb(px(24.0)).w_full().child(self.cards(cx)))

@@ -107,8 +107,8 @@ impl Backend {
         self.sessions.edit(id, |session| session.is_archived = is_archived)
     }
 
-    /// A new session with the same messages, folder and model, and ` (copy)` behind its title. Its usage
-    /// starts at zero.
+    /// A new session with the same messages, folder, model and last result, and `Copy of ` before its title.
+    /// Its usage starts at zero, so that no cost is counted twice.
     pub fn duplicate_session(&self, id: &str) -> Result<SessionInfo> {
         Ok(self.sessions.duplicate(id)?.info)
     }
@@ -179,6 +179,18 @@ impl Backend {
     pub fn send(&self, session_id: &str, prompt: impl Into<Prompt>) -> Result<UnboundedReceiver<Event>> {
         let prompt = prompt.into();
         ensure!(!prompt.is_empty(), "write a message first");
+        self.start(session_id, Some(prompt))
+    }
+
+    /// Runs the last task again after it failed or was stopped, without a new message: the AI goes on from the
+    /// transcript as it is, which ends with the user's message or with what was done for it.
+    pub fn retry(&self, session_id: &str) -> Result<UnboundedReceiver<Event>> {
+        let session = self.sessions.open(session_id)?;
+        ensure!(!session.transcript.messages().is_empty(), "write a message first");
+        self.start(session_id, None)
+    }
+
+    fn start(&self, session_id: &str, prompt: Option<Prompt>) -> Result<UnboundedReceiver<Event>> {
         let task = self.running.start(session_id)?;
 
         let mut session = self.sessions.open(session_id)?;
@@ -188,7 +200,12 @@ impl Backend {
         }
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
         let ai = AiClient::new(&settings, api_key)?.with_attachments(session.attachments_folder());
-        let message = user_message(&prompt, &session.info.folder, &session.attachments_folder(), &ai)?;
+        let message = match &prompt {
+            Some(prompt) => {
+                Some(user_message(prompt, &session.info.folder, &session.attachments_folder(), &ai)?)
+            }
+            None => None,
+        };
         let project = self.projects.get(&session.info.folder);
         let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
 
@@ -203,7 +220,9 @@ impl Backend {
             // Sending only fails when the app no longer listens. The task still completes.
             let on_event = |event| drop(sender.send(event));
             let (started, before) = (Instant::now(), session.info.usage.clone());
-            session.add_user_message(message);
+            if let Some(message) = message {
+                session.add_user_message(message);
+            }
             let mut task = task;
             loop {
                 session.info.last_task = None;

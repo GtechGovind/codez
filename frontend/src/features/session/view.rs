@@ -38,7 +38,10 @@ use crate::{
 };
 
 /// Of the composer. The messages are a little narrower.
-const COMPOSER_WIDTH: f32 = 710.0;
+/// The message box's text starts this far in from its edge, so the box is that much wider than the chat on each
+/// side, and the two texts line up at any width.
+const COMPOSER_INSET: f32 = 15.0;
+const COMPOSER_WIDTH: f32 = CHAT_WIDTH + 2.0 * COMPOSER_INSET;
 const CHAT_WIDTH: f32 = 680.0;
 /// At both sides of the page.
 const PADDING: f32 = 24.0;
@@ -141,8 +144,10 @@ impl SessionPage {
     }
 
     /// Whether the side panel shows the commands that start at this entry.
-    pub fn is_shown(&self, entry: usize) -> bool {
-        self.chat().is_some_and(|chat| chat.shown == Some(entry))
+    /// The command is the one in the side panel, while that is open.
+    pub fn is_shown(&self, entry: usize, cx: &App) -> bool {
+        self.app.read(cx).preferences.output_pane_open
+            && self.chat().is_some_and(|chat| chat.shown == Some(entry))
     }
 
     /// Shows these commands in the side panel, or the file that they wrote.
@@ -412,7 +417,7 @@ impl Render for SessionPage {
             .on_action(cx.listener(Self::scroll))
             .child(self.header(window, cx))
             .children(messages)
-            .child(div().flex().flex_none().justify_center().px(px(PADDING)).child(composer))
+            .child(div().flex().flex_none().justify_center().px(px(PADDING - COMPOSER_INSET)).child(composer))
             .children(self.find_bar(window, cx))
             .children(drop_zone(&self.composer, cx))
     }

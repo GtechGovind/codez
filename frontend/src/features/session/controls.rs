@@ -14,7 +14,7 @@ use crate::{
         TextStyles, colors, motion, radius,
         tokens::{self, high_shadow, scaled, text_size},
     },
-    ui::{self, IconName, icon, step_slider},
+    ui::{self, IconName, fixed_icon, icon, step_slider},
 };
 
 /// Between a menu and the edge of the window.
@@ -148,7 +148,8 @@ impl Composer {
         let tooltip = if is_working { "Stop (Esc)" } else { "Send (Enter)" };
         let stop = if is_working { 1.0 } else { 0.0 };
         let stop = motion::glide("stop", stop, motion::STANDARD, window, cx);
-        let arrow = icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
+        // The button keeps its size, so its sign does too, or it would sit off centre with large text.
+        let arrow = fixed_icon(IconName::ArrowUp, 17.0, on_ink.opacity(1.0 - stop))
             .with_transformation(Transformation::rotate(percentage(0.25 * stop)));
         let side = 9.0 * stop;
         let square = div()
@@ -169,6 +170,8 @@ impl Composer {
             .rounded_full()
             .bg(ink)
             .when(is_stopping, |button| button.opacity(0.45))
+            // Nothing to send yet.
+            .when(!is_working && self.draft(cx).is_empty(), |button| button.opacity(0.3))
             .cursor_pointer()
             // GPUI cannot scale a button, so a press changes its colour instead.
             .hover(move |button| button.bg(ink.opacity(0.88)))

@@ -217,8 +217,14 @@ impl Composer {
         }
         if is_here {
             self.zoomed = None;
-            if problem.is_some() {
-                self.problem = problem.map(Into::into);
+            // Several files dropped at once can each have a reason; all show, up to a few.
+            if let Some(problem) = problem {
+                self.problem = Some(match self.problem.take() {
+                    Some(earlier) if earlier.matches(". ").count() < 2 && earlier != problem => {
+                        format!("{earlier} {problem}").into()
+                    }
+                    _ => problem.into(),
+                });
             }
         }
         cx.notify();
@@ -400,9 +406,13 @@ impl Composer {
                         cx.notify();
                     });
                     let close = close.absolute().top(px(3.0)).right(px(3.0)).bg(colors.card).shadow_sm();
+                    let is_zoomed = self.zoomed.is_some();
                     picture_tile(("tile", index), picture.clone().into(), cx)
                         .cursor_pointer()
-                        .tooltip(ui::tooltip(format!("Picture, {}", item.label)))
+                        // Not over the large picture.
+                        .when(!is_zoomed, |tile| {
+                            tile.tooltip(ui::tooltip(format!("Picture, {}", item.label)))
+                        })
                         .on_click(zoom)
                         .child(close)
                         .into_any_element()
@@ -447,28 +457,32 @@ impl Composer {
         let model = self.app.read(cx).model();
         let has_pictures = self.items.iter().any(|item| item.kind == Kind::Picture);
         // The models in the list all see pictures. A local one may not.
-        if has_pictures && models::find(model).is_none() {
-            let text = format!("{model} may not see pictures. Its answer will say so if it cannot.");
-            return Some(div().text_caption().text_color(colors(cx).secondary).child(text));
-        }
+        let pictures = (has_pictures && models::find(model).is_none()).then(|| {
+            let text = format!(
+                "{} may not see pictures. Its answer will say so if it cannot.",
+                models::label(model)
+            );
+            div().text_caption().text_color(colors(cx).secondary).child(text)
+        });
         let tokens: u64 = self.items.iter().map(|item| item.tokens).sum();
-        if tokens < 1000 {
-            return None;
-        }
-        let window = models::find(model).map(|model| model.context_window);
-        let share = window.map_or(0.0, |window| tokens as f64 / window as f64);
-        let (text, color) = match share > WARN_SHARE {
-            true => (
-                format!(
-                    "Adds about {} tokens, {:.0}% of the context. Older messages may be dropped sooner.",
-                    tokens_text(tokens),
-                    share * 100.0
+        let size = (tokens >= 1000).then(|| {
+            let window = models::find(model).map(|model| model.context_window);
+            let share = window.map_or(0.0, |window| tokens as f64 / window as f64);
+            let (text, color) = match share > WARN_SHARE {
+                true => (
+                    format!(
+                        "Adds about {} tokens, {:.0}% of the context. Older messages may be dropped sooner.",
+                        tokens_text(tokens),
+                        share * 100.0
+                    ),
+                    colors(cx).stop_text,
                 ),
-                colors(cx).stop_text,
-            ),
-            false => (format!("Adds about {} tokens", tokens_text(tokens)), colors(cx).secondary),
-        };
-        Some(div().text_caption().text_color(color).child(text))
+                false => (format!("Adds about {} tokens", tokens_text(tokens)), colors(cx).secondary),
+            };
+            div().text_caption().text_color(color).child(text)
+        });
+        (pictures.is_some() || size.is_some())
+            .then(|| div().flex().flex_col().children(size).children(pictures))
     }
 
     /// The files that fit the `@` word, above the box.
@@ -551,8 +565,27 @@ impl Composer {
                 composer.close_zoom(window, cx);
             }
         });
-        let picture =
-            img(picture).max_w(size.width * 0.9).max_h(size.height * 0.9).object_fit(ObjectFit::Contain);
+        let picture = img(picture)
+            .max_w(size.width * 0.9)
+            .max_h(size.height * 0.9)
+            .rounded(px(12.0))
+            .object_fit(ObjectFit::Contain);
+        let close_button = div()
+            .id("close-zoom")
+            .absolute()
+            .top(px(16.0))
+            .right(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .size(px(32.0))
+            .rounded_full()
+            .bg(black().opacity(0.5))
+            .cursor_pointer()
+            .hover(|button| button.bg(black().opacity(0.7)))
+            .tooltip(ui::tooltip("Close (Esc)"))
+            .on_click(cx.listener(|composer, _, window, cx| composer.close_zoom(window, cx)))
+            .child(ui::fixed_icon(IconName::Close, 16.0, gpui_kit::white()));
         let scrim = div()
             .id("zoom")
             .track_focus(&self.zoom_focus)
@@ -567,7 +600,8 @@ impl Composer {
             .on_click(close)
             .on_action(escape)
             .on_key_down(enter)
-            .child(picture);
+            .child(picture)
+            .child(close_button);
         let place = anchored().position_mode(AnchoredPositionMode::Window).position(point(px(0.0), px(0.0)));
         Some(deferred(place.child(scrim)).with_priority(2))
     }

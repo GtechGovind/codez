@@ -229,7 +229,8 @@ impl SettingsView {
         };
         let address = self.app.read(cx).ollama_address.clone().unwrap_or_else(|| ollama::ADDRESS.into());
         let address = div().flex_none().text_code().text_color(colors.secondary).child(address);
-        let initial = div().font_weight(FontWeight::SEMIBOLD).child("O");
+        // OpenAI has the letter O already; a local server gets its sign.
+        let initial = ui::icon(IconName::Server, 15.0, colors.ink);
         let text = with_tile(initial, state::OLLAMA.title, detail, cx);
         let row = ui::row(text, address);
         self.highlight(state::OLLAMA, row).into_any_element()
@@ -268,7 +269,9 @@ impl SettingsView {
             .child(label("API key"))
             .child(key.when(form.error.is_some(), |key| key.border_color(colors.stop)))
             .children(form.error_line(cx))
-            .child(div().flex().justify_end().gap(px(8.0)).pt(px(8.0)).child(cancel).child(save));
+            .child(
+                div().flex().items_center().justify_end().gap(px(8.0)).pt(px(8.0)).child(cancel).child(save),
+            );
         div()
             .id("add-provider-sheet")
             .track_focus(&self.sheet_focus)

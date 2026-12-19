@@ -45,8 +45,9 @@ pub fn thinking_row(task: &RunningTask, now: Instant, cx: &App) -> Div {
     let row = div().flex().items_center().gap(px(6.0)).h(px(25.0)).text_body().text_color(secondary);
     if let Some(retry) = &task.retry {
         let seconds = retry.at.saturating_duration_since(now).as_secs_f64().ceil();
-        let reason = div().min_w_0().truncate().child(words::failure_reason(&retry.reason));
-        return row.child(reason).child(div().flex_none().child(format!("Trying again in {seconds} s")));
+        let reason = words::failure_reason(&retry.reason).trim_end_matches('.').to_owned();
+        let reason = div().min_w_0().truncate().child(reason);
+        return row.child(reason).child(div().flex_none().child(format!("· Trying again in {seconds} s")));
     }
     // It counts from the start of the task, because the AI also thinks between two commands.
     let text = match task.command_characters {

@@ -104,6 +104,11 @@ impl IconName {
     }
 }
 
+/// An icon that keeps its size whatever the text size, for one drawn in a box of fixed size.
+pub fn fixed_icon(name: IconName, size: f32, color: Hsla) -> Svg {
+    svg().flex_none().size(gpui_kit::px(size)).path(name.path()).text_color(color)
+}
+
 /// `size` is in the design's pixels, and grows with the text size setting like the text does.
 pub fn icon(name: IconName, size: f32, color: Hsla) -> Svg {
     svg().flex_none().size(crate::theme::tokens::scaled(size)).path(name.path()).text_color(color)

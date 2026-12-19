@@ -51,7 +51,7 @@ pub fn command_row(
     };
     let is_timed_out = matches!(command.result, Some(CommandResult::TimedOut { .. }));
     let look =
-        Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry), is_timed_out };
+        Look { glow, is_running: command.result.is_none(), is_shown: page.is_shown(entry, cx), is_timed_out };
     let parts = Parts { lead, title: line.title, hint: line.hint, failed, end };
     row(command_line(("command", entry), parts, look, window, cx).on_click(open))
 }
@@ -74,7 +74,7 @@ pub fn group_row(
     let Line { icon: name, title, hint, .. } = hints::group_line(&commands);
     let lead = icon(name, 14.0, colors(cx).secondary).into_any_element();
     let parts = Parts { lead, title, hint, failed: words::failed_count(&commands), end: None };
-    let look = Look { is_shown: page.is_shown(range.start), ..Look::default() };
+    let look = Look { is_shown: page.is_shown(range.start, cx), ..Look::default() };
     let id = ("commands", range.start);
     let open = cx.listener(move |page, _, _, cx| page.show_commands(range.clone(), None, cx));
     row(command_line(id, parts, look, window, cx).on_click(open))
@@ -164,7 +164,8 @@ fn command_line(
         .flex_none()
         .items_center()
         .justify_center()
-        .size(px(14.0))
+        // As large as its icon, which grows with the text.
+        .size(scaled(14.0))
         .child(div().opacity(1.0 - glow).child(parts.lead))
         .children(spinner);
     div()
@@ -172,7 +173,7 @@ fn command_line(
         .flex()
         .items_center()
         .gap(px(9.0))
-        .h(px(34.0))
+        .h(scaled(34.0))
         .mx(px(-12.0))
         // It takes the room of the text alone, so nothing moves when the background comes.
         .my(px(-4.5))

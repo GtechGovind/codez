@@ -400,9 +400,50 @@ impl AppState {
         }
     }
 
+    /// "Try again" after a failed or stopped task: the AI goes on from the transcript, with no new message.
+    pub fn retry(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone() else { return };
+        let Some(session) = self.open.get_mut(&id) else { return };
+        if session.is_working() {
+            return;
+        }
+        session.start(&Draft::default(), Instant::now());
+        cx.notify();
+        let started = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| backend.retry(&id)
+        });
+        cx.spawn(async move |app, cx| {
+            let mut events = match started.await {
+                Ok(events) => events,
+                Err(error) => {
+                    let _ = app.update(cx, |app, cx| {
+                        if let Some(session) = app.open.get_mut(&id) {
+                            session.undo_start();
+                        }
+                        app.toast(format!("{error:#}"), cx);
+                        cx.notify();
+                    });
+                    return;
+                }
+            };
+            while let Some(batch) = next_events(&mut events).await {
+                if app.update(cx, |app, cx| app.take_events(&id, batch, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
     fn start_task(&mut self, id: &str, draft: Draft, cx: &mut Context<Self>) {
         let Some(session) = self.open.get_mut(id) else { return };
         session.start(&draft, Instant::now());
+        // The sidebar shows the new title at once, like the header.
+        let title = session.info.title.clone();
+        if let Some(listed) = self.sessions.iter_mut().find(|listed| listed.id == id) {
+            listed.title = title;
+        }
         cx.notify();
 
         let started = self.bridge.run(cx, {
@@ -614,6 +655,12 @@ impl AppState {
             && let Some(provider) = provider
         {
             self.rejected.insert(provider.id);
+        }
+        // A task that worked shows that the provider takes the key again.
+        if matches!(event, Event::Done { .. })
+            && let Some(provider) = provider
+        {
+            self.rejected.remove(provider.id);
         }
         session.apply(event, Instant::now());
     }

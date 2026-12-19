@@ -29,7 +29,13 @@ impl SettingsView {
         if let Some(storage) = self.storage {
             place += &format!(" · {} · {}", count(storage.files, "file"), storage.size());
         }
-        let place = div().text_code().text_color(colors(cx).secondary).child(place);
+        let place = div()
+            .min_w_0()
+            .truncate()
+            .text_ellipsis_start()
+            .text_code()
+            .text_color(colors(cx).secondary)
+            .child(place);
         let show = cx.listener(|view, _, _, cx| {
             let home = view.app.read(cx).home();
             let sessions = home.join("sessions");

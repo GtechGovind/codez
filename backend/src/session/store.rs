@@ -239,10 +239,12 @@ impl Session {
     }
 
     fn fill_from(&mut self, original: &Session) -> Result<()> {
+        // In front, so that a long title that is cut still shows that it is the copy.
         if !original.info.title.is_empty() {
-            self.info.title = format!("{} (copy)", original.info.title);
+            self.info.title = format!("Copy of {}", original.info.title);
         }
         self.info.model = original.info.model.clone();
+        self.info.last_task = original.info.last_task.clone();
         self.transcript = original.transcript.copy_to(&self.folder);
         for file in fs::read_dir(original.folder.join("outputs"))? {
             let file = file?;

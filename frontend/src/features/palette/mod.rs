@@ -14,7 +14,7 @@ use gpui_kit::{
 
 use crate::{
     actions::UserAction,
-    app::{AppState, Overlay, folder_name},
+    app::{AppState, Overlay, Route, folder_name},
     platform::KEY_GAP,
     theme::{TextStyles, colors, motion, tokens},
     ui::{IconName, icon},
@@ -143,6 +143,7 @@ impl Palette {
             match item {
                 Item::Action(shortcut) => app.run(shortcut.action, cx),
                 Item::StartIn(folder) => app.new_session_in(Some(folder), cx),
+                Item::ShowUsage => app.show(Route::Usage, cx),
                 Item::OpenSession(session) => app.open_session(&session.id, cx),
             }
         });
@@ -272,6 +273,7 @@ fn describe(item: &Item) -> (IconName, SharedString, SharedString) {
         Item::StartIn(folder) => {
             (IconName::Folder, format!("Start a session in {}", folder.display()).into(), "".into())
         }
+        Item::ShowUsage => (IconName::Dollar, state::USAGE.into(), "".into()),
         Item::OpenSession(session) => {
             let title = if session.title.is_empty() { "Untitled" } else { &session.title };
             (IconName::Chat, title.to_owned().into(), folder_name(&session.folder).into())

@@ -128,7 +128,13 @@ impl Summary {
         self.input_tokens += usage.input_tokens;
         self.cached_tokens += usage.cached_tokens;
         self.output_tokens += usage.output_tokens;
-        self.without_price += usize::from(usage.cost_usd.is_none());
+        // A local model has no price because it is free, which the note above the table says already.
+        let is_local = |model: &str| crate::models::provider_of(model) == Some(crate::models::OLLAMA);
+        let is_free = match usage.by_model.is_empty() {
+            true => session.model.as_deref().is_some_and(is_local),
+            false => usage.by_model.keys().all(|model| is_local(model)),
+        };
+        self.without_price += usize::from(usage.cost_usd.is_none() && !is_free);
         self.commands += usage.commands;
         for (name, part) in &usage.by_model {
             self.add_model(without_level(name), part);

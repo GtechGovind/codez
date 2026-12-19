@@ -232,3 +232,21 @@ fn an_old_transcript_still_loads() {
     assert_eq!(old, Message::user("Hi"));
     assert_eq!(serde_json::to_string(&old).unwrap(), r#"{"role":"user","text":"Hi"}"#, "stays small");
 }
+
+// ---- Try again ----
+
+#[tokio::test]
+async fn try_again_goes_on_without_a_new_message() {
+    let replies = vec![anthropic("First.", &[]), anthropic("Again.", &[])];
+    let setup = Setup::new("retry", replies).await;
+    let id = setup.new_session();
+    all_events(setup.backend.send(&id, "Fix the build").unwrap()).await;
+
+    let events = all_events(setup.backend.retry(&id).unwrap()).await;
+    assert!(matches!(events.last(), Some(Event::Done { .. })));
+    let request = setup.last_request();
+    assert_eq!(request.matches("Fix the build").count(), 1, "the message is not sent twice");
+    assert!(!request.contains("Continue"));
+    let fresh = setup.new_session();
+    assert!(setup.backend.retry(&fresh).is_err(), "nothing to try again");
+}

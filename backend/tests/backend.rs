@@ -297,7 +297,8 @@ async fn a_copy_stands_alone() {
     let copy = setup.backend.duplicate_session(&id).unwrap();
     setup.backend.delete_session(&id).unwrap();
 
-    assert_eq!((copy.title.as_str(), copy.usage.turns, copy.last_task), ("Count (copy)", 0, None));
+    assert_eq!((copy.title.as_str(), copy.usage.turns), ("Copy of Count", 0));
+    assert!(matches!(copy.last_task, Some(TaskEnd::Done { .. })), "the copy shows how the task ended");
     assert_eq!(copy.model.as_deref(), Some(MODEL));
     setup.run(&copy.id, "Count on").await;
     let request = setup.ai.requests()[2].to_string();

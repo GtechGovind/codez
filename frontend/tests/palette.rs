@@ -48,7 +48,10 @@ fn palette_runs_the_selected_action() {
 
     palette.select_previous();
     palette.select_previous();
-    assert_eq!(selected_action(&palette), Some(UserAction::OpenSettings), "before the first is the last");
+    assert!(matches!(palette.selected_item(), Some(Item::ShowUsage)), "before the first is the last");
+    palette.select_previous();
+    assert_eq!(selected_action(&palette), Some(UserAction::OpenSettings));
+    palette.select_next();
     palette.select_next();
     assert_eq!(selected_action(&palette), Some(UserAction::NewSession));
 }
