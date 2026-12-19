@@ -20,7 +20,7 @@ async fn send(ai: &FakeAi, model: &str, messages: &[Message], log: &EventLog) ->
 }
 
 fn hello() -> Vec<Message> {
-    vec![Message::User { text: "hello".into() }]
+    vec![Message::user("hello")]
 }
 
 #[tokio::test]

@@ -103,11 +103,11 @@ impl Transcript {
     /// Tells the AI something, at the end of the last message if possible.
     pub fn add_note(&mut self, note: &str) {
         match self.messages.last_mut() {
-            Some(Message::User { text } | Message::Output { text, .. }) => {
+            Some(Message::User { text, .. } | Message::Output { text, .. }) => {
                 text.push('\n');
                 text.push_str(note);
             }
-            _ => self.push(Message::User { text: note.into() }),
+            _ => self.push(Message::user(note)),
         }
     }
 

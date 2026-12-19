@@ -13,6 +13,7 @@ use std::{
 use codez_backend::{
     Backend,
     agent::run_task,
+    domain::Message,
     llm::AiClient,
     project::{Project, Refreshed, map::map, search::search},
     session::SessionStore,
@@ -322,9 +323,11 @@ async fn the_map_is_frozen_for_a_session() {
         SessionStore::new(setup.home.path().join("sessions")).create(setup.folder.path()).unwrap();
     let stop = CancellationToken::new();
 
-    run_task(&client, &tools, &mut session, "first", &stop, &|_| {}).await.unwrap();
+    session.add_user_message(Message::user("first"));
+    run_task(&client, &tools, &mut session, &Vec::new, &stop, &|_| {}).await.unwrap();
     write(setup.folder.path(), "src/new.rs", "pub fn brand_new() {}\n");
-    run_task(&client, &tools, &mut session, "second", &stop, &|_| {}).await.unwrap();
+    session.add_user_message(Message::user("second"));
+    run_task(&client, &tools, &mut session, &Vec::new, &stop, &|_| {}).await.unwrap();
 
     let requests = ai.requests();
     let system = |at: usize| requests[at]["system"].to_string();

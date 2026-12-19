@@ -44,8 +44,9 @@ impl Setup {
         let index = Arc::new(Project::new(self.project.path()));
         let tools = Tools::new(self.project.path(), &settings, index, Default::default())?;
         let (stop, log) = (CancellationToken::new(), &self.log);
+        self.session.add_user_message(Message::user(text));
         let answer =
-            run_task(&client, &tools, &mut self.session, text, &stop, &|event| log.add(event)).await?;
+            run_task(&client, &tools, &mut self.session, &Vec::new, &stop, &|event| log.add(event)).await?;
         Ok(answer.expect("the task was not stopped"))
     }
 }
@@ -242,7 +243,8 @@ async fn a_stop_ends_reads_that_run_together() {
         }
         log.add(event);
     };
-    let answer = run_task(&client, &tools, &mut setup.session, "Go", &stop, &on_event).await.unwrap();
+    setup.session.add_user_message(Message::user("Go"));
+    let answer = run_task(&client, &tools, &mut setup.session, &Vec::new, &stop, &on_event).await.unwrap();
 
     assert_eq!(answer, None);
     let outputs: Vec<String> = setup.session.transcript.messages()[2..]

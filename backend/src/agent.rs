@@ -28,24 +28,28 @@ const NOT_RUN: &str = "[stopped by the user before this command ran]";
 const CUT_OFF: &str = "[codez] Your reply was cut off by the length limit while you wrote this call, so it \
     did not run. Write it again shorter, for example a long file in several smaller steps.";
 
-/// Works on one user message until the AI replies without a tool call. Returns that final answer, or
-/// `None` if the task was stopped.
+/// Messages that the user sent while the task runs, with their ids. Each call takes them away.
+pub type Waiting<'a> = dyn Fn() -> Vec<(u64, Message)> + Send + Sync + 'a;
+
+/// Works on the user's last message until the AI replies without a tool call. Returns that final answer, or
+/// `None` if the task was stopped. Messages from `waiting` are added at each step, so the AI reads them
+/// before it goes on; one that came with the final answer makes the task go on.
 ///
-/// The caller saves the session after it, whatever the result is.
+/// The caller adds the user's message first, and saves the session after it, whatever the result is.
 pub async fn run_task(
     ai: &AiClient,
     tools: &Tools,
     session: &mut Session,
-    text: &str,
+    waiting: &Waiting<'_>,
     stop: &CancellationToken,
     on_event: &(dyn Fn(Event) + Send + Sync),
 ) -> Result<Option<String>> {
     let prompt = prompt(session, tools).await;
     let specs = tools.specs();
-    session.add_user_message(text);
 
     loop {
         let turn_started = Instant::now();
+        take_in(session, waiting, on_event);
 
         // 1. Save. This also takes in an edit of the transcript file.
         session.save()?;
@@ -75,6 +79,9 @@ pub async fn run_task(
 
         // 4. No tools and a complete reply: this is the final answer.
         if reply.message.tool_calls.is_empty() && !reply.cut_off {
+            if take_in(session, waiting, on_event) {
+                continue;
+            }
             return Ok(Some(reply.message.text));
         }
         if reply.cut_off {
@@ -85,6 +92,20 @@ pub async fn run_task(
             return Ok(None);
         }
     }
+}
+
+/// Adds the messages that wait to the transcript. True if there were any.
+fn take_in(session: &mut Session, waiting: &Waiting<'_>, on_event: &(dyn Fn(Event) + Send + Sync)) -> bool {
+    let messages = waiting();
+    if messages.is_empty() {
+        return false;
+    }
+    let ids = messages.iter().map(|(id, _)| *id).collect();
+    for (_, message) in messages {
+        session.add_user_message(message);
+    }
+    on_event(Event::MessagesRead { ids });
+    true
 }
 
 /// Runs the tool calls and adds their outputs to the transcript, in the order of the calls.

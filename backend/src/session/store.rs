@@ -12,9 +12,12 @@ use anyhow::{Context, Result, ensure};
 
 use super::{Transcript, search::Search};
 use crate::{
-    domain::{Message, SearchHit, SessionInfo, Usage, title_of},
+    domain::{Attached, Message, SearchHit, SessionInfo, Usage, title_of},
     files::{read_json, write_json},
 };
+
+/// The folder in a session's folder for the pictures and PDFs that the user sent.
+const ATTACHMENTS: &str = "attachments";
 
 /// The folder that holds all sessions.
 ///
@@ -159,6 +162,10 @@ impl SessionStore {
         Ok(self.folder_of(id)?.join("outputs"))
     }
 
+    pub fn attachments_folder(&self, id: &str) -> Result<PathBuf> {
+        Ok(self.folder_of(id)?.join(ATTACHMENTS))
+    }
+
     /// An id is part of a path. Without a check, `..` would lead out of the sessions folder.
     fn folder_of(&self, id: &str) -> Result<PathBuf> {
         let is_name = |sign: char| sign.is_ascii_alphanumeric() || sign == '-' || sign == '_';
@@ -182,11 +189,20 @@ impl SessionStore {
 }
 
 impl Session {
-    pub fn add_user_message(&mut self, text: &str) {
-        if self.info.title.is_empty() {
-            self.info.title = title_of(text);
+    /// A message from the user. A message with only attachments is named after the first one.
+    pub fn add_user_message(&mut self, message: Message) {
+        if self.info.title.is_empty()
+            && let Message::User { text, attached } = &message
+        {
+            let named = if text.trim().is_empty() { attached.first().map(Attached::label) } else { None };
+            self.info.title = title_of(named.as_deref().unwrap_or(text));
         }
-        self.transcript.push(Message::User { text: text.into() });
+        self.transcript.push(message);
+    }
+
+    /// Where the pictures and PDFs of the user's messages are.
+    pub fn attachments_folder(&self) -> PathBuf {
+        self.folder.join(ATTACHMENTS)
     }
 
     /// Writes everything to disk. If the transcript file was edited, the edit is taken in first. What the
@@ -231,6 +247,13 @@ impl Session {
         for file in fs::read_dir(original.folder.join("outputs"))? {
             let file = file?;
             fs::copy(file.path(), self.folder.join("outputs").join(file.file_name()))?;
+        }
+        if let Ok(files) = fs::read_dir(original.attachments_folder()) {
+            fs::create_dir_all(self.attachments_folder())?;
+            for file in files {
+                let file = file?;
+                fs::copy(file.path(), self.attachments_folder().join(file.file_name()))?;
+            }
         }
         self.save()
     }

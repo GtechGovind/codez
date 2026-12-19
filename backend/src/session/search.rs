@@ -21,7 +21,7 @@ impl Search {
     /// The words around the first match in what the user and the AI wrote.
     pub fn in_messages(&self, messages: &[Message]) -> Option<String> {
         messages.iter().find_map(|message| match message {
-            Message::User { text } => self.snippet(without_notes(text)),
+            Message::User { text, .. } => self.snippet(without_notes(text)),
             Message::Assistant(reply) => {
                 let command = |call: &ToolCall| self.snippet(call.input["command"].as_str()?);
                 self.snippet(&reply.text).or_else(|| reply.tool_calls.iter().find_map(command))

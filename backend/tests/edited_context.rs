@@ -41,7 +41,10 @@ impl Setup {
         let client = AiClient::new(&settings, Some("test-key".into())).unwrap();
         let index = Arc::new(Project::new(self.home.path()));
         let tools = Tools::new(self.home.path(), &settings, index, Default::default()).unwrap();
-        run_task(&client, &tools, &mut self.session, text, &CancellationToken::new(), &|_| {}).await.unwrap();
+        self.session.add_user_message(Message::user(text));
+        run_task(&client, &tools, &mut self.session, &Vec::new, &CancellationToken::new(), &|_| {})
+            .await
+            .unwrap();
         self.session.save().unwrap();
         ai
     }
@@ -79,7 +82,7 @@ async fn an_edit_made_while_closed_is_used() {
 
     let session = setup.store.open(&setup.session.info.id).unwrap();
     assert!(session.transcript.is_on_trial());
-    assert_eq!(session.transcript.messages()[0], Message::User { text: "short".into() });
+    assert_eq!(session.transcript.messages()[0], Message::user("short"));
 }
 
 #[tokio::test]
@@ -155,7 +158,7 @@ async fn an_edit_with_a_byte_order_mark_is_used() {
     fs::write(setup.file(), format!("\u{feff}{edited}")).unwrap();
 
     let session = setup.store.open(&setup.session.info.id).unwrap();
-    assert_eq!(session.transcript.messages()[0], Message::User { text: "short".into() });
+    assert_eq!(session.transcript.messages()[0], Message::user("short"));
 }
 
 #[tokio::test]
@@ -178,5 +181,5 @@ async fn an_edit_after_a_refused_one_is_taken_in() {
     let edited = fs::read_to_string(setup.file()).unwrap().replace(LONG, "short");
     fs::write(setup.file(), edited).unwrap();
     setup.session.save().unwrap();
-    assert_eq!(setup.session.transcript.messages()[0], Message::User { text: "short".into() });
+    assert_eq!(setup.session.transcript.messages()[0], Message::user("short"));
 }

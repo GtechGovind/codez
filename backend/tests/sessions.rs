@@ -19,7 +19,7 @@ fn new_store() -> (TempDir, SessionStore) {
 fn a_saved_session_opens_unchanged() {
     let (home, store) = new_store();
     let mut session = store.create(home.path()).unwrap();
-    session.add_user_message("Fix the bug\nin main.rs");
+    session.add_user_message(Message::user("Fix the bug\nin main.rs"));
     session.transcript.push(Message::Output { call_id: "1".into(), text: "ok".into() });
     session.info.usage.add_turn(
         "some-model",
@@ -49,7 +49,7 @@ fn lists_the_last_used_session_first() {
     let mut second = store.create(home.path()).unwrap();
     for (session, text) in [(&mut second, "Second"), (&mut first, "First\nmore text")] {
         std::thread::sleep(Duration::from_millis(5));
-        session.add_user_message(text);
+        session.add_user_message(Message::user(text));
         session.save().unwrap();
     }
     let titles: Vec<String> = store.list().unwrap().into_iter().map(|session| session.title).collect();
@@ -78,7 +78,7 @@ fn opening_an_unknown_session_fails() {
 fn a_session_of_an_older_version_opens() {
     let (home, store) = new_store();
     let mut session = store.create(home.path()).unwrap();
-    session.add_user_message("Hi");
+    session.add_user_message(Message::user("Hi"));
     let reply = AssistantMessage { model: "gpt-6-sol".into(), text: "Hello.".into(), ..Default::default() };
     session.transcript.push(Message::Assistant(reply));
     session.save().unwrap();

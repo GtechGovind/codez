@@ -38,7 +38,7 @@ async fn main() -> Result<()> {
         if text.trim().is_empty() {
             continue;
         }
-        match backend.send(&session.id, &text) {
+        match backend.send(&session.id, text.as_str()) {
             Ok(events) => show(&backend, &session.id, events).await?,
             Err(error) => println!("{error:#}"),
         }
@@ -59,7 +59,7 @@ async fn show(backend: &Backend, session_id: &str, mut events: UnboundedReceiver
             None => return Ok(()),
             Some(Event::Text { text }) => print!("{text}"),
             Some(Event::Retrying { reason, wait_s }) => println!("\n[trying again in {wait_s}s: {reason}]"),
-            Some(Event::WritingCommand { .. } | Event::ToolOutput { .. }) => {}
+            Some(Event::WritingCommand { .. } | Event::ToolOutput { .. } | Event::MessagesRead { .. }) => {}
             Some(Event::ToolStarted { call }) => {
                 println!("\n$ {}", call.input["command"].as_str().unwrap_or("?"));
             }

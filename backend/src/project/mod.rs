@@ -37,7 +37,7 @@ const MAX_FILE_BYTES: u64 = 1_000_000;
 /// More files than this are not indexed, so that a folder such as the home folder stays usable.
 const MAX_FILES: usize = 50_000;
 /// Folders that are never code, also without a `.gitignore`.
-const SKIPPED_FOLDERS: &[&str] = &[".git", STORE, "node_modules", "__pycache__", ".venv", "venv"];
+pub(crate) const SKIPPED_FOLDERS: &[&str] = &[".git", STORE, "node_modules", "__pycache__", ".venv", "venv"];
 /// A file changed less than this long ago may change again within the same time stamp, so it is read again
 /// at the next refresh, the way git does.
 const RACY: Duration = Duration::from_secs(2);
