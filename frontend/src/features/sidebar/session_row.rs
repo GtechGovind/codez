@@ -18,6 +18,8 @@ use crate::{
 /// The dot is below the middle of the tile of the folder, and the title below the name.
 pub(super) const DOT_LEFT: f32 = 14.0;
 pub(super) const DOT_GAP: f32 = 15.0;
+/// A subchat's title is in a bit from its parent's.
+const SUBCHAT_INDENT: f32 = 12.0;
 
 /// `None` is a small grey dot: nothing runs.
 pub fn dot_color(status: Status, colors: &Colors) -> Option<Hsla> {
@@ -102,7 +104,14 @@ impl Sidebar {
             }))
             .on_mouse_down(MouseButton::Right, move |event, _, cx| open_menu(event.position, cx))
             .child(dot)
-            .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .when(session.parent.is_some(), |title| title.pl(px(SUBCHAT_INDENT)))
+                    .child(title.to_owned()),
+            )
             .children(pin)
             .child(row_end(time, menu_button.size(px(22.0))));
         // A new session arrives with a short blue tint.

@@ -22,17 +22,19 @@ use crate::{
     llm::{AiClient, check_model, provider_of},
     project::Projects,
     session::{Session, SessionStore, to_markdown},
-    tools::{Tools, background::Background, output::read_full},
+    tools::{Tools, background::Background, output::read_full, team::Team},
 };
 
+/// Cheap to clone: the clones share everything.
+#[derive(Clone)]
 pub struct Backend {
     settings_file: PathBuf,
     sessions: SessionStore,
-    projects: Projects,
+    projects: Arc<Projects>,
     keys: Keys,
     running: RunningTasks,
     /// The background processes of each session. Dropping them, when the app quits, stops them.
-    background: Mutex<HashMap<String, Arc<Background>>>,
+    background: Arc<Mutex<HashMap<String, Arc<Background>>>>,
 }
 
 impl Backend {
@@ -41,10 +43,10 @@ impl Backend {
         Self {
             settings_file: home.join("settings.json"),
             sessions: SessionStore::new(home.join("sessions")),
-            projects: Projects::default(),
+            projects: Arc::default(),
             keys,
             running: RunningTasks::default(),
-            background: Mutex::default(),
+            background: Arc::default(),
         }
     }
 
@@ -104,14 +106,41 @@ impl Backend {
         Ok(self.sessions.duplicate(id)?.info)
     }
 
-    /// Deletes the files of a session for good. Refused while a task runs.
+    /// Deletes the files of a session and of its subchats for good. Refused while a task of one of them runs.
     pub fn delete_session(&self, id: &str) -> Result<()> {
+        let subchats = self.subchats_of(id)?;
+        let ids: Vec<&str> = subchats.iter().map(|info| info.id.as_str()).chain([id]).collect();
         // Held until the files are gone, so that no task can start meanwhile.
-        let _task = self.running.start(id).context("stop the task first")?;
-        if let Some(background) = self.lock_background().remove(id) {
-            background.stop_all();
+        let _tasks = ids.iter().map(|id| self.running.start(id)).collect::<Result<Vec<_>>>();
+        let _tasks = _tasks.context("stop the task first")?;
+        for id in &ids {
+            if let Some(background) = self.lock_background().remove(*id) {
+                background.stop_all();
+            }
         }
-        self.sessions.delete(id)
+        ids.iter().try_for_each(|id| self.sessions.delete(id))
+    }
+
+    /// The sessions that the agent of this session started as its subchats, the last used first.
+    pub fn subchats_of(&self, id: &str) -> Result<Vec<SessionInfo>> {
+        let sessions = self.sessions.list()?;
+        Ok(sessions.into_iter().filter(|info| info.parent.as_deref() == Some(id)).collect())
+    }
+
+    /// A subchat of `parent`, named `name`.
+    pub(crate) fn create_subchat(
+        &self,
+        parent: &str,
+        folder: &Path,
+        name: &str,
+        model: &str,
+    ) -> Result<SessionInfo> {
+        let mut session = self.sessions.create(folder)?;
+        session.info.parent = Some(parent.into());
+        session.info.title = name.into();
+        session.info.model = Some(model.into());
+        session.save()?;
+        Ok(session.info)
     }
 
     /// The sessions whose title or messages have this text, the last used first. Searches what the user
@@ -151,10 +180,16 @@ impl Backend {
         let api_key = self.keys.get(provider_of(&settings.model)?)?;
         let ai = AiClient::new(&settings, api_key)?;
         let project = self.projects.get(&session.info.folder);
-        let tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
+        let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
         let text = text.trim().to_owned();
 
         let (sender, receiver) = unbounded_channel();
+        // Only the parent manages subchats.
+        if session.info.parent.is_none() {
+            let stop = task.stop.child_token();
+            let team = Team::new(self.clone(), &session.info, &settings.model, sender.clone(), stop);
+            tools = tools.with_team(team);
+        }
         tokio::spawn(async move {
             // Sending only fails when the app no longer listens. The task still completes.
             let on_event = |event| drop(sender.send(event));

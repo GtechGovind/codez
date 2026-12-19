@@ -20,7 +20,7 @@ network, no AI library.
 
 ```
 Session
-├─ SessionInfo     id, folder, title, model, marks (pinned, archived), dates, last TaskEnd, Usage
+├─ SessionInfo     id, folder, title, model, marks (pinned, archived), parent (of a subchat), dates, last TaskEnd, Usage
 └─ Transcript
    └─ Message      User | Assistant (text + ToolCalls) | Output
 ```

@@ -23,6 +23,9 @@ pub struct SessionInfo {
     pub is_pinned: bool,
     #[serde(default)]
     pub is_archived: bool,
+    /// The session whose agent started this one as a subchat. `None` for a session of the user.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     pub created_at: u64,
     pub updated_at: u64,
     pub usage: Usage,

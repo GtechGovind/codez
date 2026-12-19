@@ -229,6 +229,8 @@ impl SessionState {
                 self.end(Ending::Stopped { seconds });
             }
             Event::Failed { message } => self.end(Ending::Failed { message }),
+            // The app gives these to the subchat itself.
+            Event::SubchatStarted { .. } | Event::Subchat { .. } => {}
         }
     }
 

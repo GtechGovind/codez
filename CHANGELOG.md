@@ -12,6 +12,10 @@ and versions follow [Semantic Versioning](https://semver.org).
 - The agent can start a server or a watcher in the background and keep working beside it. It reads the
   output or stops it with the new `process` tool. The side panel lists them with their output and a Stop
   button, and they all stop when you press Stop, delete the session or quit.
+- Subchats: the agent can split a task over up to 6 helper agents that work at the same time in the same
+  folder, each with its own prompt. It starts, messages, waits for, lists and stops them with the new `agent`
+  tool, and gives each file to one agent only. Subchats are listed under their session, and you can open any of
+  them to watch it work.
 
 ### Changed
 

@@ -8,6 +8,7 @@ pub mod output;
 pub mod read_only;
 pub mod remember;
 pub mod search;
+pub mod team;
 
 use std::{path::Path, sync::Arc, time::Instant};
 
@@ -20,6 +21,7 @@ use crate::{
 };
 use background::Background;
 use bash::{Bash, Control};
+use team::Team;
 
 /// How a tool is described to the AI.
 pub struct ToolSpec {
@@ -34,6 +36,8 @@ pub struct Tools {
     project: Arc<Project>,
     background: Arc<Background>,
     output_limit: usize,
+    /// The subchats this agent manages. `None` in a subchat: only the parent manages.
+    team: Option<Team>,
 }
 
 impl Tools {
@@ -45,7 +49,7 @@ impl Tools {
         background: Arc<Background>,
     ) -> Result<Self> {
         let bash = Bash::new(folder, settings, background.clone())?;
-        Ok(Self { bash, project, background, output_limit: settings.output_limit })
+        Ok(Self { bash, project, background, output_limit: settings.output_limit, team: None })
     }
 
     /// The index of the project folder.
@@ -53,8 +57,19 @@ impl Tools {
         &self.project
     }
 
-    pub fn specs() -> Vec<ToolSpec> {
-        vec![bash::spec(), search::spec(), remember::spec(), background::spec()]
+    /// Gives the agent the `agent` tool, to start and manage subchats.
+    pub fn with_team(self, team: Team) -> Self {
+        Self { team: Some(team), ..self }
+    }
+
+    pub fn has_team(&self) -> bool {
+        self.team.is_some()
+    }
+
+    pub fn specs(&self) -> Vec<ToolSpec> {
+        let mut specs = vec![bash::spec(), search::spec(), remember::spec(), background::spec()];
+        specs.extend(self.team.is_some().then(team::spec));
+        specs
     }
 
     /// Whether a call only reads, so that it can run at the same time as others that only read.
@@ -73,6 +88,7 @@ impl Tools {
             "search" => search::call(&self.project, &call.input).await,
             "remember" => remember::call(&self.project, &call.input).await,
             "process" => background::call(&self.background, &call.input, self.output_limit),
+            "agent" if let Some(team) = &self.team => team.call(&call.input).await,
             other => {
                 return format!("There is no tool named {other:?}. Use bash, search, remember or process.");
             }
