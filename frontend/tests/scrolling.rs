@@ -28,7 +28,7 @@ fn save_long_session(home: &TempDir) -> String {
     let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
     for turn in 0..TURNS {
         let paragraphs = if turn % 2 == 0 { 3 } else { 80 };
-        session.transcript.push(Message::User { text: format!("Question {turn}") });
+        session.transcript.push(Message::user(format!("Question {turn}")));
         session.transcript.push(Message::Assistant(AssistantMessage {
             text: "One paragraph of a reply, about as long as a real one is.\n\n".repeat(paragraphs),
             ..AssistantMessage::default()
@@ -90,7 +90,7 @@ fn a_picture_gets_its_room_once_it_is_loaded(cx: &mut TestAppContext) {
     let home = tempdir().unwrap();
     let folder = tempdir().unwrap();
     let mut session = SessionStore::new(home.path().join("sessions")).create(folder.path()).unwrap();
-    session.transcript.push(Message::User { text: "Show me the plan".into() });
+    session.transcript.push(Message::User { text: "Show me the plan".into(), attached: Vec::new() });
     let text = "The plan:\n\n![Plan](docs/my%20plan.svg)".into();
     session.transcript.push(Message::Assistant(AssistantMessage { text, ..AssistantMessage::default() }));
     session.save().unwrap();

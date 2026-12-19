@@ -30,13 +30,13 @@ fn opened(messages: Vec<Message>) -> SessionState {
         updated_at: 0,
         usage: Usage::default(),
     };
-    SessionState::new(SessionDetails { info, messages })
+    SessionState::new(SessionDetails { info, messages }, Default::default())
 }
 
 /// A new session where the user just sent a message.
 fn started(now: Instant) -> SessionState {
     let mut session = opened(Vec::new());
-    session.start("Add retry to the client", now);
+    session.start(&"Add retry to the client".into(), now);
     session
 }
 
@@ -131,7 +131,7 @@ fn done_line_shows_the_summary() {
     let now = Instant::now();
     let mut session = opened(Vec::new());
     session.info.usage.cost_usd = Some(0.10);
-    session.start("Go", now);
+    session.start(&"Go".into(), now);
     apply(&mut session, run("a", "ls", "[exit 0, 0.1s]"), now);
     apply(&mut session, run("b", "ls", "[exit 0, 0.1s]"), now);
     apply(&mut session, [usage(1, 0.30), text("All good."), usage(2, 0.44)], now);
@@ -165,7 +165,7 @@ fn an_error_offers_a_way_out() {
     assert_eq!(words::failure_reason(message), "Error 401: invalid x-api-key.");
 
     // "Try again" sends this message.
-    session.start(words::CONTINUE, now);
+    session.start(&words::CONTINUE.into(), now);
     assert!(session.is_working());
     assert_eq!(session.entries[2], Entry::User("Continue".into()));
 }
@@ -187,7 +187,7 @@ fn chips_come_after_a_finished_task() {
     apply(&mut session, [text("There is one folder."), done()], now);
     assert_eq!(session.follow_ups().len(), 3);
 
-    session.start("Go on", now);
+    session.start(&"Go on".into(), now);
     assert!(session.follow_ups().is_empty(), "gone once something was sent");
     apply(&mut session, [Event::Stopped], now);
     assert!(session.follow_ups().is_empty(), "no chips after a stopped task");
@@ -228,7 +228,7 @@ fn chips_fit_what_happened() {
 
 #[test]
 fn arrows_bring_back_sent_messages() {
-    let user = |text: &str| Message::User { text: text.into() };
+    let user = |text: &str| Message::User { text: text.into(), attached: Vec::new() };
     let session = opened(vec![user("first"), user("second")]);
     let up = |shown, text| recall(&session, shown, text, Arrow::Up);
     let down = |shown, text| recall(&session, shown, text, Arrow::Down);
@@ -269,12 +269,12 @@ fn a_saved_transcript_opens_without_the_notes_for_the_ai() {
         Message::Assistant(AssistantMessage { text: text.into(), tool_calls, ..AssistantMessage::default() })
     };
     let session = opened(vec![
-        Message::User { text: "Run the tests".into() },
+        Message::User { text: "Run the tests".into(), attached: Vec::new() },
         reply("", vec![call("a", "cargo test"), call("b", "ls")]),
         Message::Output { call_id: "a".into(), text: "1 failed\n[exit 1, 0.3s]".into() },
         Message::Output { call_id: "b".into(), text: format!("[stopped before it finished]\n{status}") },
         reply("One test fails.", Vec::new()),
-        Message::User { text: status.into() },
+        Message::User { text: status.into(), attached: Vec::new() },
     ]);
 
     assert_eq!(session.entries.len(), 4, "a message with only a note is hidden");
@@ -377,12 +377,12 @@ fn a_quiet_reply_shows_that_we_wait() {
 fn reopened(messages: Vec<Message>, last_task: TaskEnd) -> SessionState {
     let mut info = opened(Vec::new()).info;
     info.last_task = Some(last_task);
-    SessionState::new(SessionDetails { info, messages })
+    SessionState::new(SessionDetails { info, messages }, Default::default())
 }
 
 #[test]
 fn a_reopened_session_shows_how_it_ended() {
-    let user = Message::User { text: "Do it".into() };
+    let user = Message::User { text: "Do it".into(), attached: Vec::new() };
     let reply = Message::Assistant(AssistantMessage {
         text: "It works now. ".repeat(20),
         ..AssistantMessage::default()

@@ -1,6 +1,6 @@
 //! Between GPUI and the backend, which is a tokio library. Nothing else in the window knows tokio.
 
-use std::sync::Arc;
+use std::{future::Future, sync::Arc};
 
 use codez_backend::{Backend, domain::Event};
 use gpui_kit::{App, Task};
@@ -33,6 +33,19 @@ impl Bridge {
             let _tokio = bridge.tokio.enter();
             work(&bridge.backend)
         })
+    }
+}
+
+impl Bridge {
+    /// Runs async `work` on tokio, such as a download.
+    pub fn run_async<T, F>(&self, cx: &App, work: impl FnOnce(Arc<Backend>) -> F) -> Task<Option<T>>
+    where
+        T: Send + 'static,
+        F: Future<Output = T> + Send + 'static,
+    {
+        let running = self.tokio.spawn(work(self.backend.clone()));
+        // `None` if the work panicked.
+        cx.background_executor().spawn(async move { running.await.ok() })
     }
 }
 

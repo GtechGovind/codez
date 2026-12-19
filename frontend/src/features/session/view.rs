@@ -16,6 +16,7 @@ use gpui_kit::{
 };
 
 use super::{
+    attach_box::drop_zone,
     chat::Chat,
     command_rows::{command_row, group_row, last_glow},
     composer::Composer,
@@ -24,6 +25,7 @@ use super::{
     message::{reply, user_bubble},
     state::{Ending, Entry, Row},
     thinking::thinking_row,
+    tiles::sent_row,
 };
 use crate::{
     actions::{ScrollChat, UserAction},
@@ -348,6 +350,13 @@ impl SessionPage {
                 let moves = !matches!(shown, Entry::Reply(_) | Entry::Ending(Ending::Done { .. }));
                 let content = match shown {
                     Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
+                    Entry::Attached(shown) => {
+                        let app = self.app.clone();
+                        let on_file = move |path: String, cx: &mut App| {
+                            app.update(cx, |app, cx| app.show_file(path, cx))
+                        };
+                        sent_row(entry, &shown, on_file, cx).into_any_element()
+                    }
                     Entry::Reply(source) => {
                         let folder = session.info.folder.clone();
                         reply(&chat.text(index)?, &source, folder, cx).into_any_element()
@@ -395,5 +404,6 @@ impl Render for SessionPage {
             .children(messages)
             .child(div().flex().flex_none().justify_center().px(px(PADDING)).child(composer))
             .children(self.find_bar(window, cx))
+            .children(drop_zone(&self.composer, cx))
     }
 }

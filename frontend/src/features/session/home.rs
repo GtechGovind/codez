@@ -11,7 +11,7 @@ use gpui_kit::{
     px, relative, white,
 };
 
-use super::{composer::Composer, controls::chevron};
+use super::{attach_box::drop_zone, composer::Composer, controls::chevron};
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, FolderGroup, folder_name, group_by_folder},
@@ -440,9 +440,11 @@ impl Render for Home {
             .flex_col()
             .items_center()
             .justify_center()
+            .relative()
             .size_full()
             .px(px(40.0))
             .on_action(cx.listener(Self::on_shortcut))
             .child(column)
+            .children(drop_zone(&self.composer, cx))
     }
 }

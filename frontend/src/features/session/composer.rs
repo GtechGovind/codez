@@ -1,16 +1,20 @@
 //! Where the user writes: the text field, what to send next, and the bar with the controls.
 
-use std::collections::HashMap;
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use gpui_kit::{
-    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Focusable, Pixels, SharedString, Window,
-    component::input::{InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, Pixels, SharedString,
+    Window,
+    component::input::{
+        Backspace, Escape, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState,
+    },
     div,
     prelude::*,
     px,
 };
 
 use super::{
+    attachments::{Draft, Item},
     context::{ContextMeter, ContextWarning},
     controls::Fit,
     recall::{Arrow, recall},
@@ -24,21 +28,41 @@ use crate::{
 };
 
 const MOST_LINES: usize = 12;
+
+/// The `@` word being written, and the file picked in its list.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) struct Mention {
+    /// Where the `@` is in the text.
+    pub start: usize,
+    pub query: String,
+    pub selected: usize,
+}
 /// The height of a line on Home.
 const HOME_LINE: f32 = 24.0;
 
 pub struct Composer {
     pub(super) app: Entity<AppState>,
-    input: Entity<TextareaState>,
+    pub(super) input: Entity<TextareaState>,
     placeholder: &'static str,
     /// The session the text is for. `None` on Home.
     session: Option<String>,
-    /// The texts that are not sent yet, of the other sessions and Home.
-    drafts: HashMap<Option<String>, String>,
+    /// What was added to the text: pictures, files, pages.
+    pub(super) items: Vec<Item>,
+    /// The messages that are not sent yet, of the other sessions and Home.
+    drafts: HashMap<Option<String>, Draft>,
     /// The sent message that an arrow key brought back, counted from the last one.
     recalled: Option<usize>,
-    /// Enter was pressed while the task runs.
-    is_too_early: bool,
+    /// What went wrong with the last thing the user did, until they do something else.
+    pub(super) problem: Option<SharedString>,
+    /// A link that was pasted alone, which can be added as a page.
+    pub(super) offered_page: Option<String>,
+    /// The list of files that `@` opened.
+    pub(super) mention: Option<Mention>,
+    /// The files of a folder for `@`, once they were read.
+    pub(super) project_files: Option<(PathBuf, Arc<Vec<String>>)>,
+    /// The picture that is shown large, and the focus that Esc closes it from.
+    pub(super) zoomed: Option<usize>,
+    pub(super) zoom_focus: FocusHandle,
     pub(super) model_picker: AnyView,
     pub(super) meter: Entity<ContextMeter>,
     warning: Entity<ContextWarning>,
@@ -74,9 +98,15 @@ impl Composer {
             app,
             input,
             placeholder,
+            items: Vec::new(),
             drafts: HashMap::new(),
             recalled: None,
-            is_too_early: false,
+            problem: None,
+            offered_page: None,
+            mention: None,
+            project_files: None,
+            zoomed: None,
+            zoom_focus: cx.focus_handle(),
             model_picker,
             bar: Bounds::default(),
             // Until the bar is measured, right after it is drawn the first time.
@@ -92,7 +122,16 @@ impl Composer {
         cx: &mut Context<Self>,
     ) {
         match event {
+            InputEvent::PressEnter { shift: false, .. } if self.mention.is_some() => {
+                self.pick_mention(None, window, cx)
+            }
             InputEvent::PressEnter { shift: false, .. } => self.send(window, cx),
+            InputEvent::Change => {
+                self.problem = None;
+                self.follow_mention(cx);
+                self.follow_offered_page(cx);
+                cx.notify();
+            }
             // The border shows it.
             InputEvent::Focus | InputEvent::Blur => cx.notify(),
             _ => {}
@@ -111,15 +150,23 @@ impl Composer {
         }
         // The event can come before the news that another session is shown.
         self.follow_session(window, cx);
-        if let AppEvent::FillComposer(text) = event {
-            self.set_text(text, window, cx);
+        match event {
+            AppEvent::FillComposer(text) => self.set_text(text, window, cx),
+            AppEvent::GiveBack(session, draft) if *session == self.session => {
+                let mut current = self.draft(cx);
+                current.append(draft.clone());
+                self.set_draft(current, window, cx);
+            }
+            AppEvent::GiveBack(session, draft) => {
+                self.drafts.entry(session.clone()).or_default().append(draft.clone())
+            }
+            _ => {}
         }
         self.input.update(cx, |input, cx| input.focus(window, cx));
     }
 
     fn follow_app(&mut self, _: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
         self.follow_session(window, cx);
-        self.is_too_early &= self.is_working(cx);
         self.update_placeholder(window, cx);
         cx.notify();
     }
@@ -132,15 +179,29 @@ impl Composer {
         }
         let draft = self.drafts.remove(&session).unwrap_or_default();
         let left = std::mem::replace(&mut self.session, session);
-        let text = self.input.read(cx).value();
-        if !text.is_empty() {
-            self.drafts.insert(left, text.to_string());
+        let current = self.draft(cx);
+        if !current.is_empty() {
+            self.drafts.insert(left, current);
         }
-        self.is_too_early = false;
-        self.set_text(&draft, window, cx);
+        self.set_draft(draft, window, cx);
     }
 
-    fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+    /// The text and what was added to it.
+    pub(super) fn draft(&self, cx: &App) -> Draft {
+        Draft { text: self.input.read(cx).value().to_string(), items: self.items.clone() }
+    }
+
+    fn set_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        self.items = draft.items;
+        self.problem = None;
+        self.offered_page = None;
+        self.mention = None;
+        self.zoomed = None;
+        self.set_text(&draft.text, window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.recalled = None;
         self.input.update(cx, |input, cx| {
             input.set_value("", window, cx);
@@ -169,8 +230,17 @@ impl Composer {
         cx.notify();
     }
 
-    /// Up and down go through the sent messages, as long as the user has not written anything.
+    /// Up and down go through the sent messages, as long as the user has not written anything. With the
+    /// list of `@` open, they go through its files.
     fn on_arrow(&mut self, arrow: Arrow, window: &mut Window, cx: &mut Context<Self>) {
+        if self.mention.is_some() {
+            self.move_mention(arrow, cx);
+            cx.stop_propagation();
+            return;
+        }
+        if !self.items.is_empty() {
+            return;
+        }
         let text = self.input.read(cx).value();
         let Some(session) = self.app.read(cx).session() else { return };
         let Some(next) = recall(session, self.recalled, &text, arrow) else { return };
@@ -188,17 +258,21 @@ impl Composer {
         self.app.read(cx).session().is_some_and(SessionState::is_working)
     }
 
-    /// The text stays if it could not be sent, for example because a task still runs.
+    /// While a task runs, the message waits for the AI's next step. It stays in the box if it could not be
+    /// sent, for example because there is no folder.
     fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value();
-        if self.is_working(cx) {
-            self.is_too_early = !text.trim().is_empty();
+        let mut draft = self.draft(cx);
+        draft.text = draft.text.trim().to_owned();
+        if draft.is_empty() {
+            return;
+        }
+        if let Some(problem) = draft.problem() {
+            self.problem = Some(problem.into());
             cx.notify();
             return;
         }
-        self.app.update(cx, |app, cx| app.send(&text, cx));
-        if self.is_working(cx) {
-            self.set_text("", window, cx);
+        if self.app.update(cx, |app, cx| app.send(draft, cx)) {
+            self.set_draft(Draft::default(), window, cx);
         }
     }
 
@@ -245,7 +319,10 @@ impl Composer {
         let focused = if is_focused { 1.0 } else { 0.0 };
         let focused = motion::glide("focused", focused, motion::STANDARD, window, cx);
         let colors = colors(cx).clone();
-        let field = Textarea::new(&self.input).appearance(false);
+        let composer = cx.entity().downgrade();
+        let field = Textarea::new(&self.input).appearance(false).on_paste(move |item, window, cx| {
+            composer.update(cx, |composer, cx| composer.on_paste(item, window, cx)).unwrap_or(false)
+        });
         let field = match is_home {
             true => field.text_size(scaled(16.0)).line_height(scaled(HOME_LINE)),
             false => field.text_size(scaled(text_size::READING)).line_height(scaled(22.5)),
@@ -265,9 +342,32 @@ impl Composer {
             .capture_action(cx.listener(|composer, _: &MoveDown, window, cx| {
                 composer.on_arrow(Arrow::Down, window, cx);
             }))
+            .capture_action(cx.listener(|composer, _: &IndentInline, window, cx| {
+                if composer.mention.is_some() {
+                    composer.pick_mention(None, window, cx);
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|composer, _: &Escape, _, cx| {
+                if composer.mention.take().is_some() {
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(|composer, _: &Backspace, _, cx| {
+                // At the start of the text, Backspace takes out the last thing that was added.
+                let input = composer.input.read(cx);
+                if input.selected_range().is_empty() && input.cursor() == 0 && composer.items.pop().is_some()
+                {
+                    composer.problem = None;
+                    cx.notify();
+                    cx.stop_propagation();
+                }
+            }))
             .child(div().mx(px(-padding.0)).my(px(-padding.1)).child(field));
         let card = div().flex().flex_col().w_full().bg(colors.card).border_1();
         let controls = self.controls(is_home, window, cx);
+        let items = self.items_row(cx);
         if !is_home {
             return card
                 .gap(px(12.0))
@@ -278,6 +378,7 @@ impl Composer {
                 .rounded(radius::COMPOSER)
                 .border_color(mix(colors.hairline, colors.line, focused))
                 .shadow(low_shadow())
+                .children(items)
                 .child(text.py(px(2.0)))
                 .child(controls);
         }
@@ -291,6 +392,7 @@ impl Composer {
             .rounded(px(24.0))
             .border_color(mix(colors.line, accent.opacity(0.6), focused))
             .shadow(vec![ring(accent.opacity(0.1 * focused), 4.0), shadow(0.05, 8.0, 24.0)])
+            .children(items)
             .child(text.min_h(scaled(3.0 * HOME_LINE)))
             .child(div().ml(px(-10.0)).child(controls))
     }
@@ -299,10 +401,12 @@ impl Composer {
         const CARE: &str = "AI can make mistakes. Please review carefully.";
         let notice = div().flex().items_center().justify_center().h(px(28.0));
         let notice = notice.text_caption().text_color(colors(cx).secondary);
-        let (number, text) = match (self.is_working(cx), self.is_too_early) {
-            (false, _) => (0.0, CARE.into()),
-            (true, false) => (1.0, format!("Esc stops  ·  {CARE}")),
-            (true, true) => (2.0, "You can send this when the task is done. Esc stops it.".into()),
+        if let Some(problem) = &self.problem {
+            return notice.text_color(colors(cx).stop_text).child(problem.clone());
+        }
+        let (number, text) = match self.is_working(cx) {
+            false => (0.0, CARE),
+            true => (1.0, "Enter adds it to the task. Esc stops."),
         };
         // A new text fades in while the number moves to its own.
         let moved = motion::glide("notice", number, motion::STANDARD, window, cx);
@@ -310,10 +414,9 @@ impl Composer {
     }
 }
 
-/// Empty while a task runs: nothing can be sent then.
 fn placeholder(app: &AppState) -> &'static str {
     match app.session() {
-        Some(session) if session.is_working() => "",
+        Some(session) if session.is_working() => "Add to the task",
         _ if app.current.is_some() => "Ask a follow-up",
         _ => "What should Codez do in this folder?",
     }
@@ -323,13 +426,20 @@ impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_home = self.app.read(cx).current.is_none();
         let composer = div().flex().flex_col().w_full();
+        let card = div()
+            .relative()
+            .w_full()
+            .child(self.card(is_home, window, cx))
+            .children(self.mention_list(is_home, cx))
+            .children(self.zoom(window, cx));
         if is_home {
-            return composer.child(self.card(true, window, cx));
+            return composer.child(card).children(self.home_problem(cx));
         }
         composer
             .child(self.warning.clone())
             .children(self.follow_ups(window, cx))
-            .child(self.card(false, window, cx))
+            .children(self.waiting_rows(cx))
+            .child(card)
             .child(self.notice(window, cx))
     }
 }

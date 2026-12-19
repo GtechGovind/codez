@@ -51,6 +51,7 @@ impl Composer {
             .child(self.model_pill(is_home, window, cx))
             .children(self.effort_pill(is_home, window, cx))
             .child(div().flex_1())
+            .child(self.add_button(cx))
             .children(meter)
             .child(self.send_button(is_home, window, cx))
     }

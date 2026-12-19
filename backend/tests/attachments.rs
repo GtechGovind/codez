@@ -177,7 +177,7 @@ async fn a_picture_reaches_the_ai_and_stays() {
     let Message::User { attached, .. } = &details.messages[0] else { panic!() };
     let [Attached::Picture { file }] = attached.as_slice() else { panic!("{attached:?}") };
     assert!(setup.backend.attachments_folder(&id).unwrap().join(file).is_file());
-    assert_eq!(details.info.title, *file, "named after the picture");
+    assert_eq!(details.info.title, "Picture", "named after the picture");
 }
 
 #[tokio::test]

@@ -54,7 +54,7 @@ impl Attached {
     /// A short name for the app and the Markdown of a session.
     pub fn label(&self) -> String {
         match self {
-            Self::Picture { file } => file.clone(),
+            Self::Picture { .. } => "Picture".into(),
             Self::Pdf { name, .. } => name.clone(),
             Self::File { path, .. } | Self::Folder { path, .. } => path.clone(),
             Self::Paste { text } => format!("Pasted text · {} lines", text.lines().count()),

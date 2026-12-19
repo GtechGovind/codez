@@ -113,6 +113,8 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
                 replies += command.text.len();
                 output += command.output.len();
             }
+            // A picture is about 1,500 tokens, as many as 6,000 letters.
+            Entry::Attached(shown) => user += shown.len() * 6_000,
             Entry::Ending(_) => {}
         }
     }

@@ -34,8 +34,8 @@ fn session() -> SessionState {
         updated_at: 0,
         usage: Usage::default(),
     };
-    let mut session = SessionState::new(SessionDetails { info, messages: Vec::new() });
-    session.start("run the tests", Instant::now());
+    let mut session = SessionState::new(SessionDetails { info, messages: Vec::new() }, Default::default());
+    session.start(&"run the tests".into(), Instant::now());
     session
 }
 

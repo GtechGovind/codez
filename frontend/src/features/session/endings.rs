@@ -152,7 +152,7 @@ fn ended_a_command(session: &SessionState, ending: usize) -> bool {
 /// Goes on with the task. The AI still sees everything that happened before.
 fn continue_button(label: &'static str, style: ButtonStyle, cx: &Context<SessionPage>) -> Button {
     let send = cx.listener(|page: &mut SessionPage, _: &ClickEvent, _, cx| {
-        page.app.update(cx, |app, cx| app.send(words::CONTINUE, cx));
+        page.app.update(cx, |app, cx| app.send(words::CONTINUE.into(), cx));
     });
     Button::new("continue", label, style).small().on_click(send)
 }

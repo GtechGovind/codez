@@ -162,7 +162,7 @@ impl Onboarding {
             app.save_preferences(|preferences| preferences.onboarded = true, cx);
             app.new_session_in(Some(folder), cx);
             if let Some(task) = task {
-                app.send(task, cx);
+                app.send(task.into(), cx);
             }
         });
     }

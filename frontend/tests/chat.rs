@@ -40,7 +40,7 @@ struct Chat<'a> {
 fn save(home: &TempDir, turns: usize) -> String {
     let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
     for turn in 0..turns {
-        session.transcript.push(Message::User { text: format!("Question {turn}") });
+        session.transcript.push(Message::user(format!("Question {turn}")));
         session.transcript.push(Message::Assistant(AssistantMessage {
             text: "One **paragraph** of a reply.\n\n".repeat(8),
             tool_calls: vec![ToolCall {
@@ -173,7 +173,7 @@ fn the_keys_scroll_from_the_composer(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn the_button_says_what_is_new(cx: &mut TestAppContext) {
     let (mut chat, _) = open(cx);
-    chat.app.update(chat.cx, |app, _| app.session_mut().unwrap().start("Go on", Instant::now()));
+    chat.app.update(chat.cx, |app, _| app.session_mut().unwrap().start(&"Go on".into(), Instant::now()));
     chat.task(vec![text("First.")]);
     assert!(chat.is_at_end());
     chat.press("pageup");
@@ -231,7 +231,7 @@ fn only_what_comes_before_your_eyes_is_new(cx: &mut TestAppContext) {
     let last = count(&mut chat) - 1;
     assert!(!is_new(&mut chat, last), "the session was only opened");
 
-    chat.app.update(chat.cx, |app, _| app.session_mut().unwrap().start("Go on", Instant::now()));
+    chat.app.update(chat.cx, |app, _| app.session_mut().unwrap().start(&"Go on".into(), Instant::now()));
     chat.task(Vec::new());
     assert!(is_new(&mut chat, last + 1), "the message slides in");
 

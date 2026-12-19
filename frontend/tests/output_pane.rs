@@ -31,7 +31,7 @@ fn save_session(home: &TempDir) -> String {
     let call = ToolCall { id: "a".into(), tool: "bash".into(), input, signatures: Vec::new() };
     let output: String =
         (0..LINES).map(|line| format!("test number::{line}::checks_something ... ok\n")).collect();
-    session.transcript.push(Message::User { text: "Run the tests".into() });
+    session.transcript.push(Message::User { text: "Run the tests".into(), attached: Vec::new() });
     session
         .transcript
         .push(Message::Assistant(AssistantMessage { tool_calls: vec![call], ..AssistantMessage::default() }));
@@ -134,7 +134,7 @@ fn live_output_follows_the_end_unless_the_user_scrolled_up(cx: &mut TestAppConte
     let is_at_end = |cx: &mut VisualTestContext| {
         pane.read_with(cx, |pane, _| pane.list.is_scrolled_to_end()) == Some(true)
     };
-    app.update(cx, |app, _| app.session_mut().unwrap().start("go", Instant::now()));
+    app.update(cx, |app, _| app.session_mut().unwrap().start(&"go".into(), Instant::now()));
     for command in 0..20 {
         run(&format!("b{command}"), cx);
     }

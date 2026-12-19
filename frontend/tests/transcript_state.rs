@@ -8,7 +8,7 @@ use codez_backend::domain::{AssistantMessage, Message, ToolCall};
 use serde_json::json;
 
 fn user(text: &str) -> Message {
-    Message::User { text: text.into() }
+    Message::User { text: text.into(), attached: Vec::new() }
 }
 
 fn reply(text: &str) -> Message {

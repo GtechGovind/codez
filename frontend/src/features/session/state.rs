@@ -2,7 +2,7 @@
 
 use std::{
     ops::Range,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -14,6 +14,7 @@ use codez_backend::domain::{
 /// After this time without new text, the chat says that we wait.
 const QUIET_TIME: Duration = Duration::from_secs(2);
 
+use super::attachments::{Draft, Shown, shown_of};
 use super::follow_ups::follow_ups;
 use super::plain_words::{PlainWords, names_an_error, plain_words};
 
@@ -29,12 +30,32 @@ pub struct SessionState {
     pub messages: Vec<Message>,
     /// What the user may want next, after a finished task.
     follow_ups: Vec<&'static str>,
+    /// Messages sent while the task runs, which the AI has not read yet, in order.
+    pub waiting: Vec<Waiting>,
+    /// Messages that the AI read before the app knew their ids.
+    read_early: Vec<u64>,
+    /// Where the pictures of the user's messages are stored.
+    pub attachments: PathBuf,
+}
+
+/// A message sent while the task runs.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Waiting {
+    /// Ours, to find it again.
+    pub key: u64,
+    /// The backend's, once it took the message. `None` before that, or if the task was ending.
+    pub id: Option<u64>,
+    /// The backend has not answered yet.
+    pub is_pending: bool,
+    pub draft: Draft,
 }
 
 /// One row in a session.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry {
     User(String),
+    /// What the user added to the message after it, such as pictures.
+    Attached(Vec<Shown>),
     /// Markdown from the AI.
     Reply(String),
     Command(Command),
@@ -144,8 +165,9 @@ pub enum Row {
 }
 
 impl SessionState {
-    pub fn new(details: SessionDetails) -> Self {
-        let mut entries = entries_of(&details.messages);
+    /// `attachments` is the folder of the session's pictures.
+    pub fn new(details: SessionDetails, attachments: PathBuf) -> Self {
+        let mut entries = entries_of(&details.messages, &attachments);
         let ending = last_ending(&details.info, &entries);
         let follow_ups = match ending {
             Some(Ending::Done { .. }) => {
@@ -155,14 +177,22 @@ impl SessionState {
             _ => Vec::new(),
         };
         entries.extend(ending.map(Entry::Ending));
-        Self { entries, info: details.info, task: None, messages: details.messages, follow_ups }
+        Self {
+            entries,
+            info: details.info,
+            task: None,
+            messages: details.messages,
+            follow_ups,
+            waiting: Vec::new(),
+            read_early: Vec::new(),
+            attachments,
+        }
     }
 
     /// The user sent a message. Shown at once, before the backend answers.
-    pub fn start(&mut self, text: &str, now: Instant) {
-        let text = text.trim();
+    pub fn start(&mut self, draft: &Draft, now: Instant) {
         if self.info.title.is_empty() {
-            self.info.title = title_of(text);
+            self.info.title = title_of(&draft.title_text());
         }
         self.task = Some(RunningTask {
             started: now,
@@ -174,8 +204,42 @@ impl SessionState {
             command_characters: 0,
             is_stopping: false,
         });
-        self.entries.push(Entry::User(text.into()));
+        self.push_message(draft);
         self.follow_ups.clear();
+    }
+
+    fn push_message(&mut self, draft: &Draft) {
+        if !draft.items.is_empty() {
+            self.entries.push(Entry::Attached(draft.shown()));
+        }
+        let text = draft.text.trim();
+        if !text.is_empty() {
+            self.entries.push(Entry::User(text.into()));
+        }
+    }
+
+    /// The backend took a waiting message.
+    pub fn set_waiting_id(&mut self, key: u64, id: u64) {
+        if let Some(position) = self.read_early.iter().position(|early| *early == id) {
+            self.read_early.remove(position);
+            if let Some(index) = self.waiting.iter().position(|waiting| waiting.key == key) {
+                let waiting = self.waiting.remove(index);
+                self.read(&waiting.draft);
+            }
+            return;
+        }
+        if let Some(waiting) = self.waiting.iter_mut().find(|waiting| waiting.key == key) {
+            waiting.id = Some(id);
+            waiting.is_pending = false;
+        }
+    }
+
+    /// A message the AI has read now: it goes into the chat, and the reply after it is a new one.
+    fn read(&mut self, draft: &Draft) {
+        self.push_message(draft);
+        if let Some(task) = &mut self.task {
+            task.turn_start = self.entries.len();
+        }
     }
 
     pub fn apply(&mut self, event: Event, now: Instant) {
@@ -218,6 +282,17 @@ impl SessionState {
                 task.waiting_since = now;
                 task.turn_start = self.entries.len();
             }
+            Event::MessagesRead { ids } => {
+                for id in ids {
+                    match self.waiting.iter().position(|waiting| waiting.id == Some(id)) {
+                        Some(index) => {
+                            let waiting = self.waiting.remove(index);
+                            self.read(&waiting.draft);
+                        }
+                        None => self.read_early.push(id),
+                    }
+                }
+            }
             Event::Done { .. } => {
                 let ending = self.done(now);
                 let first = self.task.as_ref().map_or(0, |task| task.first_entry);
@@ -251,6 +326,7 @@ impl SessionState {
         stop_unfinished(&mut self.entries);
         self.entries.push(Entry::Ending(ending));
         self.task = None;
+        self.read_early.clear();
     }
 
     fn seconds(&self, now: Instant) -> f64 {
@@ -478,15 +554,18 @@ fn is_in_git(folder: &Path) -> bool {
 /// that one was answered, and "Done" would be wrong.
 fn last_ending(info: &SessionInfo, entries: &[Entry]) -> Option<Ending> {
     let ending = Ending::from(info.last_task.clone()?);
-    let is_unanswered = matches!(entries.last(), None | Some(Entry::User(_)));
+    let is_unanswered = matches!(entries.last(), None | Some(Entry::User(_) | Entry::Attached(_)));
     (!is_unanswered || !matches!(ending, Ending::Done { .. })).then_some(ending)
 }
 
-fn entries_of(messages: &[Message]) -> Vec<Entry> {
+fn entries_of(messages: &[Message], attachments: &Path) -> Vec<Entry> {
     let mut entries = Vec::new();
     for message in messages {
         match message {
-            Message::User { text } => {
+            Message::User { text, attached } => {
+                if !attached.is_empty() {
+                    entries.push(Entry::Attached(shown_of(attached, attachments)));
+                }
                 let text = without_notes(text);
                 if !text.is_empty() {
                     entries.push(Entry::User(text.into()));

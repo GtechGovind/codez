@@ -1,5 +1,7 @@
 //! Stories F4, F6 and F7: the session on screen, or Home.
 
+mod attach_box;
+pub mod attachments;
 mod chat;
 mod check;
 mod command_rows;
@@ -19,6 +21,7 @@ pub mod recall;
 mod shell;
 pub mod state;
 mod thinking;
+mod tiles;
 pub mod view;
 pub mod words;
 
