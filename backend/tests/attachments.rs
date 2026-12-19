@@ -97,11 +97,19 @@ async fn a_waiting_message_is_read_at_the_next_step() {
 
 #[tokio::test]
 async fn a_message_sent_with_the_final_answer_goes_on_with_the_task() {
-    let replies = vec![anthropic("First.", &[]).after(Duration::from_millis(800)), anthropic("Second.", &[])];
+    let replies =
+        vec![anthropic("First.", &[]).after(Duration::from_millis(1500)), anthropic("Second.", &[])];
     let setup = Setup::new("waiting-final", replies).await;
     let id = setup.new_session();
     let events = setup.backend.send(&id, "Go").unwrap();
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Sent while the AI writes its final answer: after its request, not after a fixed time, which a busy
+    // machine can stretch past the answer.
+    for _ in 0..500 {
+        if !setup.ai.requests().is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     let added = setup.backend.add_to_task(&id, "one more thing").unwrap();
     let events = all_events(events).await;

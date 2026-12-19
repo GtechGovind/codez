@@ -365,7 +365,9 @@ impl Index {
         }
         let library = self.libraries.iter().find_map(|(name, folder)| {
             let rest = path.strip_prefix(name.as_str())?.strip_prefix('/')?;
-            Some(folder.join(rest).to_string_lossy().into_owned())
+            let full = folder.join(rest).to_string_lossy().into_owned();
+            // The agent reads it in bash, where `\` is an escape: Windows takes `/` too.
+            Some(if cfg!(windows) { full.replace('\\', "/") } else { full })
         });
         library.unwrap_or_else(|| path.to_owned())
     }

@@ -8,6 +8,7 @@ pub mod actions;
 pub mod app;
 pub mod assets;
 pub mod bridge;
+pub mod demo;
 pub mod features;
 pub mod models;
 pub mod numbers;
