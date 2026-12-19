@@ -67,6 +67,15 @@ fn the_first_model_of_the_provider_is_used() {
     let installed = ["qwen3-coder:30b".to_owned(), "other".to_owned()];
     assert_eq!(first_model(OLLAMA, Some(&installed)).as_deref(), Some("ollama::qwen3-coder:30b"));
     assert_eq!(first_model(OLLAMA, Some(&[])), None);
+
+    let model = |installed: &[&str]| {
+        let installed: Vec<String> = installed.iter().map(|name| name.to_string()).collect();
+        first_model(OLLAMA, Some(&installed))
+    };
+    let coder = model(&["nomic-embed-text", "llama3.2", "qwen2.5-coder:7b"]);
+    assert_eq!(coder.as_deref(), Some("ollama::qwen2.5-coder:7b"), "a model for code first");
+    assert_eq!(model(&["nomic-embed-text", "llama3.2"]).as_deref(), Some("ollama::llama3.2"));
+    assert_eq!(model(&["nomic-embed-text"]).as_deref(), Some("ollama::nomic-embed-text"));
 }
 
 #[test]

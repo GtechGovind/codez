@@ -65,8 +65,9 @@ pub struct Draft {
 pub enum Shown {
     /// With its width and height, if they are known.
     Picture(PictureSource, Option<(u32, u32)>),
-    /// `path` is the file of a file chip, from the project folder or full.
-    Chip { kind: Kind, label: String, path: Option<String> },
+    /// `path` is the file of a file chip, from the project folder or full. `letters` is about how many
+    /// letters it adds to the context, if that is known.
+    Chip { kind: Kind, label: String, path: Option<String>, letters: Option<usize> },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -175,14 +176,15 @@ impl Item {
     }
 
     fn shown(&self) -> Shown {
+        // A token is about 4 letters. An item that still loads weighs nothing yet.
+        let letters = (self.tokens > 0).then_some(self.tokens as usize * 4);
+        let chip = |path| Shown::Chip { kind: self.kind, label: self.label.to_string(), path, letters };
         match (&self.picture, &self.state) {
             (Some((image, size)), _) => Shown::Picture(PictureSource::Image(image.clone()), Some(*size)),
-            (None, ItemState::Ready(Attachment::Path(path))) if self.kind == Kind::File => Shown::Chip {
-                kind: self.kind,
-                label: self.label.to_string(),
-                path: Some(path.display().to_string()),
-            },
-            _ => Shown::Chip { kind: self.kind, label: self.label.to_string(), path: None },
+            (None, ItemState::Ready(Attachment::Path(path))) if self.kind == Kind::File => {
+                chip(Some(path.display().to_string()))
+            }
+            _ => chip(None),
         }
     }
 }
@@ -249,24 +251,40 @@ impl Draft {
 
 /// What a message from the transcript shows. `store` is the session's attachments folder.
 pub fn shown_of(attached: &[Attached], store: &Path) -> Vec<Shown> {
-    let chip = |kind, label: &str| Shown::Chip { kind, label: label.to_owned(), path: None };
+    let chip = |kind, label: &str, text: Option<&str>| Shown::Chip {
+        kind,
+        label: label.to_owned(),
+        path: None,
+        letters: text.map(str::len),
+    };
     attached
         .iter()
         .map(|attached| match attached {
-            Attached::Picture { file } => {
+            // The transcript can be edited, so only a plain name in the store is read. A full path would
+            // replace the store, and one to another computer would be reached as soon as the session opens.
+            Attached::Picture { file } if is_plain_name(file) && !store.as_os_str().is_empty() => {
                 let file = store.join(file);
                 let size = attachments::picture_size(&file);
                 Shown::Picture(PictureSource::File(file), size)
             }
-            Attached::Pdf { name, .. } => chip(Kind::Pdf, name),
-            Attached::File { path, .. } => {
-                Shown::Chip { kind: Kind::File, label: path.clone(), path: Some(path.clone()) }
-            }
-            Attached::Folder { path, .. } => chip(Kind::Folder, path),
-            Attached::Paste { .. } => chip(Kind::Paste, &attached.label()),
-            Attached::Page { url, .. } => chip(Kind::Page, &page_label(url)),
+            Attached::Picture { file } => chip(Kind::Picture, file, None),
+            Attached::Pdf { name, .. } => chip(Kind::Pdf, name, None),
+            Attached::File { path, text } => Shown::Chip {
+                kind: Kind::File,
+                label: path.clone(),
+                path: Some(path.clone()),
+                letters: Some(text.len()),
+            },
+            Attached::Folder { path, tree } => chip(Kind::Folder, path, Some(tree)),
+            Attached::Paste { text } => chip(Kind::Paste, &attached.label(), Some(text)),
+            Attached::Page { url, text } => chip(Kind::Page, &page_label(url), Some(text)),
         })
         .collect()
+}
+
+/// A file name with no folder in it, as the backend stores an attachment.
+fn is_plain_name(name: &str) -> bool {
+    !name.is_empty() && !name.contains(['/', '\\', ':']) && name != ".." && name != "."
 }
 
 /// A link alone, as it may be pasted: one word that starts with http(s).
@@ -392,5 +410,19 @@ mod tests {
         draft.append(Draft { text: "waiting".into(), items: vec![Item::paste("x".into())] });
         assert_eq!(draft.text, "mine\n\nwaiting");
         assert_eq!(draft.items.len(), 1);
+    }
+
+    #[test]
+    fn a_sent_picture_is_read_only_from_the_store() {
+        let picture = |file: &str| [Attached::Picture { file: file.into() }];
+        let store = Path::new("/store");
+        let shown = shown_of(&picture("a.png"), store);
+        assert!(
+            matches!(&shown[0], Shown::Picture(PictureSource::File(file), _) if file == Path::new("/store/a.png"))
+        );
+        for file in ["\\\\evil\\s\\x.png", "/net/host/a.png", "../a.png", "C:a.png", ".."] {
+            assert!(matches!(shown_of(&picture(file), store)[0], Shown::Chip { .. }), "{file}");
+        }
+        assert!(matches!(shown_of(&picture("a.png"), Path::new(""))[0], Shown::Chip { .. }), "no store");
     }
 }

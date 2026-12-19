@@ -28,7 +28,7 @@ add a feature without touching the others.
 ```
 Codez/
 ├─ Cargo.toml                 workspace: members = ["backend", "frontend"]
-├─ backend/                   codez-backend (stories 1 to 7)
+├─ backend/                   codez-backend (stories 1 to 15)
 └─ frontend/                  codez-app, the app for macOS, Windows and Linux
    ├─ Cargo.toml              gpui (the version GPUI Kit pins), gpui-kit, tokio, codez-backend
    ├─ assets/
@@ -42,7 +42,8 @@ Codez/
    │  ├─ models.rs            the providers and models the window knows by name
    │  ├─ ollama.rs            asks a local Ollama which models it has
    │  ├─ app.rs               AppState: Backend, settings, session list, current route
-   │  ├─ app/session_actions.rs   what the menu of a session does: rename, pin, archive, delete
+   │  ├─ app/session_actions.rs   what the menu of a session does: rename, pin, archive, delete; many at once F15, F16
+   │  ├─ app/background.rs  the background processes of a session, and Stop                 F5
    │  ├─ numbers.rs           1234567 -> 1,234,567
    │  ├─ paths.rs             short paths, with ~
    │  ├─ bridge.rs            runs Backend calls on tokio; feeds Events into GPUI with cx.spawn
@@ -75,6 +76,8 @@ Codez/
    │  ├─ features/
    │  │  ├─ onboarding/       state.rs, welcome.rs, connect_model.rs, pick_folder.rs       F2
    │  │  ├─ sidebar/          folders.rs, session_row.rs, rename.rs, cost_card.rs, clock.rs   F3, F15
+   │  │  │                    subchats.rs (fold subchats), selection.rs (picked chats),       F17, F20
+   │  │  │                    selecting.rs (checks, bar, ⌘A, Backspace)                      F16
    │  │  ├─ session_menu/     the menu of a session, and the question before deleting it   F15
    │  │  ├─ session/          the heart of the app                                         F4, F6, F7
    │  │  │  ├─ state.rs       SessionState::apply(&Event): text, commands, ending, usage
@@ -82,19 +85,27 @@ Codez/
    │  │  │  ├─ view.rs        header and message list (virtual)
    │  │  │  ├─ chat.rs        what is kept of each session: its rows, parsed texts and place
    │  │  │  ├─ message.rs     your messages and the replies
-   │  │  │  ├─ diagram.rs     Mermaid diagrams in the replies
+   │  │  │  ├─ message/       reply extras: callouts.rs, tasks.rs, details.rs, tables.rs (Copy)
+   │  │  │  ├─ code_block.rs  code blocks: lines, fold, Wrap, Copy, ▶ Run for shell code
+   │  │  │  ├─ diff.rs        a ```diff patch, by file and changed part
+   │  │  │  ├─ math.rs        TeX: $…$, $$…$$ and ```math
+   │  │  │  ├─ links.rs       path:line in a reply opens the file in the Files tab
+   │  │  │  ├─ diagram.rs     Mermaid and SVG diagrams in the replies
+   │  │  │  ├─ diagram/       block, drawing, viewer (large view, zoom keys), zoom, export (SVG, PNG)
    │  │  │  ├─ pictures.rs    pictures in the replies: files, the web, data addresses
    │  │  │  ├─ find/          the find bar
    │  │  │  ├─ command_rows.rs, endings.rs, check.rs   the rows of that list
    │  │  │  ├─ thinking.rs    the star and the words while the AI thinks
    │  │  │  ├─ words.rs       texts and times
    │  │  │  ├─ composer.rs    the text, its drafts, follow-up chips
+   │  │  │  ├─ attach_box.rs, attachments.rs, tiles.rs   pictures, files, @ and waiting messages
    │  │  │  ├─ controls.rs    the bar: model, effort, meter, Send/Stop
    │  │  │  ├─ follow_ups.rs, recall.rs   what to send next, earlier messages
    │  │  │  ├─ hints.rs       the short line about a command
    │  │  │  ├─ plain_words.rs, shell.rs   what a command did, read from the command
    │  │  │  └─ context/       ring, details popover, warning
    │  │  ├─ output/           the side panel: state.rs, cards.rs (the terminal), text.rs, files.rs   F5
+   │  │  │                    runs.rs (commands run with ▶ from a reply), background.rs
    │  │  ├─ model_picker/                                                                  F8
    │  │  ├─ transcript/       for reading: list, search, filters. The file is edited in an editor   F9
    │  │  ├─ palette/          Ctrl K                                                       F10

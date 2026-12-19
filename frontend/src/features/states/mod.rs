@@ -22,21 +22,23 @@ use state::{Problem, SKELETON_DELAY};
 
 pub struct StateView {
     app: Entity<AppState>,
-    /// "Try again" was pressed, and there is no answer yet.
-    is_checking: bool,
+    /// "Try again" was pressed, and there is no answer yet: how many checks had answered then.
+    is_checking: Option<u64>,
 }
 
 impl StateView {
     pub fn new(app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&app, |view, _, cx| {
-            view.is_checking = false;
+            // Any other change, such as a toast, is not the answer.
+            let checks_done = view.app.read(cx).checks_done;
+            view.is_checking = view.is_checking.filter(|before| *before == checks_done);
             view.redraw_for_skeleton(cx);
             cx.notify();
         })
         .detach();
         // The user may have moved the folder elsewhere, or back.
         cx.observe_window_activation(window, |view, _, cx| view.redraw_window(cx)).detach();
-        Self { app, is_checking: false }
+        Self { app, is_checking: None }
     }
 
     /// Whether this is shown in the place of the session.
@@ -70,11 +72,11 @@ impl StateView {
     }
 
     fn ollama_down(&self, cx: &mut Context<Self>) -> Div {
-        let label = if self.is_checking { "Checking…" } else { "Try again" };
+        let label = if self.is_checking.is_some() { "Checking…" } else { "Try again" };
         let try_again = Button::new("try-again", label, ButtonStyle::Secondary)
-            .disabled(self.is_checking)
+            .disabled(self.is_checking.is_some())
             .on_click(cx.listener(|view, _, _, cx| {
-                view.is_checking = true;
+                view.is_checking = Some(view.app.read(cx).checks_done);
                 view.app.update(cx, |app, cx| app.check_providers(cx));
                 cx.notify();
             }));
@@ -85,7 +87,9 @@ impl StateView {
             });
         let tile = tile(IconName::Server, colors(cx).ink, colors(cx).fill);
         let actions = vec![try_again.into_any_element(), other_model.into_any_element()];
-        card(tile, "Ollama isn't answering", ollama_text(), actions, cx)
+        let address = self.app.read(cx).ollama_address.clone();
+        let text = ollama_text(address.as_deref().unwrap_or(ollama::ADDRESS));
+        card(tile, "Ollama isn't answering", text, actions, cx)
     }
 
     fn folder_gone(&self, folder: &Path, cx: &App) -> Div {
@@ -99,13 +103,14 @@ impl StateView {
     }
 }
 
-fn ollama_text() -> StyledText {
+/// `address` is where Ollama answered the last time.
+fn ollama_text(address: &str) -> StyledText {
     let before = "Nothing at ";
-    let address = before.len()..before.len() + ollama::ADDRESS.len();
+    let place = before.len()..before.len() + address.len();
     // Only a part with its own highlight can have its own font.
-    StyledText::new(format!("{before}{}. Start Ollama, then try again.", ollama::ADDRESS))
-        .with_highlights([(address.clone(), HighlightStyle::default())])
-        .with_font_family_overrides([(address, CODE_FONT.into())])
+    StyledText::new(format!("{before}{address}. Start Ollama, then try again."))
+        .with_highlights([(place.clone(), HighlightStyle::default())])
+        .with_font_family_overrides([(place, CODE_FONT.into())])
 }
 
 fn tile(icon: IconName, color: Hsla, background: Hsla) -> Div {

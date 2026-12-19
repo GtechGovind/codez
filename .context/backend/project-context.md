@@ -41,14 +41,22 @@ flowchart TB
     end
 ```
 
-> **As built:** the index is one JSON file with BM25 written in Rust (about 230 lines in `project/search.rs`),
-> not SQLite. `rusqlite` would add a C build for no gain at this size: a search over 300 files takes 6 ms.
-> The only new crate is `ignore`. The tool argument is `folder`, not `module`. Acceptance criteria and tests
-> are in [stories/08-know-my-project.md](stories/08-know-my-project.md), which replaces section 8 below.
+> **As built:** the index is `<project>/.codez/index.db`, SQLite through `rusqlite` (bundled), in `project/store.rs`:
+> tables `files`, `chunks`, `idents` (the names each chunk uses), `links` (imports and paths named in documents,
+> as written), `edges` (where they lead), `notes`, and the view `uses` (chunk → symbol). Only changed files are
+> written, in one transaction per refresh. It replaced the first `index.json`, which is deleted when found.
+> Search is still BM25 written in Rust over the index loaded in memory (about 9 ms on 360 files), with a bonus
+> for doc comments and for folders whose `remember` note has the terms. Few hits follow the graph up to 2 steps:
+> symbols, imports (`project/links.rs`: Rust, JS/TS, Python) and documents that name the file.
+> Documents (`project/docs.rs`: PDF, DOCX, PPTX, XLSX/XLS/ODS) are read as Markdown into `.codez/docs/<path>.md`
+> with `## Page N` / `## Slide N` / `## Sheet: X` headings, and their hits quote the matching line. Folders listed
+> in `.codez/library.txt` are indexed as `@name/…`. No embeddings yet: a `vectors` table can be added later.
+> The tool argument is `folder`, not `module`. Acceptance criteria and tests are in
+> [stories/08-know-my-project.md](stories/08-know-my-project.md), which replaces section 8 below.
 
 ## 3. The index (on disk)
 
-Original design (see the note above for what was built; the file is now `<project>/.codez/index.json`): one SQLite file, which needs the `rusqlite` crate with
+Original design (see the note above for what was built; the file is now `<project>/.codez/index.db`): one SQLite file, which needs the `rusqlite` crate with
 the bundled feature. FTS5 provides BM25 ranking, so no search code has to be written by hand.
 
 ```sql
@@ -161,7 +169,7 @@ backend/src/project/
 └─ search.rs   parallel queries, merge, best-first, deepen
 ```
 
-`prompt.md` gets one short section: *"Start from the project map. Use `search` with a few short
+`prompts/system_prompt.md` gets one short section: *"Start from the project map. Use `search` with a few short
 queries, then read only the lines you need. After you understand a module, `remember` it in one line."*
 
 If the index is still being built, `search` says so, and the agent uses `grep`. Nothing ever waits for it.

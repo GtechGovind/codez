@@ -220,15 +220,19 @@ fn a_long_paste_becomes_a_chip(cx: &mut TestAppContext) {
     screen.show(&id);
 
     let text: String = (0..240).map(|line| format!("line {line}\n")).collect();
-    screen.paste(ClipboardItem::new_string(text));
+    screen.paste(ClipboardItem::new_string(text.clone()));
     assert_eq!(screen.text(), "");
     screen.paste(ClipboardItem::new_string("a\nb".into()));
     assert_eq!(screen.text(), "a\nb", "a short paste stays text");
 
     screen.cx.simulate_keystrokes("enter");
     screen.cx.run_until_parked();
-    let expected = Shown::Chip { kind: Kind::Paste, label: "Pasted text · 240 lines".into(), path: None };
-    assert_eq!(screen.last_attached(), [expected]);
+    let attached = screen.last_attached();
+    let [Shown::Chip { kind: Kind::Paste, label, path: None, letters: Some(letters) }] = &attached[..] else {
+        panic!("{attached:?}")
+    };
+    assert_eq!(label, "Pasted text · 240 lines");
+    assert!(letters.abs_diff(text.len()) < 4, "counted from the text: {letters}");
 }
 
 #[gpui_kit::test]

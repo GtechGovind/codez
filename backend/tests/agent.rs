@@ -254,8 +254,8 @@ async fn a_stop_ends_reads_that_run_together() {
             _ => None,
         })
         .collect();
-    assert!(outputs[0].contains("[stopped by the user"));
-    assert!(outputs[1].contains("[stopped by the user"));
+    assert!(outputs[0].contains("[stopped by the user, "), "{}", outputs[0]);
+    assert!(outputs[1].contains("[stopped by the user, "), "{}", outputs[1]);
     assert!(outputs[2].contains("before this command ran"));
     assert!(setup.project.path().join("a.txt").exists(), "the write after the stop did not run");
 }

@@ -30,8 +30,10 @@ impl Costs {
         let mut has_sessions = false;
         let mut all_free = true;
         for session in sessions {
-            let days_ago = clock.days_ago(session.updated_at);
-            if !(0..DAYS as i64).contains(&days_ago) {
+            // A session from "the future", after the clock or the time zone changed, counts as today, as
+            // in the usage.
+            let days_ago = clock.days_ago(session.updated_at).max(0);
+            if days_ago >= DAYS as i64 {
                 continue;
             }
             costs.per_day[DAYS - 1 - days_ago as usize] += session.usage.cost_usd.unwrap_or(0.0);

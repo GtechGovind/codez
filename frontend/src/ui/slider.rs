@@ -1,8 +1,8 @@
 use std::{cell::Cell, rc::Rc};
 
 use gpui_kit::{
-    App, Bounds, DragMoveEvent, EmptyView, IntoElement, MouseButton, Pixels, Window, canvas, div, prelude::*,
-    px, relative, white,
+    App, Bounds, DragMoveEvent, EmptyView, IntoElement, MouseButton, Pixels, SharedString, Window, canvas,
+    div, prelude::*, px, relative, white,
 };
 
 use crate::theme::{
@@ -18,28 +18,39 @@ struct Knob;
 type OnSelect = Rc<dyn Fn(usize, &mut Window, &mut App)>;
 
 /// A track with a few places for its knob. `step` is from 0 to `last`. A click or a drag anywhere on it
-/// selects the nearest place, and the knob glides there.
+/// selects the nearest place, and the knob glides there. A window with more than one slider gives each
+/// its own [`StepSlider::id`].
 pub fn step_slider(
     step: usize,
     last: usize,
     on_select: impl Fn(usize, &mut Window, &mut App) + 'static,
     _: &App,
-) -> impl IntoElement {
-    StepSlider { step, last, on_select: Rc::new(on_select) }
+) -> StepSlider {
+    StepSlider { id: "slider".into(), step, last, on_select: Rc::new(on_select) }
 }
 
 #[derive(IntoElement)]
-struct StepSlider {
+pub struct StepSlider {
+    id: SharedString,
     step: usize,
     last: usize,
     on_select: OnSelect,
 }
 
+impl StepSlider {
+    pub fn id(mut self, id: impl Into<SharedString>) -> Self {
+        self.id = id.into();
+        self
+    }
+}
+
 impl RenderOnce for StepSlider {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Self { step, last, on_select } = self;
-        let place = |step: usize| step as f32 / last as f32;
-        let knob_at = relative(motion::glide("knob", place(step), motion::QUICK, window, cx));
+        let Self { id, step, last, on_select } = self;
+        // With one place only, the knob stays at the start.
+        let place = |step: usize| if last == 0 { 0.0 } else { step as f32 / last as f32 };
+        let knob_id = SharedString::from(format!("{id}-knob"));
+        let knob_at = relative(motion::glide(knob_id.clone(), place(step), motion::QUICK, window, cx));
         let colors = colors(cx);
         let drawn_at = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let bounds = drawn_at.clone();
@@ -62,7 +73,7 @@ impl RenderOnce for StepSlider {
         let held = |width: f32| vec![low(), ring(colors.ink.opacity(0.08), width)];
         let (hovered, pressed) = (held(3.0), held(6.0));
         let knob = div()
-            .id("knob")
+            .id(knob_id)
             .absolute()
             .top(px(1.0))
             .left(knob_at)
@@ -73,12 +84,12 @@ impl RenderOnce for StepSlider {
             .border_color(hex(0x000000).opacity(0.12))
             .bg(white())
             .shadow(vec![low()])
-            .group_hover("slider", move |knob| knob.shadow(hovered))
-            .group_active("slider", move |knob| knob.shadow(pressed));
+            .group_hover(id.clone(), move |knob| knob.shadow(hovered))
+            .group_active(id.clone(), move |knob| knob.shadow(pressed));
         let (pressed, moved) = (select.clone(), select);
         div()
-            .id("slider")
-            .group("slider")
+            .id(id.clone())
+            .group(id)
             .relative()
             .flex_1()
             .h(px(22.0))

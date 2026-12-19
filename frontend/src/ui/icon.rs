@@ -59,8 +59,10 @@ icons! {
     Image, 1.8, r#"<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="m21 16-5-5-9 9"/>"#;
     Key, 2.4, r#"<circle cx="8" cy="15" r="4"/><path d="m11 12 9-9M17 6l3 3"/>"#;
     Keyboard, 2.4, r#"<rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M7 10h.01M11 10h.01M15 10h.01M7 14h10"/>"#;
+    Minus, 2.0, r#"<path d="M5 12h14"/>"#;
     Paperclip, 1.8, r#"<path d="m20 11.5-8.2 8.2a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/>"#;
     Lines, 2.0, r#"<path d="M4 6h16M4 12h10M4 18h7"/>"#;
+    Maximize, 1.9, r#"<path d="M15 4h5v5M9 20H4v-5M20 4l-6 6M4 20l6-6"/>"#;
     Menu, 2.0, r#"<path d="M4 7h16M4 12h16M4 17h16"/>"#;
     PanelLeft, 1.8, r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>"#;
     PanelRight, 1.8, r#"<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M15 4v16"/>"#;

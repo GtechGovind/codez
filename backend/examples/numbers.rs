@@ -71,7 +71,7 @@ fn task_cost(model: &str, with_cache: bool) -> f64 {
         let input = start + number * (new + output);
         let cached = if with_cache && number > 0 { input - new - output } else { 0 };
         let cache_write = if with_cache { input - cached } else { 0 };
-        cost_usd(model, Tokens { input, cached, cache_write, output }).unwrap()
+        cost_usd(model, Tokens { input, cached, cache_write, output, ..Tokens::default() }).unwrap()
     };
     (0..30).map(turn).sum()
 }

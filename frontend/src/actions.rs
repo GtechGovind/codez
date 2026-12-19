@@ -1,5 +1,5 @@
-//! Everything the user can do from the keyboard, in one list. The palette and the settings page
-//! show the same list.
+//! Everything the user can do from the keyboard, in one list. The settings page shows all of it, and the
+//! palette all but the palette itself.
 
 use std::rc::Rc;
 

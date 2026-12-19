@@ -90,9 +90,9 @@ fn wrong_settings_are_refused_in_the_ui() {
 #[test]
 fn numbers_have_units_and_separators() {
     let (mut settings, mut preferences) = (Settings::default(), Preferences::default());
-    assert_eq!(Field::OutputLimit.text(&settings, &preferences), "40");
+    assert_eq!(Field::OutputLimit.text(&settings, &preferences), "16");
     assert_eq!(Field::OutputLimit.unit(), Some("KB"));
-    assert!(Field::OutputLimit.about(&settings).unwrap().contains("10,000 tokens"));
+    assert!(Field::OutputLimit.about(&settings).unwrap().contains("4,000 tokens"));
 
     for (typed, bytes, shown) in
         [("1,200", 1_200_000, "1,200"), ("64 KB", 64_000, "64"), ("32.768", 32_768, "32.768")]

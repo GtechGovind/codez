@@ -108,6 +108,14 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
         let change = button("switch-model", "Change model", ButtonStyle::Primary).on_click(switch_model);
         return row.child(change).child(retry_button("Try again", ButtonStyle::Secondary, cx));
     }
+    // A key is fixed in Settings first. Trying again before that only fails again.
+    if matches!(failure, Failure::NoKey | Failure::KeyRejected) {
+        let settings = button("open-settings", "Open Settings", ButtonStyle::Primary).on_click(open_settings);
+        return row
+            .child(settings)
+            .child(retry_button("Try again", ButtonStyle::Secondary, cx))
+            .child(button("switch-model", "Switch model", ButtonStyle::Link).on_click(switch_model));
+    }
     row.child(retry_button("Try again", ButtonStyle::Primary, cx))
         .child(button("switch-model", "Switch model", ButtonStyle::Secondary).on_click(switch_model))
         .child(button("open-settings", "Open Settings", ButtonStyle::Link).on_click(open_settings))

@@ -174,7 +174,7 @@ pub enum Field {
     TextSize,
 }
 
-/// What a "KB" is in the output limit: the saved default is 40,000 bytes.
+/// What a "KB" is in the output limit: the saved default is 16,000 bytes.
 const KB: f64 = 1_000.0;
 /// About how many bytes of text make one token.
 const BYTES_PER_TOKEN: usize = 4;
@@ -282,8 +282,25 @@ impl Field {
     }
 }
 
+/// A comma separates thousands, as in `1,234.5`, or is the decimal mark, as in `1,5`. With both marks, the
+/// last one is the decimal mark, as in `1.234,5`.
 fn number<T: FromStr>(text: &str) -> Result<T> {
-    text.replace(',', "").parse().ok().with_context(|| format!("\"{text}\" is not a number that fits here"))
+    if let (Some(dot), Some(comma)) = (text.rfind('.'), text.rfind(','))
+        && comma > dot
+    {
+        let plain = text.replace('.', "").replace(',', ".");
+        return plain.parse().ok().with_context(|| format!("\"{text}\" is not a number that fits here"));
+    }
+    let mut groups = text.split(',');
+    let first = groups.next().unwrap_or_default();
+    let is_thousands = text.contains('.') || groups.clone().all(|group| group.len() == 3);
+    let plain = match groups.next() {
+        _ if is_thousands => text.replace(',', ""),
+        Some(decimals) if groups.next().is_none() => format!("{first}.{decimals}"),
+        // Commas in more than one place, and not between thousands.
+        _ => text.into(),
+    };
+    plain.parse().ok().with_context(|| format!("\"{text}\" is not a number that fits here"))
 }
 
 /// `1234.5` -> `1,234.5`.
@@ -329,4 +346,24 @@ impl Storage {
 /// `1 file`, `2 files`.
 pub fn count(number: u64, thing: &str) -> String {
     format!("{} {thing}{}", thousands(number), if number == 1 { "" } else { "s" })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_comma_is_a_decimal_mark_unless_it_separates_thousands() {
+        let read = |text| number::<f64>(text).ok();
+        assert_eq!(read("1,5"), Some(1.5));
+        assert_eq!(read("1,25"), Some(1.25));
+        assert_eq!(read("1,234"), Some(1234.0));
+        assert_eq!(read("1,234,567.5"), Some(1_234_567.5));
+        assert_eq!(read("1.234,5"), Some(1234.5), "the last mark is the decimal mark");
+        assert_eq!(read("1.234.567,5"), Some(1_234_567.5));
+        assert_eq!(read("1,2.3,4"), None);
+        assert_eq!(read("12"), Some(12.0));
+        assert_eq!(read("1,5,6"), None);
+        assert_eq!(number::<u64>("1,5").ok(), None);
+    }
 }

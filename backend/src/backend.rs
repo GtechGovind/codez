@@ -18,7 +18,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    agent::run_task,
+    agent::{FAILED, answer_open_calls, run_task},
     attachments::{self, MAX_PICTURES, Opened, attach},
     domain::{
         Attachment, BackgroundProcess, Event, Message, Picture, Prompt, SearchHit, SessionDetails,
@@ -26,7 +26,7 @@ use crate::{
     },
     files::{read_json, write_json},
     keys::Keys,
-    llm::{AiClient, check_model, provider_of},
+    llm::{AiClient, check_model, key_variable, provider_of, reads_pdf},
     project::Projects,
     session::{Session, SessionStore, to_markdown},
     tools::{Tools, background::Background, output::read_full, team::Team},
@@ -118,8 +118,8 @@ impl Backend {
         let subchats = self.subchats_of(id)?;
         let ids: Vec<&str> = subchats.iter().map(|info| info.id.as_str()).chain([id]).collect();
         // Held until the files are gone, so that no task can start meanwhile.
-        let _tasks = ids.iter().map(|id| self.running.start(id)).collect::<Result<Vec<_>>>();
-        let _tasks = _tasks.context("stop the task first")?;
+        let tasks = ids.iter().map(|id| self.running.start(id)).collect::<Result<Vec<_>>>();
+        let _held = tasks.context("stop the task first")?;
         for id in &ids {
             if let Some(background) = self.lock_background().remove(*id) {
                 background.stop_all();
@@ -184,9 +184,13 @@ impl Backend {
 
     /// Runs the last task again after it failed or was stopped, without a new message: the AI goes on from the
     /// transcript as it is, which ends with the user's message or with what was done for it.
+    /// Refused when the transcript ends with the AI's final answer: there is nothing to go on with, and some
+    /// providers refuse a conversation that ends with their own reply.
     pub fn retry(&self, session_id: &str) -> Result<UnboundedReceiver<Event>> {
         let session = self.sessions.open(session_id)?;
-        ensure!(!session.transcript.messages().is_empty(), "write a message first");
+        let messages = session.transcript.messages();
+        ensure!(!messages.is_empty(), "write a message first");
+        ensure!(!ends_with_answer(messages), "the AI has already answered: write a message to go on");
         self.start(session_id, None)
     }
 
@@ -194,16 +198,18 @@ impl Backend {
         let task = self.running.start(session_id)?;
 
         let mut session = self.sessions.open(session_id)?;
-        let mut settings = self.settings()?;
-        if let Some(model) = &session.info.model {
-            settings.model = model.clone();
-        }
-        let api_key = self.keys.get(provider_of(&settings.model)?)?;
+        let settings = self.settings_of(&session.info)?;
+        // A wrong endpoint written by hand is refused here, so that nothing goes to the provider's address.
+        settings.check()?;
+        let api_key = self.api_key(&settings.model)?;
         let ai = AiClient::new(&settings, api_key)?.with_attachments(session.attachments_folder());
         let message = match &prompt {
-            Some(prompt) => {
-                Some(user_message(prompt, &session.info.folder, &session.attachments_folder(), &ai)?)
-            }
+            Some(prompt) => Some(user_message(
+                prompt,
+                &session.info.folder,
+                &session.attachments_folder(),
+                reads_pdf(&settings.model),
+            )?),
             None => None,
         };
         let project = self.projects.get(&session.info.folder);
@@ -238,6 +244,9 @@ impl Backend {
                         .unwrap_or_default();
                     Err(anyhow!("Codez hit an internal error: {message}"))
                 });
+                if result.is_err() {
+                    answer_open_calls(&mut session, FAILED);
+                }
                 let last_event = finish(&mut session, &before, started.elapsed(), result);
                 if !matches!(last_event, Event::Done { .. }) {
                     // The last turn did not report its time. Messages that still wait are dropped: the app
@@ -266,12 +275,9 @@ impl Backend {
         ensure!(!prompt.is_empty(), "write a message first");
         ensure!(self.running.is_running(session_id), "{NOT_RUNNING}");
         let session = self.sessions.open(session_id)?;
-        let mut settings = self.settings()?;
-        if let Some(model) = &session.info.model {
-            settings.model = model.clone();
-        }
-        let ai = AiClient::new(&settings, None)?;
-        let message = user_message(&prompt, &session.info.folder, &session.attachments_folder(), &ai)?;
+        let model = self.settings_of(&session.info)?.model;
+        let message =
+            user_message(&prompt, &session.info.folder, &session.attachments_folder(), reads_pdf(&model))?;
         self.running.add(session_id, message)
     }
 
@@ -347,9 +353,19 @@ impl Backend {
 
     pub fn settings(&self) -> Result<Settings> {
         match self.settings_file.exists() {
-            true => read_json(&self.settings_file),
+            // A value changed by hand that the app would refuse gets its default.
+            true => read_json(&self.settings_file).map(Settings::or_defaults),
             false => Ok(Settings::default()),
         }
+    }
+
+    /// The settings with the session's own model.
+    fn settings_of(&self, session: &SessionInfo) -> Result<Settings> {
+        let mut settings = self.settings()?;
+        if let Some(model) = &session.model {
+            settings.model = model.clone();
+        }
+        Ok(settings)
     }
 
     /// Used from the next task on.
@@ -370,6 +386,22 @@ impl Backend {
 
     pub fn has_api_key(&self, model: &str) -> Result<bool> {
         self.keys.has(provider_of(model)?)
+    }
+
+    /// The saved key of the model's provider, or `None` to use the provider's variable. If the credential
+    /// store cannot be read, such as when the user denied the access, that error is given unless the
+    /// variable is set: the key may well be saved, so "no API key" would mislead.
+    fn api_key(&self, model: &str) -> Result<Option<String>> {
+        let error = match self.keys.get(provider_of(model)?) {
+            Ok(key) => return Ok(key),
+            Err(error) => error,
+        };
+        match key_variable(model) {
+            Some(variable) if std::env::var_os(variable).is_none() => Err(error.context(format!(
+                "the saved API key could not be read. Allow Codez to read it, or set {variable}"
+            ))),
+            _ => Ok(None),
+        }
     }
 
     pub fn delete_api_key(&self, model: &str) -> Result<()> {
@@ -408,20 +440,29 @@ fn done(before: &Usage, after: &Usage) -> TaskEnd {
         seconds: after.seconds - before.seconds,
         commands: (after.commands - before.commands) as usize,
         tokens: tokens(after) - tokens(before),
-        cost_usd: after.cost_usd.zip(before.cost_usd).map(|(after, before)| after - before),
+        // Unknown if a turn of this task had no price.
+        cost_usd: after
+            .cost_usd
+            .zip(before.cost_usd)
+            .filter(|_| after.unpriced_turns == before.unpriced_turns)
+            .map(|(after, before)| after - before),
     }
 }
 
 /// Why a message could not be added to a task.
 const NOT_RUNNING: &str = "no task is running in this session";
 
+/// True if the last message is the AI's final answer, with no tool call to go on with.
+fn ends_with_answer(messages: &[Message]) -> bool {
+    matches!(messages.last(), Some(Message::Assistant(message)) if message.tool_calls.is_empty())
+}
+
 /// Turns what the user sends into a message of the transcript.
-fn user_message(prompt: &Prompt, folder: &Path, store: &Path, ai: &AiClient) -> Result<Message> {
+fn user_message(prompt: &Prompt, folder: &Path, store: &Path, reads_pdf: bool) -> Result<Message> {
     let pictures =
         prompt.attachments.iter().filter(|attachment| matches!(attachment, Attachment::Picture(_))).count();
     ensure!(pictures <= MAX_PICTURES, "at most {MAX_PICTURES} pictures fit in one message");
-    let attached =
-        prompt.attachments.iter().map(|attachment| attach(attachment, folder, store, ai.reads_pdf()));
+    let attached = prompt.attachments.iter().map(|attachment| attach(attachment, folder, store, reads_pdf));
     Ok(Message::User { text: prompt.text.trim().to_owned(), attached: attached.collect::<Result<_>>()? })
 }
 

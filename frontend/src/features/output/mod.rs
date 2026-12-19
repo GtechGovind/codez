@@ -3,6 +3,7 @@
 mod background;
 mod cards;
 mod files;
+mod runs;
 pub mod state;
 pub mod text;
 
@@ -29,6 +30,7 @@ use crate::{
     ui::{self, IconName, SegmentColors, icon, take_press},
 };
 use files::Files;
+use runs::Runs;
 use state::{Log, Tab, whole_text};
 use text::OVERDRAW;
 
@@ -50,6 +52,8 @@ pub struct OutputPane {
     files: Files,
     /// The background processes that show the end of their output.
     opened_processes: HashSet<usize>,
+    /// What the user ran from a reply.
+    runs: Runs,
 }
 
 /// The colours of the bar: the terminal is dark in both themes, a file is a page.
@@ -104,6 +108,13 @@ impl OutputPane {
                 pane.files.pick(name.clone());
                 cx.notify();
             }
+            AppEvent::ShowFileAt(path, line) => {
+                pane.tab = Tab::Files;
+                let folder = pane.app.read(cx).session().map(|session| session.info.folder.clone());
+                pane.files.pick_at(path.clone(), *line, folder.as_deref());
+                cx.notify();
+            }
+            AppEvent::RunInTerminal(command) => pane.run_command(command.clone(), cx),
             _ => {}
         })
         .detach();
@@ -120,6 +131,7 @@ impl OutputPane {
             task: None,
             files: Files::default(),
             opened_processes: HashSet::new(),
+            runs: Runs::default(),
         }
     }
 
@@ -349,7 +361,7 @@ fn bar_button(
 impl Render for OutputPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_terminal(cx);
-        self.update_files(cx);
+        self.update_files(window.rem_size(), cx);
         if [&self.shown, &self.opened, &self.added].into_iter().any(|moment| moment.is_running(cx)) {
             window.request_animation_frame();
         }
@@ -373,7 +385,10 @@ impl Render for OutputPane {
             .child(self.bar(page, cx))
             // While another session is read from disk, the old commands have nothing to show.
             .when(self.app.read(cx).session().is_some(), |pane| match is_terminal {
-                true => pane.children(self.background(cx)).child(self.terminal(cx).opacity(1.0 - page)),
+                true => pane
+                    .children(self.background(cx))
+                    .children(self.runs(cx))
+                    .child(self.terminal(cx).opacity(1.0 - page)),
                 false => pane.child(self.files(cx).opacity(page)),
             })
     }

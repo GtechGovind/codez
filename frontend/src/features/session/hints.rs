@@ -127,7 +127,10 @@ pub fn group_line(commands: &[&Command]) -> Line {
     let files = |kinds: &[Deed]| {
         let words = commands.iter().filter_map(|command| deed(command));
         let words = words.filter(|words| kinds.contains(&Deed::of(words)));
-        let mut names: Vec<String> = words.flat_map(|words| words.what).collect();
+        // After a `cd`, the same name can be another file.
+        let in_folder =
+            |words: PlainWords| words.what.into_iter().map(move |name| (words.folder.clone(), name));
+        let mut names: Vec<_> = words.flat_map(in_folder).collect();
         names.sort();
         names.dedup();
         names.len()
@@ -238,6 +241,14 @@ mod tests {
     fn shown(command: &Command) -> String {
         let Line { title, hint, .. } = line(command);
         format!("{title} · {hint}")
+    }
+
+    #[test]
+    fn the_same_name_in_two_folders_is_two_files() {
+        let frontend = finished("cd frontend && sed -i s/a/b/ src/main.rs", "[exit 0, 0.1s]");
+        let backend = finished("cd backend && sed -i s/a/b/ src/main.rs", "[exit 0, 0.1s]");
+        let again = finished("cd backend && sed -i s/b/c/ src/main.rs", "[exit 0, 0.1s]");
+        assert_eq!(group_line(&[&frontend, &backend, &again]).hint, "changed 2 files");
     }
 
     #[test]

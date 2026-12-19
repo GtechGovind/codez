@@ -157,22 +157,23 @@ fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
     }
 }
 
-/// Saves the size and position when the window closes, or when the app quits.
+/// Saves the size and position when the window closes, or when the app quits in any way.
 fn remember_place(app: &Entity<AppState>, window: &mut Window, cx: &mut App) {
     let on_close = app.clone();
     window.on_window_should_close(cx, move |window, cx| {
         save_place(&on_close, window, cx);
         true
     });
-    let (on_quit, handle) = (app.clone(), window.window_handle());
-    cx.on_action(move |_: &Quit, cx| {
-        let app = on_quit.clone();
-        // Later, because the window cannot be read while it handles this action.
-        cx.defer(move |cx| {
-            let _ = handle.update(cx, |_, window, cx| save_place(&app, window, cx));
-            cx.quit();
-        });
-    });
+    let handle = window.window_handle();
+    // The place is saved below, as for any other quit.
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    // Any quit: the Quit action, the Dock, or when the user logs out.
+    let on_app_quit = app.clone();
+    cx.on_app_quit(move |cx| {
+        let _ = handle.update(cx, |_, window, cx| save_place(&on_app_quit, window, cx));
+        async {}
+    })
+    .detach();
 }
 
 fn save_place(app: &Entity<AppState>, window: &Window, cx: &mut App) {

@@ -3,7 +3,8 @@
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{ClipboardItem, Context, Pixels, Point};
 
-use super::{AppEvent, AppState, Route, Status};
+use super::{AppEvent, AppState, Route, Status, title_of};
+use crate::features::sidebar::selection::Selection;
 
 /// What is open for one session. Only one at a time.
 #[derive(Debug, Clone, PartialEq)]
@@ -14,6 +15,17 @@ pub enum SessionPopup {
     Rename { id: String },
     /// The question before it is deleted.
     Delete { id: String },
+    /// The question before the chats picked in the sidebar are deleted.
+    DeleteSelected,
+}
+
+/// How a click picks chats in the sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pick {
+    /// ⌘/Ctrl-click, or any click while picking: adds the chat or takes it out.
+    Toggle,
+    /// Shift-click: every chat from the last clicked one to this one.
+    Range,
 }
 
 impl AppState {
@@ -77,27 +89,47 @@ impl AppState {
         cx.notify();
     }
 
-    /// Moves a session out of the list. Nothing is lost.
+    /// Moves a session out of the list, with its subchats, as a delete takes them too. Nothing is lost.
     pub fn archive_session(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.refuse_while_working(id, cx) {
+        let ids = self.with_subchats(id);
+        if ids.iter().any(|id| self.refuse_while_working(id, cx)) {
             return;
         }
-        match self.bridge.backend().archive_session(id, true) {
-            Ok(()) => {
+        let archived = self.set_archived(&ids, true);
+        // Also those archived before one failed: they are out of the list.
+        for id in &ids {
+            if self.session_info(id).is_some_and(|session| session.is_archived) {
                 self.leave_session(id, cx);
-                self.edit_info(id, |info| info.is_archived = true);
-                self.add_toast("Session archived".into(), false, Some(id.into()), cx);
             }
+        }
+        match archived {
+            Ok(()) => self.add_toast("Session archived".into(), false, Some(id.into()), cx),
             Err(error) => self.toast(format!("The session could not be archived: {error:#}"), cx),
         }
     }
 
+    /// Brings back a session from the archive, with its subchats.
     pub fn bring_back_session(&mut self, id: &str, cx: &mut Context<Self>) {
-        match self.bridge.backend().archive_session(id, false) {
-            Ok(()) => self.edit_info(id, |info| info.is_archived = false),
-            Err(error) => self.toast(format!("The session could not be brought back: {error:#}"), cx),
+        let ids = self.with_subchats(id);
+        if let Err(error) = self.set_archived(&ids, false) {
+            self.toast(format!("The session could not be brought back: {error:#}"), cx);
         }
         cx.notify();
+    }
+
+    /// The session and the subchats it started.
+    fn with_subchats(&self, id: &str) -> Vec<String> {
+        let subchats = self.sessions.iter().filter(|session| session.parent.as_deref() == Some(id));
+        std::iter::once(id.to_owned()).chain(subchats.map(|session| session.id.clone())).collect()
+    }
+
+    /// Archives or brings back each session, and shows those that the backend has changed.
+    fn set_archived(&mut self, ids: &[String], is_archived: bool) -> anyhow::Result<()> {
+        for id in ids {
+            self.bridge.backend().archive_session(id, is_archived)?;
+            self.edit_info(id, |info| info.is_archived = is_archived);
+        }
+        Ok(())
     }
 
     /// Makes a copy and opens it.
@@ -113,6 +145,7 @@ impl AppState {
                 Ok(copy) => {
                     let id = copy.id.clone();
                     app.sessions.insert(0, copy);
+                    app.changed_list();
                     app.open_session(&id, cx);
                 }
                 Err(error) => app.toast(format!("The session could not be duplicated: {error:#}"), cx),
@@ -170,15 +203,185 @@ impl AppState {
             let deleted = deleted.await;
             let _ = app.update(cx, |app, cx| match deleted {
                 Ok(()) => {
-                    app.leave_session(&id, cx);
-                    app.sessions.retain(|session| session.id != id);
-                    app.open.remove(&id);
-                    app.toast("Session deleted", cx);
+                    app.forget_deleted(&id, cx);
+                    app.toast_success("Session deleted", cx);
                 }
                 Err(error) => app.toast(format!("The session could not be deleted: {error:#}"), cx),
             });
         })
         .detach();
+    }
+
+    /// Takes a deleted session out of the list, with its subchats, which are deleted with it.
+    fn forget_deleted(&mut self, id: &str, cx: &mut Context<Self>) {
+        let is_gone = |session: &SessionInfo| session.id == id || session.parent.as_deref() == Some(id);
+        let gone: Vec<String> = self
+            .sessions
+            .iter()
+            .filter(|session| is_gone(session))
+            .map(|session| session.id.clone())
+            .collect();
+        for gone in &gone {
+            self.leave_session(gone, cx);
+            self.open.remove(gone);
+        }
+        self.sessions.retain(|session| !is_gone(session));
+        self.changed_list();
+        cx.notify();
+    }
+
+    // ---- Several chats at once ----
+
+    /// Starts picking chats with this one, as the menu's "Select…" does.
+    pub fn start_selection(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.selection = None;
+        self.select_session(id, Pick::Toggle, cx);
+    }
+
+    /// Picks a chat, or takes it out. A chat of the other list, the folders or the archive, starts anew.
+    pub fn select_session(&mut self, id: &str, pick: Pick, cx: &mut Context<Self>) {
+        let Some(in_archive) = self.session_info(id).map(|session| session.is_archived) else { return };
+        let mut selection = match self.selection.take() {
+            Some(selection) if selection.in_archive == in_archive => selection,
+            _ => Selection::new(in_archive),
+        };
+        let left_out = match pick {
+            Pick::Toggle => {
+                usize::from(selection.toggle(id, &self.sessions, |id| self.is_working(id)).is_err())
+            }
+            Pick::Range => selection.extend_to(id, &self.sessions, |id| self.is_working(id)),
+        };
+        self.keep_selection(selection, cx);
+        self.say_left_out(left_out, cx);
+    }
+
+    /// ⌘A: every chat of the folder of the last clicked chat.
+    pub fn select_all_in_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(mut selection) = self.selection.take() else { return };
+        let left_out = selection.select_all(&self.sessions, |id| self.is_working(id));
+        self.keep_selection(selection, cx);
+        self.say_left_out(left_out, cx);
+    }
+
+    /// Picking ends once nothing is picked.
+    fn keep_selection(&mut self, selection: Selection, cx: &mut Context<Self>) {
+        let is_empty = selection.is_empty(&self.sessions);
+        self.selection = (!is_empty).then_some(selection);
+        if is_empty {
+            cx.emit(AppEvent::FocusComposer);
+        }
+        cx.notify();
+    }
+
+    fn say_left_out(&mut self, left_out: usize, cx: &mut Context<Self>) {
+        match left_out {
+            0 => {}
+            1 => self.toast("This chat is working. Stop it first to select it.", cx),
+            count => self.toast(format!("{count} chats are working, so they were not selected."), cx),
+        }
+    }
+
+    pub fn end_selection(&mut self, cx: &mut Context<Self>) {
+        if self.selection.take().is_some() {
+            if self.popup == Some(SessionPopup::DeleteSelected) {
+                self.popup = None;
+            }
+            cx.emit(AppEvent::FocusComposer);
+            cx.notify();
+        }
+    }
+
+    /// Archives the picked chats at once, or brings them back in the Archived list. The toast can undo it.
+    pub fn archive_selected(&mut self, cx: &mut Context<Self>) {
+        let Some(selection) = self.selection.take() else { return };
+        let is_archived = !selection.in_archive;
+        let count = selection.picked(&self.sessions).len();
+        let (mut done, mut failed) = (Vec::new(), Vec::new());
+        for id in selection.ids(&self.sessions) {
+            let result = match self.is_working(&id) {
+                true => Err(anyhow::anyhow!("it is working")),
+                false => self.set_archived(std::slice::from_ref(&id), is_archived),
+            };
+            match result {
+                Ok(()) => done.push(id),
+                Err(error) => failed.push((id, error)),
+            }
+        }
+        if is_archived {
+            for id in &done {
+                self.leave_session(id, cx);
+            }
+        }
+        match (failed.first(), is_archived) {
+            (Some((_, error)), _) => {
+                let what = if is_archived { "archived" } else { "brought back" };
+                let names = self.names(failed.iter().map(|(id, _)| id.as_str()));
+                self.toast(format!("{names} could not be {what}: {error:#}"), cx);
+            }
+            (None, true) => {
+                let mut ids = done.into_iter();
+                self.add_toast(chats(count, "archived").into(), false, ids.next(), cx);
+                if let Some(toast) = self.toasts.last_mut() {
+                    toast.archived_too = ids.collect();
+                }
+            }
+            (None, false) => self.toast_success(chats(count, "brought back"), cx),
+        }
+        cx.emit(AppEvent::FocusComposer);
+        cx.notify();
+    }
+
+    pub fn ask_to_delete_selected(&mut self, cx: &mut Context<Self>) {
+        if self.selection.is_some() {
+            self.open_popup(SessionPopup::DeleteSelected, cx);
+        }
+    }
+
+    /// Deletes the picked chats with their subchats. If some fail, the rest still go, and one toast names
+    /// those that stay.
+    pub fn delete_selected(&mut self, cx: &mut Context<Self>) {
+        self.close_popup(cx);
+        let Some(selection) = self.selection.take() else { return };
+        cx.notify();
+        let (working, roots): (Vec<String>, Vec<String>) =
+            selection.roots(&self.sessions).into_iter().partition(|id| self.is_working(id));
+        let deleted = self.bridge.run(cx, move |backend| {
+            roots.into_iter().map(|id| (backend.delete_session(&id), id)).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |app, cx| {
+            let deleted = deleted.await;
+            let _ = app.update(cx, |app, cx| {
+                let mut failed: Vec<String> = working;
+                let mut error = None;
+                let mut count = 0;
+                for (result, id) in deleted {
+                    match result {
+                        Ok(()) => {
+                            app.forget_deleted(&id, cx);
+                            count += 1;
+                        }
+                        Err(problem) => {
+                            error.get_or_insert(problem);
+                            failed.push(id);
+                        }
+                    }
+                }
+                if failed.is_empty() {
+                    return app.toast_success(chats(count, "deleted"), cx);
+                }
+                let names = app.names(failed.iter().map(String::as_str));
+                let why = error.map_or("it is working".into(), |error| format!("{error:#}"));
+                app.toast(format!("{names} could not be deleted: {why}"), cx);
+            });
+        })
+        .detach();
+    }
+
+    /// The titles of these sessions, for a toast: `"A", "B"`.
+    fn names<'a>(&self, ids: impl Iterator<Item = &'a str>) -> String {
+        let name =
+            |id: &str| self.session_info(id).map_or(id.to_owned(), |session| title_of(&session.title).into());
+        ids.map(|id| format!("\"{}\"", name(id))).collect::<Vec<_>>().join(", ")
     }
 
     /// Shows Home if this session is on screen. Home keeps its folder.
@@ -198,5 +401,13 @@ impl AppState {
             self.toast("This session is working. Stop it first.", cx);
         }
         is_working
+    }
+}
+
+/// `3 chats deleted`
+pub fn chats(count: usize, what: &str) -> String {
+    match count {
+        1 => format!("1 chat {what}"),
+        count => format!("{count} chats {what}"),
     }
 }

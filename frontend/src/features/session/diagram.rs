@@ -1,85 +1,82 @@
-//! Mermaid diagrams in replies. A ` ```mermaid ` block is drawn as a picture in the colours of the app.
-//! It stays a block of code while it is still being written, and if it has a mistake.
+//! Diagrams and pictures in replies. A ` ```mermaid ` block is drawn in the colours of the app, and a
+//! ` ```svg ` block as its picture. They are drawn on a background thread and kept by their text. While a
+//! reply is still written, the last version that could be drawn shows; a mistake shows a card that says
+//! why. A paragraph that is only a picture shows it with the same large view as diagrams, and
+//! [`super::pictures::InlinePictures`] does the same for a picture in a line of text.
 
-use std::sync::Arc;
+mod block;
+mod drawing;
+mod export;
+mod mistake;
+mod svg_text;
+mod viewer;
+#[cfg(test)]
+mod window_tests;
+mod zoom;
+
+use std::{
+    path::PathBuf,
+    sync::{Arc, OnceLock},
+};
 
 use gpui_kit::{
-    App, ElementId, Image, ImageFormat, IntoElement, SharedString, SvgRenderer, SvgTextFont, Window,
+    App, ElementId, IntoElement, Window,
     component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node},
-    div, img,
-    prelude::*,
-    px,
-};
-use merman::{MermaidConfig, Renderer, svg::SvgPipeline};
-
-use super::message::CodeActions;
-use crate::theme::{
-    Colors, Theme, colors, mermaid, radius,
-    tokens::{FONT, scaled},
+    div,
 };
 
-const LANGUAGE: &str = "mermaid";
+use self::drawing::Kind;
+pub use self::viewer::{Look, Shown, large_view_if_open, open_button, open_large, state_of};
+use super::pictures::ReplyPicture;
+
+/// The name of the nodes of this plugin.
+const NAME: &str = "diagram";
 /// A wide diagram shrinks to the width of the chat, but only so far that its text can still be read.
 /// After that it scrolls.
 const SMALLEST_SCALE: f32 = 0.6;
 
-/// Finds the diagrams in a reply and shows them.
+/// Finds the diagrams in a reply, and the pictures that stand alone, and shows them.
 pub struct Diagrams {
-    renderer: SvgRenderer,
+    /// Where the pictures of the reply are. Without it, pictures are left to the text.
+    folder: Option<PathBuf>,
+    /// The reply is written to its end, so a block without its closing fence is whole too.
+    is_finished: bool,
 }
 
-/// One diagram, drawn for both themes, so that a change of the theme needs no new drawing.
-struct Diagram {
-    source: SharedString,
-    light: Arc<Image>,
-    dark: Arc<Image>,
-    width: f32,
-    height: f32,
+/// What a node of this plugin shows.
+enum Block {
+    Drawing {
+        slot: Option<Arc<drawing::Slot>>,
+        is_whole: bool,
+        /// A block without its closing fence, all of it, for when the reply ends without one.
+        unclosed: Option<Unclosed>,
+    },
+    Picture(ReplyPicture),
+}
+
+/// Taken from the cache only if the reply ends without the fence, see [`Diagrams::finished`].
+struct Unclosed {
+    kind: Kind,
+    source: String,
+    slot: OnceLock<Arc<drawing::Slot>>,
 }
 
 impl Diagrams {
-    pub fn new(cx: &App) -> Self {
-        Self { renderer: cx.svg_renderer() }
+    pub fn new(_: &App) -> Self {
+        Self { folder: None, is_finished: false }
     }
 
-    /// A quick check of the Markdown of a reply.
-    pub fn are_in(markdown: &str) -> bool {
-        markdown.lines().any(|line| {
-            let fence = line.trim_start_matches([' ', '>', '\t']);
-            let info = fence.trim_start_matches(['`', '~']);
-            fence.len() - info.len() >= 3 && is_mermaid(info)
-        })
+    /// Whether the reply is written to its end. Then a block whose closing fence never came is drawn whole,
+    /// and says why if it cannot be. Only the drawing depends on it, so the reply is not parsed again.
+    pub fn finished(mut self, is_finished: bool) -> Self {
+        self.is_finished = is_finished;
+        self
     }
 
-    /// `None` if the source has a mistake.
-    fn draw(&self, source: &str) -> Option<Diagram> {
-        let light = self.svg(source, &Colors::light(), false)?;
-        let dark = self.svg(source, &Colors::dark(), true)?;
-        let (width, height) = size_of(&light)?;
-        let image = |svg: String| Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
-        let source = source.to_owned().into();
-        Some(Diagram { source, light: image(light), dark: image(dark), width, height })
-    }
-
-    fn svg(&self, source: &str, colors: &Colors, is_dark: bool) -> Option<String> {
-        let renderer = self.renderer.clone();
-        let drawer = Renderer::builder()
-            .with_site_config(MermaidConfig::from_value(mermaid::config(colors, is_dark)))
-            .with_svg_pipeline(SvgPipeline::resvg_safe())
-            // Measured by what draws it, so that the text fits into its boxes.
-            .with_line_width_measurer(move |text, style| {
-                let font = SvgTextFont {
-                    family: style.font_family.as_deref().unwrap_or(FONT),
-                    size: style.font_size as f32,
-                    weight: style.font_weight.as_deref().unwrap_or("normal"),
-                    style: style.font_style.as_deref().unwrap_or("normal"),
-                };
-                renderer.measure_text_width(text, &font).ok().map(f64::from)
-            })
-            .build()
-            .ok()?;
-        let svg = drawer.render_svg(&mermaid::with_readable_text(source, colors, is_dark)).ok()?;
-        Some(svg.svg().to_owned())
+    /// Also shows the pictures that stand alone in a paragraph, from `folder`, with the large view.
+    pub fn with_pictures_in(mut self, folder: PathBuf) -> Self {
+        self.folder = Some(folder);
+        self
     }
 }
 
@@ -89,56 +86,63 @@ impl MarkdownPlugin for Diagrams {
     }
 
     fn name(&self) -> &str {
-        LANGUAGE
+        NAME
     }
 
     fn parse(&self, node: &Node, cx: &MarkdownParseContext<'_>) -> Option<MarkdownNode> {
-        let Node::Code(code) = node else { return None };
-        let markdown = cx.node_source(node)?;
-        if !is_mermaid(code.lang.as_deref()?) || !is_closed(markdown) {
-            return None;
+        match node {
+            Node::Code(code) => {
+                let kind = kind_of(code.lang.as_deref()?)?;
+                let markdown = cx.node_source(node)?;
+                let is_whole = is_closed(markdown);
+                let source = if is_whole { Some(code.value.as_str()) } else { written_lines(&code.value) };
+                let slot = source.map(|source| drawing::slot(kind, source));
+                let unclosed =
+                    (!is_whole).then(|| Unclosed { kind, source: code.value.clone(), slot: OnceLock::new() });
+                let block = Block::Drawing { slot, is_whole, unclosed };
+                let label = if kind == Kind::Svg { "Picture" } else { "Diagram" };
+                Some(
+                    MarkdownNode::new(NAME, block)
+                        .text(code.value.clone())
+                        .markdown(markdown.to_owned())
+                        .accessibility_label(label),
+                )
+            }
+            Node::Paragraph(paragraph) => {
+                let folder = self.folder.as_deref()?;
+                let [Node::Image(image)] = paragraph.children.as_slice() else { return None };
+                let markdown = cx.node_source(node)?;
+                let picture = ReplyPicture::at(&image.url, &image.alt, folder);
+                Some(
+                    MarkdownNode::new(NAME, Block::Picture(picture))
+                        .text(image.alt.clone())
+                        .markdown(markdown.to_owned())
+                        .accessibility_label("Picture"),
+                )
+            }
+            _ => None,
         }
-        let diagram = self.draw(&code.value)?;
-        Some(
-            MarkdownNode::new(LANGUAGE, diagram)
-                .text(code.value.clone())
-                .markdown(markdown.to_owned())
-                .accessibility_label("Diagram"),
-        )
     }
 
-    fn render(&self, node: &MarkdownNode, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let Some(diagram) = node.data::<Diagram>() else { return div().into_any_element() };
-        let image = if cx.global::<Theme>().is_dark { &diagram.dark } else { &diagram.light };
-        let picture = img(image.clone())
-            .w_full()
-            .min_w(scaled(diagram.width * SMALLEST_SCALE))
-            .max_w(scaled(diagram.width))
-            .aspect_ratio(diagram.width / diagram.height)
-            .mx_auto();
+    fn render(&self, node: &MarkdownNode, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Some(block) = node.data::<Block>() else { return div().into_any_element() };
         let id = ElementId::from(("diagram", node.source_range().map_or(0, |range| range.start)));
-        let scrolled = div().id("picture").w_full().p(px(16.0)).overflow_x_scroll().child(picture);
-        let copy = div()
-            .absolute()
-            .top(px(8.0))
-            .right(px(8.0))
-            .child(CodeActions::of_diagram(diagram.source.clone()));
-        div()
-            .id(id)
-            .relative()
-            .w_full()
-            .rounded(radius::GROUP)
-            .border_1()
-            .border_color(colors(cx).line)
-            .overflow_hidden()
-            .child(scrolled)
-            .child(copy)
-            .into_any_element()
+        match block {
+            Block::Drawing { unclosed: Some(unclosed), .. } if self.is_finished => {
+                let slot = unclosed.slot.get_or_init(|| drawing::slot(unclosed.kind, &unclosed.source));
+                block::DrawingBlock::new(id, Some(slot.clone()), true).into_any_element()
+            }
+            Block::Drawing { slot, is_whole, .. } => {
+                block::DrawingBlock::new(id, slot.clone(), *is_whole).into_any_element()
+            }
+            Block::Picture(picture) => picture.clone().element(id).into_any_element(),
+        }
     }
 }
 
-fn is_mermaid(info: &str) -> bool {
-    info.split_whitespace().next().is_some_and(|language| language.eq_ignore_ascii_case(LANGUAGE))
+fn kind_of(info: &str) -> Option<Kind> {
+    let language = info.split_whitespace().next()?;
+    [Kind::Mermaid, Kind::Svg].into_iter().find(|kind| language.eq_ignore_ascii_case(kind.language()))
 }
 
 /// Whether the end of the block is there already. The reply may still be on its way.
@@ -149,25 +153,24 @@ fn is_closed(markdown: &str) -> bool {
         && (fence.chars().all(|letter| letter == '`') || fence.chars().all(|letter| letter == '~'))
 }
 
-/// Width and height of a drawing, from its `viewBox`.
-fn size_of(svg: &str) -> Option<(f32, f32)> {
-    let numbers = svg.split_once("viewBox=\"")?.1.split_once('"')?.0;
-    let mut numbers = numbers.split_whitespace().skip(2).map(str::parse::<f32>);
-    let size = (numbers.next()?.ok()?, numbers.next()?.ok()?);
-    (size.0 > 0.0 && size.1 > 0.0).then_some(size)
+/// The lines of a block that is still written, without the one that is not finished. Drawn only at the
+/// end of a line, so that a long reply does not draw its diagram again with each word.
+fn written_lines(source: &str) -> Option<&str> {
+    let (lines, _) = source.rsplit_once('\n')?;
+    (!lines.trim().is_empty()).then_some(lines)
 }
 
 #[cfg(test)]
 mod tests {
-    use gpui_kit::TestAppContext;
-
     use super::*;
 
     #[test]
-    fn only_a_finished_mermaid_block_is_a_diagram() {
-        assert!(Diagrams::are_in("Look:\n\n```mermaid\nflowchart LR\n```"));
-        assert!(!Diagrams::are_in("```rust\nfn main() {}\n```"));
-        assert!(!Diagrams::are_in("I can draw with mermaid."));
+    fn mermaid_and_svg_blocks_are_drawn() {
+        assert_eq!(kind_of("SVG"), Some(Kind::Svg));
+        assert_eq!(kind_of("rust"), None);
+        assert_eq!(kind_of("svg"), Some(Kind::Svg));
+        assert_eq!(kind_of("mermaid title"), Some(Kind::Mermaid));
+        assert_eq!(kind_of("svgx"), None);
     }
 
     #[test]
@@ -178,12 +181,10 @@ mod tests {
         assert!(!is_closed("```mermaid"));
     }
 
-    #[gpui_kit::test]
-    fn a_mistake_leaves_the_code(cx: &mut TestAppContext) {
-        let diagrams = cx.update(|cx| Diagrams::new(cx));
-        let diagram = diagrams.draw("flowchart LR\n  a[Ask] --> b[Answer]").unwrap();
-        assert!(diagram.width > diagram.height);
-        assert!(diagrams.draw("flowchart LR\n  a[Ask --> ").is_none());
-        assert!(diagrams.draw("this is no diagram").is_none());
+    #[test]
+    fn only_finished_lines_are_drawn_while_written() {
+        assert_eq!(written_lines("flowchart LR\n  a --> b\n  b -"), Some("flowchart LR\n  a --> b"));
+        assert_eq!(written_lines("flowchart LR"), None);
+        assert_eq!(written_lines("\n  "), None);
     }
 }

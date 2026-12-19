@@ -107,8 +107,20 @@ pub fn key_to_save(provider: Provider, typed: &str, is_connected: bool) -> Resul
 /// The model a new user starts with. `None` if Ollama has no models.
 pub fn first_model(provider: Provider, ollama_models: Option<&[String]>) -> Option<String> {
     if provider == models::OLLAMA {
-        return ollama_models?.first().map(|name| format!("ollama::{name}"));
+        return first_ollama_model(ollama_models?).map(|name| format!("ollama::{name}"));
     }
     let model = models::MODELS.iter().find(|model| model.provider == provider)?;
     Some(model.name.into())
+}
+
+/// A model made for code first, then one that follows instructions. A model that only makes embeddings,
+/// such as `nomic-embed-text`, cannot chat, so it is the last choice.
+fn first_ollama_model(installed: &[String]) -> Option<&String> {
+    let has = |name: &String, word: &str| name.to_lowercase().contains(word);
+    let can_chat = |name: &&String| !has(name, "embed");
+    let with = |word: &str| installed.iter().filter(can_chat).find(|name| has(name, word));
+    with("coder")
+        .or_else(|| with("instruct"))
+        .or_else(|| installed.iter().find(can_chat))
+        .or(installed.first())
 }

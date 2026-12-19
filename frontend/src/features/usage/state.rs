@@ -4,7 +4,7 @@
 
 use codez_backend::domain::{ModelUsage, SessionInfo};
 
-use crate::models::{OLLAMA, price, provider_of};
+use crate::models::{OLLAMA, price, provider_of, split_effort};
 
 const DAY_S: i64 = 24 * 60 * 60;
 const MONTHS: [&str; 12] =
@@ -76,6 +76,8 @@ pub struct ModelRow {
     /// Without the thinking level.
     pub name: String,
     pub usage: ModelUsage,
+    /// Some of its use had no price, so its cost is at least the one shown.
+    pub is_partly_priced: bool,
 }
 
 impl Summary {
@@ -91,6 +93,7 @@ impl ModelRow {
     pub fn cost(&self) -> String {
         match self.usage.cost_usd {
             _ if provider_of(&self.name) == Some(OLLAMA) => "Free".into(),
+            Some(cost) if self.is_partly_priced => format!("≥ {}", dollars(cost)),
             Some(cost) => dollars(cost),
             None => "–".into(),
         }
@@ -152,13 +155,19 @@ impl Summary {
 
     fn add_model(&mut self, name: &str, part: &ModelUsage) {
         let Some(row) = self.models.iter_mut().find(|row| row.name == name) else {
-            return self.models.push(ModelRow { name: name.into(), usage: part.clone() });
+            let row = ModelRow { name: name.into(), usage: part.clone(), is_partly_priced: false };
+            return self.models.push(row);
         };
+        // A part without a price adds nothing, as in the total of the summary. The row says so.
+        row.is_partly_priced |= row.usage.cost_usd.is_some() != part.cost_usd.is_some();
         let total = &mut row.usage;
         total.input_tokens += part.input_tokens;
         total.cached_tokens += part.cached_tokens;
         total.output_tokens += part.output_tokens;
-        total.cost_usd = total.cost_usd.zip(part.cost_usd).map(|(total, part)| total + part);
+        total.cost_usd = match (total.cost_usd, part.cost_usd) {
+            (Some(total), Some(part)) => Some(total + part),
+            (total, part) => total.or(part),
+        };
     }
 
     /// The part of the input that came from the cache, such as `63%`.
@@ -244,14 +253,21 @@ fn share(part: u64, whole: u64) -> String {
     }
 }
 
-/// `claude-opus-5-5-high` -> `claude-opus-5-5`. The ending is how much the model thinks.
+/// `claude-opus-5-5-high` -> `claude-opus-5-5`. The ending is how much the model thinks. Only for a model
+/// we know, or one of a provider other than Ollama: a local model can end in such a word itself, as in
+/// `qwen3.8-max`.
 fn without_level(model: &str) -> &str {
-    let levels = ["-minimal", "-low", "-medium", "-xhigh", "-high"];
-    if let Some(name) = levels.iter().find_map(|level| model.strip_suffix(level)) {
+    // A local model has no levels, though its name can end in one.
+    if provider_of(model) == Some(OLLAMA) {
+        return model;
+    }
+    if let (name, Some(_)) = split_effort(model) {
         return name;
     }
-    // "max" can also be a part of the name itself, as in `qwen3.8-max`.
-    model.strip_suffix("-max").filter(|name| price(name).is_some()).unwrap_or(model)
+    let is_known =
+        |name: &&str| price(name).is_some() || provider_of(name).is_some_and(|provider| provider != OLLAMA);
+    let levels = ["-minimal", "-low", "-medium", "-xhigh", "-high", "-max"];
+    levels.iter().filter_map(|level| model.strip_suffix(level)).find(is_known).unwrap_or(model)
 }
 
 /// The session used only local models.
@@ -277,5 +293,27 @@ pub fn tokens(count: u64) -> String {
         0..1_000 => count.to_string(),
         1_000..999_500 => format!("{:.0}k", count as f64 / 1e3),
         _ => format!("{:.1}M", count as f64 / 1e6),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_local_model_keeps_its_ending() {
+        assert_eq!(without_level("claude-opus-5-5-high"), "claude-opus-5-5");
+        assert_eq!(without_level("ollama::foo-low"), "ollama::foo-low");
+        assert_eq!(without_level("ollama::qwen3.8-max"), "ollama::qwen3.8-max");
+    }
+
+    #[test]
+    fn a_part_without_price_does_not_hide_the_cost_of_the_others() {
+        let mut summary = Summary::new(&[], Range::All, 0, 0);
+        let part = |cost_usd| ModelUsage { cost_usd, ..ModelUsage::default() };
+        summary.add_model("gpt-6.2-sol", &part(Some(1.0)));
+        summary.add_model("gpt-6.2-sol", &part(None));
+        summary.add_model("gpt-6.2-sol", &part(Some(0.5)));
+        assert_eq!(summary.models[0].usage.cost_usd, Some(1.5));
     }
 }

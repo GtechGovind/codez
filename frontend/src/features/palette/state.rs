@@ -6,12 +6,19 @@ use codez_backend::domain::{SearchHit, SessionInfo};
 
 use crate::actions::{Shortcut, UserAction, shortcut_of};
 
-const ACTIONS: [UserAction; 6] = [
+/// Every action but the palette itself.
+const ACTIONS: [UserAction; 12] = [
     UserAction::NewSession,
     UserAction::SwitchModel,
     UserAction::OpenFolder,
+    UserAction::FindInSession,
+    UserAction::RenameSession,
     UserAction::ToggleOutputPane,
+    UserAction::ToggleSidebar,
     UserAction::EditTranscript,
+    UserAction::PreviousSession,
+    UserAction::NextSession,
+    UserAction::Stop,
     UserAction::OpenSettings,
 ];
 pub const USAGE: &str = "Usage and cost";

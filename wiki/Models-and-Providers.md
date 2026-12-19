@@ -6,7 +6,7 @@ endpoint that speaks one of their APIs.
 ## Choosing a model
 
 Press <kbd>⌘</kbd> <kbd>M</kbd> (<kbd>Ctrl</kbd> <kbd>M</kbd>) to switch the model. The new model takes over from
-the next turn, with the whole transcript. The default for new sessions is in **Settings → Models and prices**.
+the next task, with the whole transcript. The default for new sessions is in **Settings → Models and prices**.
 
 ## Model names
 
@@ -29,8 +29,8 @@ Higher effort is slower and costs more, and often gives better results on hard t
 ## API keys
 
 Add a key in **Settings → Providers and keys**. It is kept in the credential store of your system, under the name
-of the provider. The terminal chat (`cargo run -p codez-backend --example chat`) reads keys from variables such as
-`OPENAI_API_KEY` instead.
+of the provider. If none is saved, Codez uses a variable such as `OPENAI_API_KEY`. The terminal chat
+(`cargo run -p codez-backend --example chat`) uses the same store and the same variables.
 
 ## Local models with Ollama
 

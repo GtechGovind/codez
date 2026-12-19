@@ -11,7 +11,7 @@ use gpui_kit::{
 
 use super::{
     CHAT_HEIGHT, Sidebar,
-    session_row::{DOT_GAP, DOT_LEFT},
+    session_row::{DOT_GAP, row_left},
 };
 use crate::{
     actions::{Run, UserAction},
@@ -83,7 +83,14 @@ impl Sidebar {
         }
     }
 
-    pub(super) fn name_field(&self, rename: &Rename, dot: Div, cx: &Context<Self>) -> Stateful<Div> {
+    /// `is_subchat`: the field is on the subchat's branch, as its row is.
+    pub(super) fn name_field(
+        &self,
+        rename: &Rename,
+        dot: Div,
+        is_subchat: bool,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let colors = colors(cx);
         let (accent, card) = (colors.accent, colors.card);
         // The border and the padding of the field are in the gap, so that the title stays in its place.
@@ -104,7 +111,7 @@ impl Sidebar {
             .flex_none()
             .items_center()
             .h(scaled(CHAT_HEIGHT))
-            .pl(px(DOT_LEFT))
+            .pl(px(row_left(is_subchat)))
             .gap(px(DOT_GAP - 8.0))
             .on_mouse_down_out(cx.listener(|sidebar, _, _, cx| sidebar.leave_name(cx)))
             .on_action(cx.listener(|sidebar, Run(action): &Run, _, cx| match action {

@@ -1,10 +1,15 @@
 //! Where the user writes: the text field, what to send next, and the bar with the controls.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+    sync::Arc,
+};
+
+use codez_backend::attachments::MAX_PICTURES;
 
 use gpui_kit::{
-    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, FocusHandle, Focusable, Pixels, SharedString,
-    Window,
+    AnyView, App, Bounds, ClickEvent, Context, Div, Entity, Focusable, Pixels, SharedString, Window,
     component::input::{Backspace, IndentInline, InputEvent, MoveDown, MoveUp, Textarea, TextareaState},
     div,
     prelude::*,
@@ -12,7 +17,8 @@ use gpui_kit::{
 };
 
 use super::{
-    attachments::{Draft, Item},
+    attach_box::append_within,
+    attachments::{Draft, Item, mention_at},
     context::{ContextMeter, ContextWarning},
     controls::Fit,
     recall::{Arrow, recall},
@@ -35,6 +41,8 @@ pub(super) struct Mention {
     pub start: usize,
     pub query: String,
     pub selected: usize,
+    /// The files that fit the query, found again only when the query or the files change.
+    pub matches: Vec<String>,
 }
 /// The height of a line on Home.
 const HOME_LINE: f32 = 24.0;
@@ -62,9 +70,13 @@ pub struct Composer {
     pub(super) mention: Option<Mention>,
     /// The files of a folder for `@`, once they were read.
     pub(super) project_files: Option<(PathBuf, Arc<Vec<String>>)>,
-    /// The picture that is shown large, and the focus that Esc closes it from.
-    pub(super) zoomed: Option<usize>,
-    pub(super) zoom_focus: FocusHandle,
+    /// While the files of the folder are read.
+    pub(super) files_loading: bool,
+    /// Counts the times the files were asked for, so that an older answer cannot replace a newer one.
+    pub(super) files_asked: u64,
+    /// The file each dropped, pasted or picked item came from, by item id, so a picture is not added twice.
+    pub(super) sources: HashMap<u64, PathBuf>,
+    /// The id of the picture that is shown large, and the focus that Esc closes it from.
     pub(super) model_picker: AnyView,
     pub(super) meter: Entity<ContextMeter>,
     warning: Entity<ContextWarning>,
@@ -91,6 +103,18 @@ impl Composer {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.subscribe_in(&input, window, Self::on_input).detach();
+        // A click can take the cursor out of the `@` word without a change of the text, and then the list of
+        // files closes at once. Only the start of the word is compared, because this can come before the news
+        // of a change of the text, which narrows the list.
+        cx.observe(&input, |composer: &mut Self, input, cx| {
+            let Some(start) = composer.mention.as_ref().map(|mention| mention.start) else { return };
+            let input = input.read(cx);
+            if mention_at(&input.value(), input.cursor()).is_none_or(|(at, _)| at != start) {
+                composer.mention = None;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(&app, window, Self::on_app_event).detach();
         cx.observe_in(&app, window, Self::follow_app).detach();
         Self {
@@ -108,8 +132,9 @@ impl Composer {
             offered_page: None,
             mention: None,
             project_files: None,
-            zoomed: None,
-            zoom_focus: cx.focus_handle(),
+            files_loading: false,
+            files_asked: 0,
+            sources: HashMap::new(),
             model_picker,
             bar: Bounds::default(),
             // Until the bar is measured, right after it is drawn the first time.
@@ -126,12 +151,14 @@ impl Composer {
     ) {
         match event {
             // With no file that fits, the `@` word is only a word, and Enter sends.
-            InputEvent::PressEnter { shift: false, .. } if !self.mention_matches().is_empty() => {
-                self.pick_mention(None, window, cx)
-            }
             InputEvent::PressEnter { shift: false, .. } => {
-                self.mention = None;
-                self.send(window, cx)
+                self.drop_moved_mention(cx);
+                if self.mention_matches().is_empty() {
+                    self.mention = None;
+                    self.send(window, cx)
+                } else {
+                    self.pick_mention(None, window, cx)
+                }
             }
             InputEvent::Change => {
                 let text = self.input.read(cx).value();
@@ -161,6 +188,12 @@ impl Composer {
         }
         // The event can come before the news that another session is shown.
         self.follow_session(window, cx);
+        // Not for what another session gets back, nor for the side panel.
+        let focus = match event {
+            AppEvent::FocusComposer | AppEvent::FillComposer(_) => true,
+            AppEvent::GiveBack(session, _) | AppEvent::NotSent(session, _, _) => *session == self.session,
+            _ => false,
+        };
         match event {
             // What the user typed already stays.
             AppEvent::FillComposer(text) => {
@@ -169,26 +202,39 @@ impl Composer {
                 self.set_text(&text, window, cx)
             }
             AppEvent::GiveBack(session, draft) if *session == self.session => {
-                let mut current = self.draft(cx);
-                current.append(draft.clone());
-                self.set_draft(current, window, cx);
-            }
-            AppEvent::GiveBack(session, draft) => {
-                self.drafts.entry(session.clone()).or_default().append(draft.clone())
+                self.give_back(draft.clone(), window, cx);
             }
             AppEvent::NotSent(session, draft, problem) if *session == self.session => {
-                let mut current = self.draft(cx);
-                current.append(draft.clone());
-                self.set_draft(current, window, cx);
-                self.problem = Some(problem.clone().into());
+                self.give_back(draft.clone(), window, cx);
+                let problem = match self.problem.take() {
+                    Some(left_out) => format!("{problem} {left_out}"),
+                    None => problem.clone(),
+                };
+                self.problem = Some(problem.into());
                 self.problem_text = Some(self.input.read(cx).value().to_string());
             }
-            AppEvent::NotSent(session, draft, _) => {
-                self.drafts.entry(session.clone()).or_default().append(draft.clone())
+            AppEvent::GiveBack(session, draft) | AppEvent::NotSent(session, draft, _) => {
+                let other = self.drafts.entry(session.clone()).or_default();
+                if append_within(other, draft.clone()) {
+                    self.app.update(cx, |app, cx| app.toast(pictures_left_out(), cx));
+                }
             }
             _ => {}
         }
-        self.input.update(cx, |input, cx| input.focus(window, cx));
+        if focus {
+            self.input.update(cx, |input, cx| input.focus(window, cx));
+        }
+    }
+
+    /// Puts a draft behind the one in the box. Pictures beyond the most that fit in one message are left
+    /// out, and the problem says so.
+    pub(super) fn give_back(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
+        let mut current = self.draft(cx);
+        let is_cut = append_within(&mut current, draft);
+        self.set_draft(current, window, cx);
+        if is_cut {
+            self.problem = Some(pictures_left_out().into());
+        }
     }
 
     fn follow_app(&mut self, _: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
@@ -217,12 +263,21 @@ impl Composer {
         Draft { text: self.input.read(cx).value().to_string(), items: self.items.clone() }
     }
 
+    /// The same as an empty [`Self::draft`], without copying it. It runs on every frame, so the text is read
+    /// where it is kept.
+    pub(super) fn has_nothing_to_send(&self, cx: &App) -> bool {
+        self.items.is_empty() && self.input.read(cx).text().chars().all(char::is_whitespace)
+    }
+
     fn set_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {
         self.items = draft.items;
+        // Only items that are still in a box need their source, so the map does not grow for the whole run.
+        let drafts = self.drafts.values().flat_map(|draft| &draft.items);
+        let kept: HashSet<u64> = self.items.iter().chain(drafts).map(|item| item.id).collect();
+        self.sources.retain(|id, _| kept.contains(id));
         self.problem = None;
         self.offered_page = None;
         self.mention = None;
-        self.zoomed = None;
         self.set_text(&draft.text, window, cx);
         cx.notify();
     }
@@ -259,7 +314,8 @@ impl Composer {
     /// Up and down go through the sent messages, as long as the user has not written anything. With the
     /// list of `@` open, they go through its files.
     fn on_arrow(&mut self, arrow: Arrow, window: &mut Window, cx: &mut Context<Self>) {
-        if self.mention.is_some() {
+        self.drop_moved_mention(cx);
+        if !self.mention_matches().is_empty() {
             self.move_mention(arrow, cx);
             cx.stop_propagation();
             return;
@@ -292,7 +348,7 @@ impl Composer {
         if draft.is_empty() {
             return;
         }
-        if let Some(problem) = draft.problem() {
+        if let Some(problem) = draft.problem().map(String::from).or_else(|| self.pdf_problem(&draft, cx)) {
             self.problem = Some(problem.into());
             cx.notify();
             return;
@@ -369,6 +425,7 @@ impl Composer {
                 composer.on_arrow(Arrow::Down, window, cx);
             }))
             .capture_action(cx.listener(|composer, _: &IndentInline, window, cx| {
+                composer.drop_moved_mention(cx);
                 if !composer.mention_matches().is_empty() {
                     composer.pick_mention(None, window, cx);
                     cx.stop_propagation();
@@ -436,6 +493,11 @@ impl Composer {
     }
 }
 
+/// Why some pictures of a draft that came back are not in the box.
+fn pictures_left_out() -> String {
+    format!("At most {MAX_PICTURES} pictures fit in one message; the others were left out.")
+}
+
 fn placeholder(app: &AppState) -> &'static str {
     match app.session() {
         Some(session) if session.is_working() => "Add to the task",
@@ -447,15 +509,15 @@ fn placeholder(app: &AppState) -> &'static str {
 impl Render for Composer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_home = self.app.read(cx).current.is_none();
-        // Esc is the Stop shortcut. It closes the large picture, the list of files or a problem first.
-        let escape = cx.listener(|composer, action: &Run, window, cx| {
+        // The cursor may have left the `@` word without a change of the text.
+        self.drop_moved_mention(cx);
+        // Esc is the Stop shortcut. It closes the list of files or a problem first. The large view of a picture
+        // handles Esc itself.
+        let escape = cx.listener(|composer, action: &Run, _window, cx| {
             if action.0 != UserAction::Stop {
                 return;
             }
-            if composer.zoomed.is_some() {
-                composer.close_zoom(window, cx);
-                cx.stop_propagation();
-            } else if composer.mention.take().is_some() {
+            if composer.mention.take().is_some() {
                 cx.notify();
                 cx.stop_propagation();
             } else if !composer.is_working(cx) && composer.problem.take().is_some() {
@@ -470,8 +532,7 @@ impl Render for Composer {
             .relative()
             .w_full()
             .child(self.card(is_home, window, cx))
-            .children(self.mention_list(is_home, cx))
-            .children(self.zoom(window, cx));
+            .children(self.mention_list(is_home, cx));
         if is_home {
             return composer.child(card).children(self.home_problem(cx));
         }

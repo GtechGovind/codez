@@ -26,7 +26,7 @@ the steps myself.
 | 8 | 2 | A command prints and goes on running | Its output so far is reported | `a_running_command_reports_its_output` |
 | 9 | 6 | Ask "who are you?" and "how do I rename a session?" | Codez; F2 or the menu | manual |
 
-**Code:** `backend/src/agent.rs`, `backend/prompt.md`
+**Code:** `backend/src/agent.rs`, `backend/prompts/system_prompt.md`
 
 **Status:** Done, TC9 left
 

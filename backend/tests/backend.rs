@@ -220,7 +220,8 @@ async fn the_end_of_the_last_task_is_kept() {
     };
     assert!((1.0..5.0).contains(&seconds), "{seconds}");
     assert_eq!((commands, tokens), (2, 2 * 1350));
-    assert_eq!(cost_usd, Some(after.usage.cost_usd.unwrap() - before.cost_usd.unwrap()));
+    let spent = after.usage.cost_usd.unwrap() - before.cost_usd.unwrap();
+    assert!((cost_usd.unwrap() - spent).abs() < 1e-12, "{cost_usd:?} {spent}");
 
     setup.run(&id, "Three").await;
     let Some(TaskEnd::Failed { message }) = setup.info(&id).last_task else { panic!("not failed") };

@@ -82,9 +82,9 @@ impl AiClient {
         self
     }
 
-    /// Ollama's models read pictures at most.
+    /// Ollama's local models read pictures at most.
     pub fn reads_pdf(&self) -> bool {
-        AdapterKind::from_model(&self.model).is_ok_and(|kind| kind != AdapterKind::Ollama)
+        super::reads_pdf(&self.model)
     }
 
     pub fn model(&self) -> &str {
@@ -144,7 +144,9 @@ impl AiClient {
                         on_event(Event::WritingCommand { characters });
                     }
                 }
-                ChatStreamEvent::End(end) => return self.reply(end),
+                ChatStreamEvent::End(end) => {
+                    return self.reply(end, self.is_anthropic && pauses_long(tools));
+                }
                 _ => {}
             }
         }
@@ -153,20 +155,28 @@ impl AiClient {
 
     // ---- Ours to genai ----
 
-    fn request(&self, prompt: &str, messages: &[Message], tools: &[ToolSpec]) -> ChatRequest {
+    fn request(&self, prompt: &str, messages: &[Message], tools_specs: &[ToolSpec]) -> ChatRequest {
         let mut messages: Vec<ChatMessage> =
             messages.iter().map(|message| self.chat_message(message)).collect();
-        // Anthropic only caches what we mark. Marking the last message caches the whole conversation, so
-        // the next turn pays the full price only for what is new. Other providers do this themselves.
-        if self.is_anthropic
-            && let Some(last) = messages.pop()
-        {
-            messages.push(last.with_options(CacheControl::Ephemeral));
+        let tools: Vec<Tool> = tools_specs
+            .iter()
+            .map(|spec| {
+                Tool::new(spec.name).with_description(spec.description).with_schema(spec.input.clone())
+            })
+            .collect();
+        // Other providers cache by themselves.
+        if !self.is_anthropic {
+            return ChatRequest::new(messages).with_system(prompt).with_tools(tools);
         }
-        let tools = tools.iter().map(|spec| {
-            Tool::new(spec.name).with_description(spec.description).with_schema(spec.input.clone())
-        });
-        ChatRequest::new(messages).with_system(prompt).with_tools(tools)
+        // Anthropic only caches what we mark. Marking the last message caches the whole conversation, so the
+        // next turn pays the full price only for what is new. The tools and the prompt, which come first, have
+        // their own mark for an hour: other sessions of the folder and turns after a long pause read them.
+        let last = if pauses_long(tools_specs) { CacheControl::Ephemeral1h } else { CacheControl::Ephemeral };
+        if let Some(message) = messages.pop() {
+            messages.push(message.with_options(last));
+        }
+        messages.insert(0, ChatMessage::system(prompt).with_options(CacheControl::Ephemeral1h));
+        ChatRequest::new(messages).with_tools(tools)
     }
 
     fn chat_message(&self, message: &Message) -> ChatMessage {
@@ -189,11 +199,13 @@ impl AiClient {
         if !text.trim().is_empty() {
             parts.push(ContentPart::Text(text.into()));
         }
-        let file = |file: &str, name: Option<&str>| match Binary::from_file(self.attachments.join(file)) {
-            Ok(binary) => {
+        let file = |file: &str, name: Option<&str>| match is_plain_name(file)
+            .then(|| Binary::from_file(self.attachments.join(file)))
+        {
+            Some(Ok(binary)) => {
                 ContentPart::Binary(Binary { name: name.map(Into::into).or(binary.name.clone()), ..binary })
             }
-            Err(_) => ContentPart::Text(format!(
+            _ => ContentPart::Text(format!(
                 "[codez] {} that the user sent is gone.",
                 name.unwrap_or("A picture")
             )),
@@ -243,7 +255,8 @@ impl AiClient {
 
     // ---- genai to ours ----
 
-    fn reply(&self, end: StreamEnd) -> Result<Reply, AiError> {
+    /// `all_for_an_hour`: every cache mark of the request was for an hour.
+    fn reply(&self, end: StreamEnd, all_for_an_hour: bool) -> Result<Reply, AiError> {
         let mut message = AssistantMessage { model: self.model.clone(), ..Default::default() };
         for part in end.captured_content.map(MessageContent::into_parts).unwrap_or_default() {
             match part {
@@ -273,12 +286,15 @@ impl AiClient {
 
         let usage = end.captured_usage.unwrap_or_default();
         let details = usage.prompt_tokens_details.unwrap_or_default();
+        let cache_write = count(details.cache_creation_tokens);
+        let split = details.cache_creation_details.map(|split| count(split.ephemeral_1h_tokens));
         Ok(Reply {
             message,
             tokens: Tokens {
                 input: count(usage.prompt_tokens),
                 cached: count(details.cached_tokens),
-                cache_write: count(details.cache_creation_tokens),
+                cache_write,
+                cache_write_1h: written_for_an_hour(cache_write, split, all_for_an_hour),
                 output: count(usage.completion_tokens),
             },
             cut_off,
@@ -308,6 +324,56 @@ fn length(input: &Value) -> usize {
     }
 }
 
+/// Whether the session often pauses for longer than Anthropic's 5 minutes of cache. Only the user's own
+/// sessions manage subchats: they wait for the user after each task, and for their subchats. Writing to the
+/// cache for an hour costs 2 times the input price instead of 1.25, which one such pause pays back.
+fn pauses_long(tools: &[ToolSpec]) -> bool {
+    tools.iter().any(|tool| tool.name == "agent")
+}
+
+/// The part of `cache_write` kept for an hour. Anthropic splits it by time in `split`. Without the split,
+/// it is all when every mark was for an hour, and none otherwise: the prompt is the only part marked for an
+/// hour then, and it is mostly read from the cache.
+fn written_for_an_hour(cache_write: u64, split: Option<u64>, all_for_an_hour: bool) -> u64 {
+    match split {
+        Some(hour) => hour.min(cache_write),
+        None if all_for_an_hour => cache_write,
+        None => 0,
+    }
+}
+
 fn count(tokens: Option<i32>) -> u64 {
     tokens.and_then(|tokens| u64::try_from(tokens).ok()).unwrap_or(0)
+}
+
+/// Whether `file` is only a file name, so that a changed transcript cannot send a file from elsewhere.
+fn is_plain_name(file: &str) -> bool {
+    let path = std::path::Path::new(file);
+    !file.is_empty()
+        && !file.contains(['/', '\\', ':'])
+        && file != ".."
+        && file != "."
+        && !path.is_absolute()
+        && path.components().count() == 1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_plain_name, written_for_an_hour};
+
+    #[test]
+    fn the_split_of_cache_writes_comes_from_the_provider_if_it_has_one() {
+        assert_eq!(written_for_an_hour(500, Some(300), false), 300);
+        assert_eq!(written_for_an_hour(500, Some(0), true), 0);
+        assert_eq!(written_for_an_hour(500, None, true), 500);
+        assert_eq!(written_for_an_hour(500, None, false), 0);
+    }
+
+    #[test]
+    fn only_a_plain_file_name_is_an_attachment() {
+        assert!(is_plain_name("1.png"));
+        for name in ["", ".", "..", "../secret", "a/b.png", "a\\b.png", "/etc/passwd", "C:x"] {
+            assert!(!is_plain_name(name), "{name}");
+        }
+    }
 }

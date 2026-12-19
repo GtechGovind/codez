@@ -10,12 +10,16 @@
 
 use std::{
     env,
-    io::{Write, stdin, stdout},
+    io::{BufRead, Write, stdin, stdout},
+    thread,
 };
 
 use anyhow::Result;
 use codez_backend::{Backend, domain::Event, keys::Keys};
-use tokio::{signal::ctrl_c, sync::mpsc::UnboundedReceiver};
+use tokio::{
+    signal::ctrl_c,
+    sync::mpsc::{UnboundedReceiver, unbounded_channel},
+};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -28,13 +32,16 @@ async fn main() -> Result<()> {
     let session = backend.create_session(&env::current_dir()?)?;
     println!("Session {} with {}", session.id, backend.settings()?.model);
 
+    let mut lines = typed_lines();
     loop {
         print!("\n> ");
         stdout().flush()?;
-        let mut text = String::new();
-        if stdin().read_line(&mut text)? == 0 {
-            return Ok(());
-        }
+        // Once Ctrl+C is watched, it no longer ends the program, so it is watched here too.
+        let text = tokio::select! {
+            line = lines.recv() => line,
+            _ = ctrl_c() => None,
+        };
+        let Some(text) = text else { return Ok(()) };
         if text.trim().is_empty() {
             continue;
         }
@@ -43,6 +50,20 @@ async fn main() -> Result<()> {
             Err(error) => println!("{error:#}"),
         }
     }
+}
+
+/// The lines that the user types. Read on a thread of their own, so that Ctrl+C can be watched meanwhile.
+fn typed_lines() -> UnboundedReceiver<String> {
+    let (sender, receiver) = unbounded_channel();
+    thread::spawn(move || {
+        for line in stdin().lock().lines() {
+            let Ok(line) = line else { return };
+            if sender.send(line).is_err() {
+                return;
+            }
+        }
+    });
+    receiver
 }
 
 /// Prints the events of one task.

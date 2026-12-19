@@ -173,7 +173,7 @@ impl Composer {
             .bg(ink)
             .when(is_stopping, |button| button.opacity(0.45))
             // Nothing to send yet.
-            .when(!is_working && self.draft(cx).is_empty(), |button| button.opacity(0.3))
+            .when(!is_working && self.has_nothing_to_send(cx), |button| button.opacity(0.3))
             .cursor_pointer()
             // GPUI cannot scale a button, so a press changes its colour instead.
             .hover(move |button| button.bg(ink.opacity(0.88)))

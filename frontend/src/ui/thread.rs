@@ -4,8 +4,8 @@
 use std::time::Instant;
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Div, Global, Hsla, Pixels, SharedString, Window, canvas, div, fill, point,
-    prelude::*, px, quad, size, transparent_black,
+    App, BorderStyle, Bounds, Corners, Div, Edges, Global, Hsla, Pixels, SharedString, Window, canvas, div,
+    fill, point, prelude::*, px, quad, size, transparent_black,
 };
 
 use crate::theme::{colors, mix, motion};
@@ -13,6 +13,8 @@ use crate::theme::{colors, mix, motion};
 const LINE_WIDTH: f32 = 2.0;
 /// Between the line and what is on it.
 const CLEAR: f32 = 3.0;
+/// Of the bend where a subchat's branch leaves the line.
+const BEND: f32 = 6.0;
 
 /// What the ring has to know about the open row: its id, and the colour of the ring.
 pub type Open = (SharedString, Hsla);
@@ -45,8 +47,8 @@ pub fn thread() -> Div {
         let thread = cx.default_global::<Thread>();
         // Where the rows are became known before anything is painted.
         let stops = std::mem::take(&mut thread.stops);
-        let open = stops.iter().find_map(|stop| Some((stop.x, stop.ring()?)));
-        thread.travel = open.as_ref().map(|(_, (id, ring))| {
+        let open = stops.iter().find_map(|stop| stop.ring());
+        thread.travel = open.as_ref().map(|(id, ring)| {
             let mut travel = Travel::to(thread.travel.take(), id.clone(), *ring, now);
             travel.shown = if is_still { *ring } else { travel.at(now) };
             travel
@@ -54,21 +56,30 @@ pub fn thread() -> Div {
         if thread.travel.as_ref().is_some_and(|travel| !is_still && travel.is_moving(now)) {
             window.request_animation_frame();
         }
-        let ring = open.zip(thread.travel.as_ref()).map(|((x, _), travel)| (x, travel.shown));
+        let ring = open.and(thread.travel.as_ref()).map(|travel| travel.shown);
 
         for strand in stops.chunk_by(|_, next| !next.is_start) {
             let (first, last) = (&strand[0], &strand[strand.len() - 1]);
             paint_line(first.x, first.y, last.y, line, window);
+            // A stop to the right of the line is a subchat: a branch bends to it.
+            let is_branch = |stop: &Stop| stop.x > first.x + 1.0;
+            for stop in strand.iter().filter(|stop| is_branch(stop)) {
+                paint_branch(first.x, stop.x, stop.y, line, window);
+            }
             // The way to the open row has the colour of the ring.
-            if let Some((_, ring)) = ring.filter(|(_, ring)| (first.y..=last.y).contains(&ring.y)) {
+            if let Some(ring) = ring.filter(|ring| (first.y..=last.y).contains(&ring.y)) {
                 paint_line(first.x, first.y, ring.y, ring.color, window);
+                if let Some(stop) = strand.iter().find(|stop| stop.open.is_some() && is_branch(stop)) {
+                    paint_branch(first.x, stop.x, stop.y, ring.color, window);
+                }
             }
             for stop in strand {
                 let side = stop.size + 2.0 * CLEAR;
                 paint_box(stop.x, stop.y, side, side / 2.0, shell, window);
             }
         }
-        if let Some((x, ring)) = ring {
+        if let Some(ring) = ring {
+            let x = ring.x;
             paint_box(x, ring.y, ring.size + 2.0 * CLEAR, ring.radius + CLEAR, shell, window);
             let around = square(x, ring.y, ring.size);
             let width = px(ring.width);
@@ -82,6 +93,16 @@ pub fn thread() -> Div {
 fn paint_line(x: f32, top: f32, bottom: f32, color: Hsla, window: &mut Window) {
     let corner = point(px(x - LINE_WIDTH / 2.0), px(top));
     window.paint_quad(fill(Bounds::new(corner, size(px(LINE_WIDTH), px(bottom - top))), color));
+}
+
+/// From the line at `x` down and around a bend to the right, to the stop at `to`.
+fn paint_branch(x: f32, to: f32, y: f32, color: Hsla, window: &mut Window) {
+    let bend = BEND.min(to - x);
+    let half = LINE_WIDTH / 2.0;
+    let bounds = Bounds::from_corners(point(px(x - half), px(y - bend - half)), point(px(to), px(y + half)));
+    let corners = Corners { bottom_left: px(bend + half), ..Corners::default() };
+    let width = Edges { left: px(LINE_WIDTH), bottom: px(LINE_WIDTH), ..Edges::default() };
+    window.paint_quad(quad(bounds, corners, transparent_black(), width, color, BorderStyle::Solid));
 }
 
 fn paint_box(x: f32, y: f32, side: f32, radius: f32, color: Hsla, window: &mut Window) {
@@ -112,17 +133,19 @@ struct Stop {
 }
 
 impl Stop {
-    /// The ring around the open row: a circle around a dot, and a rounded square around a tile.
+    /// The ring around the open row: a thin circle around a dot of the same colour, and a rounded square
+    /// around a tile.
     fn ring(&self) -> Option<(SharedString, Ring)> {
         let (id, color) = self.open.clone()?;
         let is_dot = self.size < 10.0;
-        let (size, radius, width) = if is_dot { (12.0, 6.0, 3.0) } else { (self.size + 6.0, 9.0, 2.0) };
-        Some((id, Ring { y: self.y, size, radius, width, color }))
+        let (size, radius, width) = if is_dot { (13.0, 6.5, 1.5) } else { (self.size + 6.0, 9.0, 2.0) };
+        Some((id, Ring { x: self.x, y: self.y, size, radius, width, color }))
     }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Ring {
+    x: f32,
     y: f32,
     size: f32,
     radius: f32,
@@ -135,6 +158,7 @@ impl Ring {
     fn mix(self, end: Self, t: f32) -> Self {
         let between = |start: f32, end: f32| start + (end - start) * t;
         Self {
+            x: between(self.x, end.x),
             y: between(self.y, end.y),
             size: between(self.size, end.size),
             radius: between(self.radius, end.radius),
@@ -197,7 +221,7 @@ mod tests {
 
     #[test]
     fn the_ring_slides_from_where_it_is() {
-        let ring = |y| Ring { y, size: 12.0, radius: 6.0, width: 3.0, color: black() };
+        let ring = |y| Ring { x: 0.0, y, size: 13.0, radius: 6.5, width: 1.5, color: black() };
         let start = Instant::now();
         let end = start + motion::GENTLE;
         let first = Travel::to(None, "a".into(), ring(100.0), start);
@@ -223,7 +247,7 @@ mod tests {
     fn a_tile_gets_a_rounded_square() {
         let stop = |size| Stop { is_start: false, x: 0.0, y: 0.0, size, open: Some(("a".into(), black())) };
         let ring = |size| stop(size).ring().expect("it is open").1;
-        assert_eq!((ring(8.0).size, ring(8.0).radius), (12.0, 6.0));
+        assert_eq!((ring(8.0).size, ring(8.0).radius), (13.0, 6.5));
         assert_eq!((ring(20.0).size, ring(20.0).radius), (26.0, 9.0));
     }
 }

@@ -53,6 +53,23 @@ pub fn without_effort(model: &str) -> &str {
     &model[..model.len() - (name.len() - shorter.len())]
 }
 
+/// True for a model that runs on the user's computer through Ollama, which costs nothing. Ollama's cloud
+/// is not local.
+pub(super) fn is_local(model: &str) -> bool {
+    matches!(AdapterKind::from_model(model), Ok(AdapterKind::Ollama))
+}
+
+/// Ollama's local models read pictures at most.
+pub fn reads_pdf(model: &str) -> bool {
+    !is_local(model)
+}
+
+/// The environment variable that can hold the API key of this model's provider, such as
+/// `ANTHROPIC_API_KEY`. `None` if the provider needs no key, as Ollama.
+pub fn key_variable(model: &str) -> Option<&'static str> {
+    AdapterKind::from_model(model).ok()?.default_key_env_name()
+}
+
 /// `groq::some-model` -> `some-model`
 pub(super) fn without_provider(model: &str) -> &str {
     model.split_once("::").map_or(model, |(_, name)| name)

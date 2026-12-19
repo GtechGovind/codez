@@ -131,7 +131,7 @@ impl ModelPicker {
     /// Uses the model, or shows the settings if its provider has to be fixed first.
     fn choose(&self, choice: &Choice, effort: Option<Effort>, cx: &mut Context<Self>) {
         self.app.update(cx, |app, cx| match choice.is_broken {
-            true => app.show(Route::Settings, cx),
+            true => app.fix_provider(models::provider_of(&choice.name), cx),
             false => app.use_model(&models::with_effort(&choice.name, effort), cx),
         });
     }

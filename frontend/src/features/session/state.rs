@@ -3,7 +3,10 @@
 use std::{
     ops::Range,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -36,6 +39,15 @@ pub struct SessionState {
     read_early: Vec<u64>,
     /// Where the pictures of the user's messages are stored.
     pub attachments: PathBuf,
+    /// Changes with every change of `entries` or `task`. See [`Self::revision`].
+    revision: u64,
+}
+
+/// The last revision given to any session, so that no two states share one.
+static LAST_REVISION: AtomicU64 = AtomicU64::new(0);
+
+fn next_revision() -> u64 {
+    LAST_REVISION.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 /// A message sent while the task runs.
@@ -137,6 +149,10 @@ pub struct RunningTask {
     pub command_characters: usize,
     /// The user pressed Stop, and the task has not ended yet.
     pub is_stopping: bool,
+    /// The failure card that Try again took away, to show it again if the task cannot start.
+    taken_ending: Option<Ending>,
+    /// The title before the first message gave one, for the same reason.
+    title_before: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,7 +187,9 @@ impl SessionState {
         let ending = last_ending(&details.info, &entries);
         let follow_ups = match ending {
             Some(Ending::Done { .. }) => {
-                let question = entries.iter().rposition(|entry| matches!(entry, Entry::User(_)));
+                // A last message of only pictures counts too.
+                let question =
+                    entries.iter().rposition(|entry| matches!(entry, Entry::User(_) | Entry::Attached(_)));
                 follow_ups(&entries[question.unwrap_or(0)..], is_in_git(&details.info.folder))
             }
             _ => Vec::new(),
@@ -186,15 +204,33 @@ impl SessionState {
             waiting: Vec::new(),
             read_early: Vec::new(),
             attachments,
+            revision: next_revision(),
         }
+    }
+
+    /// Another number after every change to the entries or the task, and in every other session. So the
+    /// screen can skip its work when it is the same. While a task runs, [`Self::rows`] also change with
+    /// time alone.
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+
+    fn changed(&mut self) {
+        self.revision = next_revision();
     }
 
     /// The user sent a message. Shown at once, before the backend answers.
     pub fn start(&mut self, draft: &Draft, now: Instant) {
+        self.changed();
         // Try again goes on from the failure, so its card makes way for what comes now.
+        let mut taken_ending = None;
         if draft.is_empty() && matches!(self.entries.last(), Some(Entry::Ending(Ending::Failed { .. }))) {
-            self.entries.pop();
+            taken_ending = match self.entries.pop() {
+                Some(Entry::Ending(ending)) => Some(ending),
+                _ => None,
+            };
         }
+        let title_before = self.info.title.clone();
         if self.info.title.is_empty() {
             self.info.title = title_of(&draft.title_text());
         }
@@ -207,6 +243,8 @@ impl SessionState {
             waiting_since: now,
             command_characters: 0,
             is_stopping: false,
+            taken_ending,
+            title_before,
         });
         self.push_message(draft);
         if let Some(task) = &mut self.task {
@@ -216,10 +254,14 @@ impl SessionState {
         self.follow_ups.clear();
     }
 
-    /// The task could not start, so the message it showed is taken out again.
+    /// The task could not start, so the message it showed is taken out again, and the failure card and the
+    /// title are as before.
     pub fn undo_start(&mut self) {
+        self.changed();
         if let Some(task) = self.task.take() {
             self.entries.truncate(task.first_entry);
+            self.entries.extend(task.taken_ending.map(Entry::Ending));
+            self.info.title = task.title_before;
         }
     }
 
@@ -235,6 +277,7 @@ impl SessionState {
 
     /// The backend took a waiting message.
     pub fn set_waiting_id(&mut self, key: u64, id: u64) {
+        self.changed();
         if let Some(position) = self.read_early.iter().position(|early| *early == id) {
             self.read_early.remove(position);
             if let Some(index) = self.waiting.iter().position(|waiting| waiting.key == key) {
@@ -258,6 +301,7 @@ impl SessionState {
     }
 
     pub fn apply(&mut self, event: Event, now: Instant) {
+        self.changed();
         let Some(task) = &mut self.task else { return };
         if !matches!(event, Event::Retrying { .. }) {
             task.retry = None;
@@ -383,6 +427,7 @@ impl SessionState {
 
     /// The command at this place among the commands.
     pub fn command_mut(&mut self, place: usize) -> Option<&mut Command> {
+        self.changed();
         let mut commands = self.entries.iter_mut().filter_map(|entry| match entry {
             Entry::Command(command) => Some(command),
             _ => None,
@@ -414,6 +459,11 @@ impl SessionState {
     }
 
     pub fn rows(&self) -> Vec<Row> {
+        self.rows_from(0)
+    }
+
+    /// The rows from this entry on. It must be the first entry of a row of [`Self::rows`].
+    pub fn rows_from(&self, first: usize) -> Vec<Row> {
         let is_finished = |entry: &Entry| matches!(entry, Entry::Command(command) if command.can_fold());
         // A quick command after another one would show for a moment, and then go into the line of the
         // commands. So the chat goes on thinking, and the line only counts it when it is done.
@@ -423,7 +473,7 @@ impl SessionState {
         };
         let entries = &self.entries[..self.entries.len() - usize::from(is_last_hidden)];
         let mut rows = Vec::new();
-        let mut next = 0;
+        let mut next = first;
         while next < entries.len() {
             let finished = entries[next..].iter().take_while(|entry| is_finished(entry)).count();
             rows.push(match finished {
@@ -643,14 +693,59 @@ impl Failure {
             Self::NoKey
         } else if starts(&["HTTP 401", "HTTP 403"]) {
             Self::KeyRejected
-        } else if starts(&["HTTP 404"])
-            || message.starts_with("The model ") && message.contains(" does not exist")
-        {
+        } else if message.starts_with("The model ") && message.contains(" does not exist") {
+            // The backend writes this only when the provider names the model. Any other 404, such as a
+            // wrong address, stays `Other`.
             Self::NoSuchModel
         } else if starts(&["connection problem", "HTTP 5", "Web call failed"]) {
             Self::Unreachable
         } else {
             Self::Other
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn opened() -> SessionState {
+        let info = SessionInfo {
+            id: "1".into(),
+            folder: "F:/AI/Codez".into(),
+            title: String::new(),
+            model: None,
+            last_task: None,
+            is_pinned: false,
+            is_archived: false,
+            parent: None,
+            created_at: 0,
+            updated_at: 0,
+            usage: Usage::default(),
+        };
+        SessionState::new(SessionDetails { info, messages: Vec::new() }, PathBuf::new())
+    }
+
+    #[test]
+    fn a_send_that_cannot_start_keeps_the_title() {
+        let mut session = opened();
+        session.start(&"Add retry to the client".into(), Instant::now());
+        assert!(!session.info.title.is_empty());
+        session.undo_start();
+        assert!(session.info.title.is_empty());
+        assert!(session.entries.is_empty());
+    }
+
+    #[test]
+    fn a_retry_that_cannot_start_keeps_the_failure() {
+        let mut session = opened();
+        let now = Instant::now();
+        session.start(&"Add retry to the client".into(), now);
+        session.apply(Event::Failed { message: "the network is down".into() }, now);
+        let before = session.entries.clone();
+        session.start(&Draft::default(), now);
+        assert_ne!(session.entries, before);
+        session.undo_start();
+        assert_eq!(session.entries, before);
     }
 }

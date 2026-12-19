@@ -29,21 +29,9 @@ use crate::{
 pub const MAX_WORKING: usize = 6;
 /// How long `wait` waits if the agent does not say.
 const WAIT_LIMIT_S: u64 = 1800;
-
-/// Added to the prompt of an agent that has the `agent` tool.
-pub const PARENT_NOTE: &str = "\
-# Subchats
-
-When the task splits into independent parts, the `agent` tool can start up to 6 subchats that work at the same \
-time. A subchat is a helper agent in this folder, with bash, search, remember and process. It does not see this \
-conversation, so its prompt must say all it needs: the goal, the files, how to check. `wait` returns their final \
-answers.
-
-- Give every file to one agent only. Name in each prompt the files that subchat may change, and do not change them \
-yourself while it works. No two agents may write the same file or make changes that conflict, such as one renaming \
-what another uses.
-- Files that every part touches, such as a module list or a build file, stay with you: change them after `wait`.
-- Small or tightly linked work is faster alone. After `wait`, check the whole result: build and test.";
+/// `wait` returns final answers up to this many characters whole, and the start of longer ones. Every answer
+/// stays in the parent's context for the rest of its task, and is read again on each turn.
+const ANSWER_LIMIT: usize = 4000;
 
 /// Added to the prompt of a subchat.
 pub const SUBCHAT_NOTE: &str = "\
@@ -57,11 +45,23 @@ where, what you checked, and what is left.";
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "agent",
-        description: "Start and manage subchats: helper agents in this folder that work at the same time as you. \
-            `start` needs a short `name` and the `prompt`, and returns the subchat's id at once. `wait` returns \
-            the final answers when the subchats in `ids` (all of this task if empty) have ended, or after \
-            `timeout_s`. `message` sends a follow-up `text` to a subchat that has ended. `list` shows them all. \
-            `stop` stops one. At most 6 work at the same time.",
+        description: "Start and manage subchats: helper agents in this folder that work at the same time as \
+            you, with bash, search, remember and process. Use them when a task splits into independent parts; \
+            small or tightly linked work is faster alone.\n\
+            - `start` needs a short `name` and the `prompt`, and returns the subchat's id at once. A subchat does \
+            not see your conversation, so its prompt must say all it needs: the goal, the files, how to check.\n\
+            - Give every file to one subchat only, name in each prompt the files it may change, and do not change \
+            them yourself while it works. Files that every part touches, such as a module list or a build file, \
+            stay with you: change them after `wait`.\n\
+            - `wait` returns the final answers when the subchats in `ids` (all of this task if empty) have ended, \
+            or after `timeout_s` (1800 if not given). An answer longer than 4000 characters is cut, with the \
+            path of the subchat's transcript, whose last message has all of it: read it only if you need the \
+            rest. Subchats are stopped when your task ends, so wait for them \
+            before your final answer. Then check the whole result: build and test.\n\
+            - Keep your own context small: all of it is read again on each of your turns. Let subchats do the \
+            reading, ask each for a short answer, and do not read again what they report.\n\
+            - `message` sends a follow-up `text` to a subchat that has ended. `list` shows them all. `stop` \
+            stops one. At most 6 work at the same time.",
         input: json!({
             "type": "object",
             "properties": {
@@ -173,7 +173,11 @@ impl Team {
         ensure!(!prompt.trim().is_empty(), "write the prompt of the subchat");
         self.check_room()?;
         let info = self.backend.create_subchat(&self.parent, &self.folder, &name, &self.model)?;
-        self.send(&info.id, prompt)?;
+        if let Err(error) = self.send(&info.id, prompt) {
+            // An empty subchat would only clutter the list. Its own error matters less than this one.
+            let _ = self.backend.delete_session(&info.id);
+            return Err(error);
+        }
         Ok(format!("Started subchat {} ({name}). Call wait for its answer.", info.id))
     }
 
@@ -216,7 +220,11 @@ impl Team {
         for id in &ids {
             ensure!(self.state.lock().contains_key(id), "{id} was not started in this task. Call list.");
         }
-        let deadline = Instant::now() + Duration::from_secs(timeout_s.unwrap_or(WAIT_LIMIT_S));
+        let wait = Duration::from_secs(timeout_s.unwrap_or(WAIT_LIMIT_S));
+        // A very long wait would overflow the clock.
+        let deadline = Instant::now()
+            .checked_add(wait)
+            .unwrap_or_else(|| Instant::now() + Duration::from_secs(WAIT_LIMIT_S));
         let mut ended = self.state.ended.subscribe();
         while !ids.iter().all(|id| self.state.has_ended(id)) {
             tokio::select! {
@@ -230,7 +238,14 @@ impl Team {
             let subchat = subchats.get(id)?;
             let end = match &subchat.end {
                 None => "still working".into(),
-                Some(Event::Done { text }) => format!("done\n{}", without_notes(text)),
+                Some(Event::Done { text }) => {
+                    let transcript = self
+                        .backend
+                        .attachments_folder(id)
+                        .ok()
+                        .map(|folder| folder.with_file_name("transcript.json").display().to_string());
+                    format!("done\n{}", shortened(without_notes(text), transcript.as_deref()))
+                }
                 Some(Event::Failed { message }) => format!("failed: {message}"),
                 Some(_) => "stopped".into(),
             };
@@ -246,6 +261,8 @@ impl Team {
         }
         let line = |info: &SessionInfo| {
             let status = match (self.state.has_ended(&info.id), &info.last_task) {
+                // Also one of an earlier task that the user started again.
+                _ if self.backend.is_working(&info.id) => "working",
                 (false, _) if self.state.lock().contains_key(&info.id) => "working",
                 (_, Some(TaskEnd::Done { .. })) => "done",
                 (_, Some(TaskEnd::Stopped { .. })) => "stopped",
@@ -275,6 +292,25 @@ impl Team {
     }
 }
 
+/// The answer if it is short, else its start and where the rest is. The cut is at the end of a line if one is
+/// near.
+fn shortened(answer: &str, transcript: Option<&str>) -> String {
+    let Some((end, _)) = answer.char_indices().nth(ANSWER_LIMIT) else {
+        return answer.into();
+    };
+    let start = &answer[..end];
+    let start = match start.rfind('\n') {
+        Some(line_end) if line_end > end * 3 / 4 => &start[..line_end],
+        _ => start,
+    };
+    let rest = answer[start.len()..].chars().count();
+    let place = match transcript {
+        Some(path) => format!("All of it is the last message of {path}"),
+        None => "Ask the subchat with `message` for what you need".into(),
+    };
+    format!("{}\n[codez] {rest} more characters are cut here. {place}.", start.trim_end())
+}
+
 impl Drop for Team {
     /// Subchats do not outlive the task of their parent.
     fn drop(&mut self) {
@@ -296,5 +332,37 @@ impl State {
 
     fn has_ended(&self, id: &str) -> bool {
         self.lock().get(id).is_some_and(|subchat| subchat.end.is_some())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_description_gives_the_real_limits() {
+        let description = spec().description;
+        assert!(description.contains(&format!("At most {MAX_WORKING} work")), "{description}");
+        assert!(description.contains(&format!("({WAIT_LIMIT_S} if not given)")), "{description}");
+        assert!(description.contains(&format!("longer than {ANSWER_LIMIT} characters")), "{description}");
+    }
+
+    #[test]
+    fn a_short_answer_is_whole() {
+        let answer = "é".repeat(ANSWER_LIMIT);
+        assert_eq!(shortened(&answer, Some("/s/transcript.json")), answer);
+    }
+
+    #[test]
+    fn a_long_answer_is_cut_at_a_line_with_the_place_of_the_rest() {
+        let answer = format!("{}\n{}", "a".repeat(3900), "é".repeat(1000));
+        let short = shortened(&answer, Some("/s/transcript.json"));
+        assert!(short.starts_with(&format!("{}\n[codez] 1001 more characters", "a".repeat(3900))), "{short}");
+        assert!(short.ends_with("All of it is the last message of /s/transcript.json."), "{short}");
+
+        let without_lines = "é".repeat(5000);
+        let short = shortened(&without_lines, None);
+        assert!(short.starts_with(&"é".repeat(ANSWER_LIMIT)), "{short}");
+        assert!(short.contains("1000 more characters"), "{short}");
     }
 }

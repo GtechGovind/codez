@@ -1,14 +1,59 @@
 //! The matches of the find bar, and which one is marked.
 
-use std::ops::Range;
-
-use crate::features::session::state::Entry;
+use std::{any::Any, collections::HashMap, ops::Range};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
     pub entry: usize,
     /// Where it is in the text as it is shown.
     pub range: Range<usize>,
+}
+
+/// Where the query is in each text, kept while the query and the text stay the same. So searching again
+/// after a change reads only the texts that changed.
+#[derive(Default)]
+pub struct Found {
+    query: String,
+    /// By entry: a key of the text as it was searched, what keeps that text in memory, and where the query
+    /// is in it.
+    texts: HashMap<usize, Searched>,
+}
+
+/// A text as it was searched: its key, what keeps it in memory, and where the query is in it.
+type Searched = (TextKey, Box<dyn Any>, Vec<Range<usize>>);
+
+/// Tells a text from another without comparing them: where it is in memory, and its length. The text is
+/// kept while its key is, so that no other text can take its place in memory and seem the same.
+pub type TextKey = (usize, usize);
+
+impl Found {
+    pub fn key_of(text: &str) -> TextKey {
+        (text.as_ptr() as usize, text.len())
+    }
+
+    /// Forgets everything if the query is another one.
+    pub fn set_query(&mut self, query: &str) {
+        if self.query != query {
+            self.query = query.to_owned();
+            self.texts.clear();
+        }
+    }
+
+    /// The matches in the text of this entry. `text` is read only if it changed. `owner` holds `text`, such
+    /// as a cheap copy of what the view renders, and is kept for that.
+    pub fn in_text(&mut self, entry: usize, text: &str, owner: impl Any) -> Vec<Match> {
+        let key = Self::key_of(text);
+        let known = self.texts.get(&entry).filter(|(known, _, _)| *known == key);
+        let ranges = match known {
+            Some((_, _, ranges)) => ranges.clone(),
+            None => {
+                let ranges = ranges_of(&self.query, text);
+                self.texts.insert(entry, (key, Box::new(owner), ranges.clone()));
+                ranges
+            }
+        };
+        ranges.into_iter().map(|range| Match { entry, range }).collect()
+    }
 }
 
 #[derive(Default)]
@@ -18,24 +63,6 @@ pub struct Matches {
 }
 
 impl Matches {
-    /// `shown_text` gives the text of a message as the user sees it, without Markdown signs.
-    pub fn find<T: AsRef<str>>(
-        query: &str,
-        entries: &[Entry],
-        shown_text: impl Fn(usize) -> Option<T>,
-    ) -> Vec<Match> {
-        let find = |(entry, shown): (usize, &Entry)| {
-            let ranges = match shown {
-                Entry::User(_) | Entry::Reply(_) => {
-                    shown_text(entry).map(|text| ranges_of(query, text.as_ref())).unwrap_or_default()
-                }
-                Entry::Command(_) | Entry::Attached(_) | Entry::Ending(_) => Vec::new(),
-            };
-            ranges.into_iter().map(move |range| Match { entry, range })
-        };
-        entries.iter().enumerate().flat_map(find).collect()
-    }
-
     /// Starts at the first match from this entry on, so that the chat does not jump far away.
     pub fn start(all: Vec<Match>, entry: usize) -> Self {
         let next = all.iter().position(|found| found.entry >= entry);
@@ -43,9 +70,13 @@ impl Matches {
         Self { all, current }
     }
 
-    /// The same search again, after new text came. The marked match stays.
+    /// The same search again, after new text came. The marked match stays, found by where it is, not by
+    /// its number: matches before it may have come or gone. If it is gone, the next one is marked.
     pub fn renew(&mut self, all: Vec<Match>) {
-        self.current = self.current.min(all.len().saturating_sub(1));
+        let place = |found: &Match| (found.entry, found.range.start);
+        let marked = self.current().map(place);
+        let next = marked.and_then(|marked| all.iter().position(|found| place(found) >= marked));
+        self.current = next.unwrap_or(all.len().saturating_sub(1));
         self.all = all;
     }
 
@@ -120,13 +151,11 @@ mod tests {
 
     #[test]
     fn the_search_goes_around() {
-        let entries = [
-            Entry::User("Fix the test".into()),
-            Entry::Reply("**Test** one, test two".into()),
-            Entry::User("thanks".into()),
-        ];
         let shown = ["Fix the test", "Test one, test two", "thanks"];
-        let all = Matches::find("test", &entries, |entry| Some(shown[entry]));
+        let mut found = Found::default();
+        found.set_query("test");
+        let all: Vec<_> =
+            shown.iter().enumerate().flat_map(|(entry, text)| found.in_text(entry, text, ())).collect();
         assert_eq!(all.len(), 3);
 
         let mut matches = Matches::start(all.clone(), 1);
@@ -142,5 +171,43 @@ mod tests {
         let mut none = Matches::default();
         none.step(true);
         assert_eq!(none.count(), "No results");
+    }
+
+    #[test]
+    fn a_text_is_searched_again_only_if_it_changed() {
+        let mut found = Found::default();
+        found.set_query("a");
+        let text = String::from("a b a");
+        assert_eq!(found.in_text(0, &text, ()).len(), 2);
+        let key = found.texts[&0].0;
+        assert_eq!(found.in_text(0, &text, ()).len(), 2);
+        assert_eq!(found.texts[&0].0, key);
+        assert_eq!(found.in_text(0, "a b a a", ()).len(), 3, "it grew");
+        found.set_query("b");
+        assert_eq!(found.in_text(0, "a b a a", ()).len(), 1, "another query");
+    }
+
+    #[test]
+    fn a_text_of_the_same_length_in_the_same_place_is_still_searched_while_the_old_one_is_kept() {
+        let mut found = Found::default();
+        found.set_query("a");
+        let old = std::rc::Rc::<str>::from("a a");
+        assert_eq!(found.in_text(0, &old, old.clone()).len(), 2);
+        // The old text is kept, so a new one of the same length cannot take its place in memory.
+        drop(old);
+        let new = std::rc::Rc::<str>::from("b b");
+        assert_eq!(found.in_text(0, &new, new.clone()).len(), 0);
+    }
+
+    #[test]
+    fn the_marked_match_stays_when_others_come() {
+        let found = |entry, start| Match { entry, range: start..start + 4 };
+        let mut matches = Matches::start(vec![found(1, 0), found(2, 5)], 2);
+        matches.renew(vec![found(0, 0), found(1, 0), found(2, 5), found(3, 0)]);
+        assert_eq!(matches.current(), Some(&found(2, 5)));
+        matches.renew(vec![found(0, 0), found(3, 0)]);
+        assert_eq!(matches.current(), Some(&found(3, 0)), "gone: the next one");
+        matches.renew(vec![found(0, 0)]);
+        assert_eq!(matches.current(), Some(&found(0, 0)), "nothing after it: the last one");
     }
 }

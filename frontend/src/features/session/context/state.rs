@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use codez_backend::domain::Usage;
 
-use crate::{app::Entry, models};
+use crate::{app::Entry, features::session::attachments::Shown, models};
 
 /// Past this share the ring turns amber.
 const HIGH: f32 = 0.80;
@@ -102,8 +102,9 @@ impl Kind {
 /// Estimates how many of the `tokens` each kind takes, from the length of the texts. The parts add up
 /// to `tokens` exactly.
 pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
-    /// About the length of the backend's `prompt.md`, its project map (up to 6,000) and its three tools.
-    const SYSTEM_PROMPT_LENGTH: usize = 11_000;
+    /// About the length of the backend's `prompts/system_prompt.md` with its list of skills, its project map
+    /// (up to 6,000) and the descriptions of its tools.
+    const SYSTEM_PROMPT_LENGTH: usize = 13_000;
 
     let (mut user, mut replies, mut output) = (0, 0, 0);
     for entry in entries {
@@ -115,8 +116,7 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
                 replies += command.text.len();
                 output += command.output.len();
             }
-            // A picture is about 1,500 tokens, as many as 6,000 letters.
-            Entry::Attached(shown) => user += shown.len() * 6_000,
+            Entry::Attached(shown) => user += shown.iter().map(attached_length).sum::<usize>(),
             Entry::Ending(_) => {}
         }
     }
@@ -139,6 +139,18 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
     ]
 }
 
+/// About how many letters an attachment weighs in the context. A picture is counted from its size, the way
+/// providers count it (a token is about 4 letters). Others are counted from their text, if it is known.
+fn attached_length(shown: &Shown) -> usize {
+    /// About 1,500 tokens: a picture of unknown size, or a file, folder, page or paste.
+    const UNKNOWN: usize = 6_000;
+    match shown {
+        Shown::Picture(_, Some((width, height))) => (*width as usize * *height as usize / 750) * 4,
+        Shown::Chip { letters: Some(letters), .. } => *letters,
+        _ => UNKNOWN,
+    }
+}
+
 /// Remembers in which sessions the user closed the warning.
 #[derive(Debug, Default)]
 pub struct Warnings {
@@ -157,5 +169,26 @@ impl Warnings {
 
     pub fn close(&mut self, session: &str) {
         self.closed.insert(session.into());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::features::session::attachments::{Kind as AttachedKind, PictureSource};
+
+    #[test]
+    fn an_attachment_weighs_by_its_size() {
+        let picture = |size| Shown::Picture(PictureSource::File("a.png".into()), size);
+        assert_eq!(attached_length(&picture(Some((750, 100)))), 400);
+        assert_eq!(attached_length(&picture(None)), 6_000);
+        let chip = |letters| Shown::Chip {
+            kind: AttachedKind::Paste,
+            label: "Pasted text".into(),
+            path: None,
+            letters,
+        };
+        assert_eq!(attached_length(&chip(Some(2_400))), 2_400);
+        assert_eq!(attached_length(&chip(None)), 6_000);
     }
 }

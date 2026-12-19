@@ -33,6 +33,7 @@ gpui-kit = { version = "1.0.0", features = [
     "tree-sitter-toml",
     "tree-sitter-markdown",
 ] }
+latex-rust = { version = "3.0.3", default-features = false, features = ["std"] } # TeX formulas as SVG, pure Rust
 # Draws Mermaid diagrams. Without the ELK layout, whose licence (EPL) is not ours.
 merman = { version = "0.12.5", default-features = false, features = [
     "complete-svg",
@@ -51,6 +52,8 @@ reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] 
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1", features = ["rt-multi-thread", "sync"] }
+# Stops a command that the user runs from a reply: the token of the backend's bash.
+tokio-util = "0.7.20"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

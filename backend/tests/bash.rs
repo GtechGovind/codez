@@ -55,15 +55,15 @@ async fn timeout_kills_the_command_and_its_children() {
 }
 
 #[tokio::test]
-async fn background_job_keeps_running_without_blocking() {
+async fn what_a_command_leaves_running_is_killed_when_it_ends() {
     let project = tempfile::tempdir().unwrap();
     let started = Instant::now();
-    let result = run(&project, "nohup bash -c 'sleep 4; echo done > job.txt' > log 2>&1 &", 30).await;
+    let result = run(&project, "nohup bash -c 'sleep 2; echo done > job.txt' > log 2>&1 &", 30).await;
     assert_eq!(result.exit_code, Some(0));
-    assert!(started.elapsed() < Duration::from_secs(3), "waited for the background job");
+    assert!(started.elapsed() < Duration::from_secs(1), "waited for the job it left");
 
-    tokio::time::sleep(Duration::from_secs(6)).await;
-    assert!(project.path().join("job.txt").exists());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(!project.path().join("job.txt").exists(), "the job it left still ran");
 }
 
 #[tokio::test]

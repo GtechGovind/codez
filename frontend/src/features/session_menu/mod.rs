@@ -28,6 +28,10 @@ pub struct SessionMenu {
     /// What the menu and the dialog are about. They still show it while they close.
     menu: Option<(SessionInfo, Point<Pixels>)>,
     dialog: Option<SessionInfo>,
+    /// The picked chats and their subchats, as the question about deleting them counts them.
+    many: Option<(usize, usize)>,
+    /// Which of the two questions shows.
+    is_many: bool,
     /// Of the menu.
     focus: FocusHandle,
     cancel_focus: FocusHandle,
@@ -45,6 +49,8 @@ impl SessionMenu {
             shown: None,
             menu: None,
             dialog: None,
+            many: None,
+            is_many: false,
             focus: cx.focus_handle(),
             cancel_focus: cx.focus_handle(),
             delete_focus: cx.focus_handle(),
@@ -54,16 +60,35 @@ impl SessionMenu {
     fn follow_app(&mut self, app: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
         let popup = app.read(cx).popup.clone();
         let find = |id: &str| app.read(cx).session_info(id).cloned();
-        match &popup {
-            Some(SessionPopup::Menu { id, place }) => self.menu = find(id).map(|session| (session, *place)),
-            Some(SessionPopup::Delete { id }) => self.dialog = find(id),
-            Some(SessionPopup::Rename { .. }) | None => {}
+        let is_gone = match &popup {
+            Some(SessionPopup::Menu { id, place }) => {
+                self.menu = find(id).map(|session| (session, *place));
+                self.menu.is_none()
+            }
+            Some(SessionPopup::Delete { id }) => {
+                self.dialog = find(id);
+                self.dialog.is_none()
+            }
+            Some(SessionPopup::DeleteSelected) => {
+                let app = app.read(cx);
+                self.many = app.selection.as_ref().map(|selection| {
+                    (selection.picked(&app.sessions).len(), selection.carried(&app.sessions).len())
+                });
+                self.many.is_none()
+            }
+            Some(SessionPopup::Rename { .. }) | None => false,
+        };
+        // The session was deleted meanwhile. Nothing is shown, so the popup must not stay and take the clicks.
+        if is_gone {
+            return self.close(cx);
         }
         if popup != self.shown {
             match &popup {
                 Some(SessionPopup::Menu { .. }) => window.focus(&self.focus, cx),
                 // So that Enter does not delete by accident.
-                Some(SessionPopup::Delete { .. }) => window.focus(&self.cancel_focus, cx),
+                Some(SessionPopup::Delete { .. } | SessionPopup::DeleteSelected) => {
+                    window.focus(&self.cancel_focus, cx)
+                }
                 Some(SessionPopup::Rename { .. }) | None => {}
             }
             self.shown = popup;
@@ -139,6 +164,7 @@ impl SessionMenu {
             .child(item(show_folder.into(), AppState::show_session_folder))
             .child(item("Copy transcript as Markdown".into(), AppState::copy_transcript))
             .child(div().h(px(1.0)).mx(px(6.0)).my(px(4.0)).bg(colors.line))
+            .child(unless_working("Select…", AppState::start_selection))
             .child(unless_working(archive, archive_job))
             .child(
                 unless_working("Delete…", AppState::ask_to_delete)
@@ -201,15 +227,27 @@ fn why_not(cx: &App) -> Div {
 impl Render for SessionMenu {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let is_menu = matches!(self.shown, Some(SessionPopup::Menu { .. }));
-        let is_dialog = matches!(self.shown, Some(SessionPopup::Delete { .. }));
+        let is_one = matches!(self.shown, Some(SessionPopup::Delete { .. }));
+        let is_many = self.shown == Some(SessionPopup::DeleteSelected);
+        let is_dialog = is_one || is_many;
+        // While it closes, the last one shown stays.
+        if is_dialog {
+            self.is_many = is_many;
+        }
         let menu_open = motion::presence("menu", is_menu, motion::STANDARD, window, cx);
         let dialog_open = motion::presence("dialog", is_dialog, motion::STANDARD, window, cx);
         let menu = menu_open.zip(self.menu.as_ref()).map(|(t, (session, place))| {
             screen(is_menu, cx).child(self.menu(session, *place, is_menu, t, cx))
         });
-        let dialog = dialog_open
-            .zip(self.dialog.as_ref())
-            .map(|(t, session)| screen(is_dialog, cx).child(self.delete_dialog(session, is_dialog, t, cx)));
+        let dialog = dialog_open.and_then(|t| {
+            let dialog = match self.is_many {
+                true => self
+                    .many
+                    .map(|(chats, subchats)| self.delete_many_dialog(chats, subchats, is_dialog, t, cx)),
+                false => self.dialog.as_ref().map(|session| self.delete_dialog(session, is_dialog, t, cx)),
+            };
+            dialog.map(|dialog| screen(is_dialog, cx).child(dialog))
+        });
         // Above the sidebar of a narrow window, which is deferred too.
         let screens = [menu, dialog].into_iter().flatten().map(|screen| deferred(screen).with_priority(1));
         div().absolute().inset_0().children(screens)

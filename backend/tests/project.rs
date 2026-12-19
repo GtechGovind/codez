@@ -15,7 +15,7 @@ use codez_backend::{
     agent::run_task,
     domain::Message,
     llm::AiClient,
-    project::{Project, Refreshed, map::map, search::search},
+    project::{PROJECT_KEY, Project, Refreshed, map::map, search::search},
     session::SessionStore,
     tools::{Tools, remember, search as search_tool},
 };
@@ -78,16 +78,21 @@ async fn opening_a_folder_builds_the_index() {
     let backend = Backend::new(home.path(), test_keys("project-open"));
     backend.create_session(folder.path()).unwrap();
 
-    let index = folder.path().join(".codez/index.json");
+    let index = folder.path().join(".codez/index.db");
+    let symbols = |name: &str| -> i64 {
+        let Ok(db) = rusqlite::Connection::open(&index) else { return 0 };
+        db.query_row("SELECT count(*) FROM chunks WHERE name = ?1", [name], |row| row.get(0)).unwrap_or(0)
+    };
     for _ in 0..100 {
-        if index.exists() {
+        if symbols("main") > 0 {
             break;
         }
         sleep(Duration::from_millis(50));
     }
-    let stored = fs::read_to_string(&index).unwrap();
-    assert!(stored.contains("\"main\""));
-    assert!(!stored.contains("only-a-test"), "a secret never goes into the index");
+    assert_eq!(symbols("main"), 1);
+    let stored = fs::read(&index).unwrap();
+    let secret = b"only-a-test";
+    assert!(!stored.windows(secret.len()).any(|part| part == secret), "a secret never goes into the index");
 }
 
 #[test]
@@ -171,8 +176,8 @@ fn folders_can_be_named_in_many_ways() {
     }
     // A folder called `project` is not the whole project.
     write(setup.folder.path(), "project/a.rs", "fn a() {}\n");
-    setup.project.remember("project", "The whole thing.").unwrap();
-    setup.project.remember("./project", "Only the folder.").unwrap();
+    assert_eq!(setup.project.remember("project", "The whole thing.").unwrap().as_deref(), Some(PROJECT_KEY));
+    assert_eq!(setup.project.remember("./project", "Only the folder.").unwrap().as_deref(), Some("project"));
     let map = setup.map();
     assert!(
         map.contains("- project: The whole thing.") && map.contains("- project: Only the folder."),
@@ -185,9 +190,11 @@ fn a_damaged_index_is_put_aside_and_built_again() {
     let setup = Setup::new();
     let file = setup.project.index_file().to_owned();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "{").unwrap();
+    // Not a database: SQLite takes a very short file for an empty one, so this is a page long.
+    let damaged = "damaged ".repeat(512);
+    fs::write(&file, &damaged).unwrap();
     assert_eq!(setup.project.refresh().unwrap().read, 4);
-    assert_eq!(fs::read_to_string(file.with_extension("json.bad")).unwrap(), "{");
+    assert_eq!(fs::read_to_string(file.with_extension("db.bad")).unwrap(), damaged);
 }
 
 #[test]
@@ -209,7 +216,7 @@ fn the_index_is_kept_in_the_project_and_out_of_git() {
     let folder = tempfile::tempdir().unwrap();
     write(folder.path(), "a.rs", "fn a() {}\n");
     let project = Project::new(folder.path());
-    assert_eq!(project.index_file(), folder.path().join(".codez/index.json"));
+    assert_eq!(project.index_file(), folder.path().join(".codez/index.db"));
     project.refresh().unwrap();
     project.remember(".", "Root.").unwrap();
     assert!(project.index_file().exists());
@@ -354,4 +361,186 @@ fn a_tiny_folder_is_listed_in_full() {
     write(folder.path(), "a/b", "x\n");
     let project = Project::new(folder.path());
     assert!(project.with_fresh(|index| map(index)).unwrap().unwrap().ends_with("a/\n  b 1\n"));
+}
+
+#[test]
+fn a_document_that_names_the_file_of_a_hit_is_related() {
+    let setup = Setup::new();
+    write(
+        setup.folder.path(),
+        "docs/design.md",
+        "# Design\n\n## Providers\n\nThe calls are in `src/llm/client.rs:2`.\n",
+    );
+    let found = setup.search(&["RETRY_WAITS"]);
+    let related = "docs/design.md:3-5  ## Providers  (related: names client.rs)";
+    assert!(hits(&found).contains(&related), "{found}");
+}
+
+#[test]
+fn imports_and_named_files_are_kept_as_edges() {
+    let setup = Setup::new();
+    write(
+        setup.folder.path(),
+        "src/lib.rs",
+        "pub mod agent;\nmod llm;\nuse crate::tools::output::record_output;\n",
+    );
+    write(setup.folder.path(), "src/llm/mod.rs", "pub mod client;\n");
+    write(setup.folder.path(), "src/tools/mod.rs", "pub mod output;\n");
+    write(setup.folder.path(), "README.md", "# Demo\n\nStart with src/agent.rs.\n");
+    setup.project.refresh().unwrap();
+
+    let db = rusqlite::Connection::open(setup.project.index_file()).unwrap();
+    let mut query =
+        db.prepare("SELECT from_path, kind, to_path FROM edges ORDER BY from_path, to_path").unwrap();
+    let edges: Vec<String> = query
+        .query_map([], |row| {
+            Ok(format!(
+                "{} {} {}",
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?
+            ))
+        })
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        edges,
+        [
+            "README.md mention src/agent.rs",
+            "src/lib.rs import src/agent.rs",
+            "src/lib.rs import src/llm/mod.rs",
+            "src/lib.rs import src/tools/output.rs",
+            "src/llm/mod.rs import src/llm/client.rs",
+            "src/tools/mod.rs import src/tools/output.rs",
+        ]
+    );
+    // The same edges come back from the stored index.
+    let again = Project::new(setup.folder.path());
+    assert_eq!(again.with_fresh(|index| index.edges().len()).unwrap(), Some(6));
+}
+
+#[test]
+fn a_doc_comment_that_says_it_ranks_first() {
+    let setup = Setup::new();
+    write(
+        setup.folder.path(),
+        "src/a.rs",
+        "/// Backs off while the server is overloaded.\nfn pause(ms: u64) {\n    sleep(ms);\n    count();\n}\n",
+    );
+    write(setup.folder.path(), "src/b.rs", "fn other() {\n    log(\"overloaded\");\n}\n");
+    let found = setup.search(&["overloaded"]);
+    assert!(hits(&found)[0].starts_with("src/a.rs"), "{found}");
+}
+
+#[test]
+fn a_folder_note_lifts_its_matching_code() {
+    let setup = Setup::new();
+    write(setup.folder.path(), "src/net/pool.rs", "fn connect() {\n    open_socket();\n}\n");
+    write(setup.folder.path(), "src/db/pool.rs", "fn connect() {\n    open_socket();\n}\n");
+    // Without the note, `src/db` comes first: the same score, and it sorts first.
+    setup.project.remember("src/net", "Connects to the network.").unwrap();
+    let found = setup.search(&["connect network"]);
+    assert!(hits(&found)[0].starts_with("src/net/pool.rs"), "{found}");
+}
+
+/// A Word file with a heading and a paragraph.
+fn docx(heading: &str, body: &str) -> Vec<u8> {
+    use std::io::Write;
+    let xml = format!(
+        r#"<?xml version="1.0"?><w:document><w:body><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>{heading}</w:t></w:r></w:p><w:p><w:r><w:t>{body}</w:t></w:r></w:p></w:body></w:document>"#
+    );
+    let mut file = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+    file.start_file("word/document.xml", options).unwrap();
+    file.write_all(xml.as_bytes()).unwrap();
+    file.finish().unwrap().into_inner()
+}
+
+/// A PDF with one line of text on each page.
+fn pdf(pages: &[&str]) -> Vec<u8> {
+    let count = pages.len();
+    let font = 3 + 2 * count;
+    let kids: Vec<String> = (0..count).map(|at| format!("{} 0 R", 3 + 2 * at)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!("<< /Type /Pages /Kids [{}] /Count {count} >>", kids.join(" ")),
+    ];
+    for (at, text) in pages.iter().enumerate() {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents {} 0 R /Resources << /Font << /F1 {font} 0 R >> >> >>",
+            4 + 2 * at
+        ));
+        let stream = format!("BT /F1 12 Tf 20 200 Td ({text}) Tj ET");
+        objects.push(format!("<< /Length {} >>\nstream\n{stream}\nendstream", stream.len()));
+    }
+    objects.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".into());
+    let mut out = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (at, object) in objects.iter().enumerate() {
+        offsets.push(out.len());
+        out.push_str(&format!("{} 0 obj\n{object}\nendobj\n", at + 1));
+    }
+    let xref = out.len();
+    out.push_str(&format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1));
+    for offset in offsets {
+        out.push_str(&format!("{offset:010} 00000 n \n"));
+    }
+    out.push_str(&format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n",
+        objects.len() + 1
+    ));
+    out.into_bytes()
+}
+
+fn write_bytes(folder: &Path, path: &str, bytes: &[u8]) {
+    let file = folder.join(path);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, bytes).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(60);
+    fs::File::options().write(true).open(&file).unwrap().set_modified(old).unwrap();
+}
+
+#[test]
+fn documents_are_found_and_read_as_text() {
+    let setup = Setup::new();
+    write_bytes(
+        setup.folder.path(),
+        "specs/api.pdf",
+        &pdf(&["Introduction", "Clients back off exponentially"]),
+    );
+    write_bytes(setup.folder.path(), "specs/plan.docx", &docx("Rollout", "Ship the quota dashboard first"));
+
+    let found = setup.search(&["exponentially"]);
+    let hit =
+        hits(&found).into_iter().find(|hit| hit.contains("api.pdf")).unwrap_or_else(|| panic!("{found}"));
+    assert!(hit.starts_with(".codez/docs/specs/api.pdf.md:") && hit.contains("## Page 2"), "{found}");
+    let text = fs::read_to_string(setup.folder.path().join(".codez/docs/specs/api.pdf.md")).unwrap();
+    assert!(text.contains("## Page 2") && text.contains("exponentially"), "{text}");
+
+    assert!(hit.ends_with("\"Clients back off exponentially\""), "the matching line is quoted: {found}");
+
+    let found = setup.search(&["quota dashboard"]);
+    assert!(found.contains(".codez/docs/specs/plan.docx.md:1-") && found.contains("# Rollout"), "{found}");
+
+    // A removed document takes its text with it.
+    fs::remove_file(setup.folder.path().join("specs/plan.docx")).unwrap();
+    setup.project.refresh().unwrap();
+    assert!(!setup.folder.path().join(".codez/docs/specs/plan.docx.md").exists());
+}
+
+#[test]
+fn library_folders_outside_the_project_are_searched() {
+    let setup = Setup::new();
+    let shared = tempfile::tempdir().unwrap();
+    write(shared.path(), "Handbook/oncall.md", "# On call\n\nPage the owner of the failing zebra service.\n");
+    write_bytes(shared.path(), "Handbook/policy.docx", &docx("Zebra policy", "Zebras are reviewed weekly"));
+    let list = format!("# Shared documents\n{}\n/no/such/folder\n", shared.path().join("Handbook").display());
+    write(setup.folder.path(), ".codez/library.txt", &list);
+
+    let found = setup.search(&["zebra"]);
+    let full = shared.path().join("Handbook/oncall.md");
+    assert!(found.contains(&format!("{}:1-3", full.display())), "{found}");
+    assert!(found.contains(".codez/docs/@Handbook/policy.docx.md:1-"), "{found}");
+    assert!(found.contains("@Handbook/"), "grouped under the library: {found}");
 }

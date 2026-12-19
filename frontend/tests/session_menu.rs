@@ -4,7 +4,7 @@ use std::{fs, path::PathBuf, time::Duration};
 
 use codez_app::{
     actions::{self, Run, UserAction},
-    app::{AppState, Route, SessionPopup},
+    app::{AppState, Pick, Route, SessionPopup},
     bridge::Bridge,
     theme,
     workspace::Workspace,
@@ -322,4 +322,99 @@ fn the_palette_gives_the_keyboard_back_at_once(cx: &mut TestAppContext) {
         let typed = cx.read_from_clipboard().and_then(|item| item.text());
         assert_eq!(typed.as_deref(), Some("typed"), "closed with {close}");
     }
+}
+
+#[gpui_kit::test]
+fn several_chats_are_archived_at_once_and_come_back_with_undo(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    setup.app.update(cx, |app, cx| {
+        app.start_selection(&setup.ids[0], cx);
+        app.select_session(&setup.ids[1], Pick::Toggle, cx);
+    });
+    let picked = setup.app.read_with(cx, |app, _| app.selection.as_ref().unwrap().ids(&app.sessions).len());
+    assert_eq!(picked, 2);
+
+    setup.app.update(cx, |app, cx| app.archive_selected(cx));
+    cx.run_until_parked();
+    assert!(setup.saved().iter().all(|session| session.is_archived));
+    assert!(setup.app.read_with(cx, |app, _| app.selection.is_none()), "selecting ends after the action");
+    let toast = setup.app.read_with(cx, |app, _| app.toasts.last().unwrap().clone());
+    assert_eq!(toast.text.as_ref(), "2 chats archived");
+
+    setup.app.update(cx, |app, cx| app.undo_archive(toast.id, cx));
+    cx.run_until_parked();
+    assert!(setup.saved().iter().all(|session| !session.is_archived), "Undo brings back all of them");
+}
+
+#[gpui_kit::test]
+fn several_chats_are_deleted_after_one_question(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    setup.app.update(cx, |app, cx| {
+        app.select_session(&setup.ids[0], Pick::Toggle, cx);
+        app.select_session(&setup.ids[1], Pick::Range, cx);
+    });
+    cx.run_until_parked();
+    // Backspace in the sidebar asks first.
+    cx.simulate_keystrokes("backspace");
+    assert_eq!(setup.popup(cx), Some(SessionPopup::DeleteSelected));
+    // Esc answers no, and the chats stay picked.
+    cx.simulate_keystrokes("escape");
+    assert_eq!(setup.popup(cx), None);
+    assert_eq!(setup.saved().len(), 2);
+    assert!(setup.app.read_with(cx, |app, _| app.selection.is_some()));
+
+    setup.app.update(cx, |app, cx| app.ask_to_delete_selected(cx));
+    cx.run_until_parked();
+    setup.app.update(cx, |app, cx| app.delete_selected(cx));
+    cx.run_until_parked();
+    assert!(setup.saved().is_empty());
+    assert!(setup.app.read_with(cx, |app, _| app.sessions.is_empty() && app.selection.is_none()));
+    let toast = setup.app.read_with(cx, |app, _| app.toasts.last().unwrap().text.clone());
+    assert_eq!(toast.as_ref(), "2 chats deleted");
+}
+
+#[gpui_kit::test]
+fn a_click_with_the_main_key_picks_a_chat_and_esc_ends_it(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    let row = find_row(&setup, cx);
+    let main_key = if cfg!(target_os = "macos") {
+        Modifiers { platform: true, ..Modifiers::default() }
+    } else {
+        Modifiers { control: true, ..Modifiers::default() }
+    };
+    cx.simulate_click(row, main_key);
+    cx.run_until_parked();
+    let picked = |cx: &VisualTestContext| {
+        setup
+            .app
+            .read_with(cx, |app, _| app.selection.as_ref().map(|selection| selection.roots(&app.sessions)))
+    };
+    assert_eq!(picked(cx), Some(vec![setup.ids[0].clone()]));
+
+    // While picking, a plain click picks too, and does not open the chat.
+    cx.simulate_click(row, Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(picked(cx), None, "the second click took it out, and nothing is picked");
+
+    cx.simulate_click(row, main_key);
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert_eq!(picked(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_working_chat_cannot_be_picked(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    setup.app.update(cx, |app, cx| {
+        app.send("Work".into(), cx);
+        // The task itself only starts when this test waits, and it never does.
+        app.start_selection(&setup.ids[1], cx);
+        assert!(app.selection.is_none());
+        let toast = app.toasts.last().unwrap().text.clone();
+        assert!(toast.contains("working"), "{toast}");
+        // The other one can be picked.
+        app.start_selection(&setup.ids[0], cx);
+        assert!(app.selection.is_some());
+        app.stop(cx);
+    });
 }

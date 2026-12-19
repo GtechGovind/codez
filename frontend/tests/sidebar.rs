@@ -16,6 +16,7 @@ use codez_app::{
             cost_card::Costs,
             folders::{archived, folders_by_age},
             session_row::{dot_color, timer},
+            subchats::{Folded, next_shown_session, subchat_count},
         },
     },
     theme::Colors,
@@ -86,6 +87,8 @@ fn pinned_sessions_are_first_in_their_folder() {
     assert_eq!(groups[0].path, Path::new("F:/Codez"), "the folders keep their order");
     assert_eq!(next_session(&sessions, None, 1), Some("3"), "the first one on screen");
     assert_eq!(next_session(&sessions, Some("3"), 1), Some("1"));
+    assert_eq!(next_session(&sessions, None, -1), Some("2"), "going up from Home, the last one");
+    assert_eq!(next_session(&[], None, -1), None);
 }
 
 #[test]
@@ -207,4 +210,89 @@ fn subchats_follow_their_parent() {
     );
     assert!(groups[0].is_subchat(&sessions[0]));
     assert!(!groups[0].is_subchat(&sessions[4]));
+}
+
+#[test]
+fn folding_a_chat_hides_its_subchats() {
+    let subchat = |id: &str, hours_ago: u64| SessionInfo {
+        parent: Some("1".into()),
+        ..session(id, "F:/Codez", hours_ago)
+    };
+    let sessions =
+        [session("1", "F:/Codez", 0), subchat("a", 1), subchat("b", 2), session("2", "F:/Codez", 3)];
+    let groups = group_by_folder(&sessions);
+    let rows = |folded: &Folded, current: Option<&str>| -> String {
+        let group = &groups[0];
+        let shown = group.sessions.iter().filter(|session| !folded.hides(group, session, current));
+        shown.map(|session| session.id.as_str()).collect()
+    };
+    let mut folded = Folded::default();
+    assert_eq!(rows(&folded, None), "1ab2", "open until folded");
+    assert_eq!(subchat_count(&sessions[0], &sessions), 2, "the count on the folded row");
+
+    folded.toggle("1");
+    assert_eq!(rows(&folded, None), "12");
+    assert_eq!(next_shown_session(&sessions, Some(&folded), Some("1"), 1), Some("2"), "⌘↓ passes them by");
+    assert_eq!(rows(&folded, Some("b")), "1b2", "the open subchat stays");
+
+    folded.open_for(&sessions[2]);
+    assert_eq!(rows(&folded, None), "1ab2", "opening a subchat opens its parent");
+}
+
+#[test]
+fn nested_and_looping_subchats_keep_every_session() {
+    let subchat = |id: &str, parent: &str, hours_ago: u64| SessionInfo {
+        parent: Some(parent.into()),
+        ..session(id, "F:/Codez", hours_ago)
+    };
+    // `b` is a subchat of the subchat `a`; `x` and `y` point at each other.
+    let sessions = [
+        subchat("b", "a", 0),
+        session("1", "F:/Codez", 1),
+        subchat("a", "1", 2),
+        subchat("x", "y", 3),
+        subchat("y", "x", 4),
+    ];
+    let groups = group_by_folder(&sessions);
+    let ids: String = groups[0].sessions.iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(ids, "1abxy", "a subchat of a subchat follows it, and a loop is not lost");
+}
+
+#[test]
+fn archived_subchats_follow_their_archived_parent() {
+    let archived_session = |id: &str, parent: Option<&str>, hours_ago: u64| SessionInfo {
+        is_archived: true,
+        parent: parent.map(Into::into),
+        ..session(id, "F:/Codez", hours_ago)
+    };
+    let sessions = [
+        archived_session("a", Some("1"), 0),
+        archived_session("2", None, 1),
+        archived_session("1", None, 2),
+        archived_session("o", Some("listed"), 3),
+    ];
+    let ids: String = archived(&sessions).iter().map(|session| session.id.as_str()).collect();
+    assert_eq!(ids, "21ao", "the subchat under its parent, as Shift-click picks them");
+}
+
+/// The sidebar groups the list on each frame of its animations: hundreds of chats must not slow it down.
+#[test]
+fn grouping_many_sessions_is_fast() {
+    let mut sessions = Vec::new();
+    for chat in 0..2_000 {
+        let id = format!("chat-{chat:05}");
+        sessions.push(SessionInfo { parent: None, ..session(&id, "F:/Codez", chat) });
+        let subchat =
+            SessionInfo { parent: Some(id.clone()), ..session(&format!("{id}-sub"), "F:/Codez", chat) };
+        sessions.push(subchat);
+    }
+    let started = Instant::now();
+    for _ in 0..10 {
+        let groups = group_by_folder(&sessions);
+        assert_eq!(groups[0].sessions.len(), 4_000);
+        assert_eq!(groups[0].chats(), 2_000);
+        assert_eq!(next_session(&sessions, Some("chat-01999-sub"), -1), Some("chat-01999"));
+    }
+    // It took seconds while each subchat looked through the folder for its parent.
+    assert!(started.elapsed() < Duration::from_millis(1_500), "{:?}", started.elapsed());
 }

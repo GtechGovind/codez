@@ -8,7 +8,8 @@ use std::{
 };
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, SharedString, Window,
+    AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, Pixels, SharedString,
+    Window, canvas,
     component::{scroll::ScrollableElement, text::TextViewState},
     div, linear_color_stop, linear_gradient, list,
     prelude::*,
@@ -22,7 +23,8 @@ use super::{
     composer::Composer,
     endings::ending_row,
     find::{Find, FindBar},
-    message::{reply, user_bubble},
+    message::{self, reply, user_bubble},
+    pictures,
     state::{Ending, Entry, Row},
     thinking::thinking_row,
     tiles::sent_row,
@@ -52,6 +54,9 @@ const BELOW_FIND_BAR: f32 = 58.0;
 /// Text fades out over this height at the top and the bottom of the chat. The list has the same space
 /// at its ends, so that nothing at rest is faded.
 pub const FADE: f32 = 24.0;
+/// For a row that was not on the screen yet: about this many letters fit in a line of the chat.
+const GUESSED_LINE_LENGTH: usize = 90;
+const GUESSED_LINE_HEIGHT: f32 = 24.0;
 /// A new row comes up this far.
 const RISE: f32 = 6.0;
 /// The AI may go on at once, and then "Thinking" would only flash. Its row is there from the start, so
@@ -62,11 +67,11 @@ pub struct SessionPage {
     pub app: Entity<AppState>,
     composer: Entity<Composer>,
     /// The session on screen.
-    session: Option<String>,
+    pub(super) session: Option<String>,
     /// Another page was on screen since this one was drawn, so what came meanwhile is not shown as new.
     was_away: bool,
     /// Every session that was on screen, by its id.
-    chats: HashMap<String, Chat>,
+    pub(super) chats: HashMap<String, Chat>,
     pub(super) find: Option<Find>,
     /// The bar of the last find. It is still shown while it closes.
     pub(super) find_bar: Option<Entity<FindBar>>,
@@ -116,13 +121,14 @@ impl SessionPage {
     }
 
     /// Takes over what is new in the session on screen.
-    fn follow_session(&mut self, cx: &mut Context<Self>) {
+    fn follow_session(&mut self, window: &Window, cx: &mut Context<Self>) {
         let current = self.app.read(cx).current.clone();
         let is_same = current == self.session;
         let was_shown = is_same && !mem::take(&mut self.was_away);
         if !is_same {
             self.close_find(cx);
             self.session = current;
+            self.forget_deleted(cx);
         }
         let Some(id) = &self.session else { return };
         let chat = self.chats.entry(id.clone()).or_insert_with(Chat::new);
@@ -132,7 +138,18 @@ impl SessionPage {
         }
         chat.take(changes, was_shown, cx);
         chat.measure_pictures();
+        chat.measure_near(window.viewport_size().height);
         self.renew_matches(cx);
+    }
+
+    /// Drops the rows of sessions that are gone, such as deleted ones. The rows of the others stay, so that
+    /// going back to one is quick.
+    fn forget_deleted(&mut self, cx: &App) {
+        let app = self.app.read(cx);
+        let current = self.session.as_ref();
+        let is_kept =
+            |id: &String| current == Some(id) || app.sessions.iter().any(|session| &session.id == id);
+        self.chats.retain(|id, _| is_kept(id));
     }
 
     /// A text was parsed, so its height and the matches in it may be others.
@@ -325,68 +342,119 @@ impl SessionPage {
     }
 
     fn row(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let Some(chat) = self.chat() else { return div().into_any_element() };
+        if !chat.draws_whole(index) {
+            let height = chat.stand_in_height(index, || self.guess_height(index, cx));
+            return div().w_full().h(height).into_any_element();
+        }
+        let note_height = chat.note_height(index);
+        self.make_text(index, cx);
         let content = self.row_content(index, window, cx);
         let column = div().w_full().max_w(px(CHAT_WIDTH)).children(content);
+        // It notes its height, for the time when it only stands in.
+        let measure = canvas(move |bounds, _, _| note_height(bounds.size.height), |_, _, _, _| {});
         div()
+            .relative()
             .flex()
             .justify_center()
             .w_full()
             .px(px(PADDING))
             .py(px(ROW_GAP / 2.0))
             .child(column)
+            .child(measure.absolute().top_0().left_0().size_full())
             .into_any_element()
+    }
+
+    /// Parses the text of a row, which is only done once it is needed.
+    pub(super) fn make_text(&self, index: usize, cx: &mut Context<Self>) {
+        let Some(chat) = self.chat().filter(|chat| chat.lacks_text(index)) else { return };
+        let Some(Row::Entry(entry)) = chat.rows.get(index) else { return };
+        let entry = self.app.read(cx).session().and_then(|session| session.entries.get(*entry));
+        let Some((markdown, source)) =
+            entry.and_then(|entry| message::markdown(entry).zip(message::source(entry)))
+        else {
+            return;
+        };
+        let length = source.len();
+        chat.make_text(index, &markdown, length, cx);
+    }
+
+    /// About how tall a row is that was not on the screen yet, from the length of its text.
+    fn guess_height(&self, index: usize, cx: &App) -> Pixels {
+        let row = self.chat().and_then(|chat| chat.rows.get(index));
+        let session = self.app.read(cx).session();
+        let entry = match row {
+            Some(Row::Entry(entry)) => session.and_then(|session| session.entries.get(*entry)),
+            _ => None,
+        };
+        let lines = |text: &str| -> usize {
+            text.lines().map(|line| line.chars().count().div_ceil(GUESSED_LINE_LENGTH).max(1)).sum()
+        };
+        let content = match entry {
+            Some(Entry::Reply(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32,
+            Some(Entry::User(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32 + 20.0,
+            _ => GUESSED_LINE_HEIGHT,
+        };
+        px(content + ROW_GAP)
     }
 
     fn row_content(&self, index: usize, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         let chat = self.chat()?;
         let row = chat.rows.get(index)?.clone();
-        let session = self.app.read(cx).session()?;
-        Some(match row {
+        let entry = match row {
             Row::Thinking => {
+                let session = self.app.read(cx).session()?;
                 let glow = last_glow(session, chat.rows.get(index.wrapping_sub(1)), window, cx);
                 let start = chat.thinking_since? + THINKING_DELAY;
                 let t = motion::ease(motion::passed(start, motion::STANDARD, window, cx));
                 let thinking = thinking_row(session.task.as_ref()?, Instant::now(), cx);
-                div().relative().children(glow).child(div().opacity(t).child(thinking)).into_any_element()
+                let row = div().relative().children(glow).child(div().opacity(t).child(thinking));
+                return Some(row.into_any_element());
             }
-            Row::Commands(range) => {
-                let commands = session.entries.get(range.clone())?.to_vec();
-                group_row(self, range, &commands, window, cx).into_any_element()
-            }
-            Row::Entry(entry) => {
-                let shown = session.entries.get(entry)?.clone();
-                // New words of a reply fade in by themselves, and the Done pill pops.
-                let moves = !matches!(shown, Entry::Reply(_) | Entry::Ending(Ending::Done { .. }));
-                let content = match shown {
-                    Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
-                    Entry::Attached(shown) => {
-                        // The file as it is now, in its own app. A program is shown in its folder instead,
-                        // so that a click never runs it.
-                        let folder = session.info.folder.clone();
-                        let on_file = move |path: String, cx: &mut App| {
-                            let path = folder.join(path);
-                            match crate::features::output::opens_as_program(&path) || path.is_dir() {
-                                true => cx.reveal_path(&path),
-                                false => cx.open_with_system(&path),
-                            }
-                        };
-                        sent_row(entry, &shown, on_file, cx).into_any_element()
+            Row::Commands(range) => return Some(group_row(self, range, window, cx)?.into_any_element()),
+            Row::Entry(entry) => entry,
+        };
+        // Read from the session, not copied, because this runs on every frame.
+        let session = self.app.read(cx).session()?;
+        let shown = session.entries.get(entry)?;
+        // New words of a reply fade in by themselves, and the Done pill pops.
+        let moves = !matches!(shown, Entry::Reply(_) | Entry::Ending(Ending::Done { .. }));
+        let content = match shown {
+            Entry::User(_) => user_bubble(&chat.text(index)?, cx).into_any_element(),
+            Entry::Attached(shown) => {
+                // The file as it is now, in its own app. A program is shown in its folder instead,
+                // so that a click never runs it. The path comes from the transcript, which can be
+                // edited, so one to another computer is not even looked at.
+                let folder = session.info.folder.clone();
+                let on_file = move |path: String, cx: &mut App| {
+                    let path = folder.join(path);
+                    if pictures::is_remote(&path) {
+                        return;
                     }
-                    Entry::Reply(source) => {
-                        let folder = session.info.folder.clone();
-                        reply(&chat.text(index)?, &source, folder, cx).into_any_element()
+                    match crate::features::output::opens_as_program(&path) || path.is_dir() {
+                        true => cx.reveal_path(&path),
+                        false => cx.open_with_system(&path),
                     }
-                    Entry::Command(command) => {
-                        command_row(self, entry, &command, window, cx).into_any_element()
-                    }
-                    Entry::Ending(ending) => ending_row(self, entry, &ending, window, cx).into_any_element(),
                 };
-                match chat.arrival(entry).filter(|_| moves) {
-                    Some(at) => come_in(content, motion::passed(at, motion::GENTLE, window, cx)),
-                    None => content,
-                }
+                let store = Some(session.attachments.clone());
+                sent_row(entry, shown, store, on_file, cx).into_any_element()
             }
-        })
+            Entry::Reply(_) => {
+                let folder = session.info.folder.clone();
+                // Only the reply that is being written can still get the end of a block.
+                let is_finished = !session.is_working() || entry + 1 < session.entries.len();
+                reply(&chat.text(index)?, folder, is_finished, cx).into_any_element()
+            }
+            Entry::Command(_) => command_row(self, entry, window, cx)?.into_any_element(),
+            Entry::Ending(ending) => {
+                let ending = ending.clone();
+                ending_row(self, entry, &ending, window, cx).into_any_element()
+            }
+        };
+        match chat.arrival(entry).filter(|_| moves) {
+            Some(at) => Some(come_in(content, motion::passed(at, motion::GENTLE, window, cx))),
+            None => Some(content),
+        }
     }
 }
 
@@ -406,7 +474,7 @@ fn fade(angle: f32, cx: &Context<SessionPage>) -> Div {
 
 impl Render for SessionPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_session(cx);
+        self.follow_session(window, cx);
         let composer = div().w_full().max_w(px(COMPOSER_WIDTH)).child(self.composer.clone());
         let messages = self.chat().map(|chat| self.messages(chat, window, cx));
         div()

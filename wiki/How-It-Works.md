@@ -26,8 +26,23 @@ If you stop a task, the running command is stopped and keeps what it printed.
 
 `bash` can already read, write, search, build and test, with every program you have installed. Next to it there
 are only `search` (the project index), `remember` (notes for later sessions), `process` (servers in the background)
-and `agent` (subchats). Few tools mean a short prompt: 1,897 tokens before your message. The rest of the window is
+and `agent` (subchats). Few tools mean a short prompt: 2,102 tokens before your message. The rest of the window is
 for your code.
+
+## Skills
+
+A skill is a file with the know-how for one kind of work, such as writing a commit. The prompt only lists the
+skills, one line each, and the agent reads the whole file when a task needs it. So the prompt stays short, and you
+can teach the agent your own ways of working.
+
+- The built-in skills are written to `catalog/<name>/skill.md` in the Codez folder (`.codez` in your home
+  folder). Add a folder with a `skill.md` there for a skill of your own.
+- A project can have its own in `.codez/catalog/<name>/skill.md` inside the project. They are listed first.
+
+## The project index
+
+Each folder gets a small index on disk, built with no AI: the code, its links, the text of documents, and the
+notes the agent keeps. Every session starts with a map of it. See [The project index](Project-Index).
 
 ## Why it is cheap
 
@@ -39,7 +54,7 @@ for your code.
 
 | Part | What it does |
 |---|---|
-| `backend/` | The agent as a library with no user interface: loop, sessions, providers, the `bash` tool |
+| `backend/` | The agent as a library with no user interface: loop, sessions, providers, tools, project index |
 | `frontend/` | The window, built with [GPUI](https://gpui.rs). It only shows what the backend does |
 | `.context/` | The domain model, the architecture, and a story with its tests for every feature |
 

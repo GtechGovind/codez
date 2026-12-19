@@ -61,15 +61,22 @@ fn palette_lists_actions() {
     let palette = PaletteState::for_text("", &[]);
     let shortcuts = palette.items().iter().filter_map(shortcut);
     let actions: Vec<_> = shortcuts.map(|shortcut| (shortcut.label, shortcut.keys.join(" "))).collect();
+    let with_main = |keys: &str| format!("{MAIN_KEY} {keys}");
     let expected = [
-        ("New session", "N"),
-        ("Switch model", "M"),
-        ("Open a folder", "O"),
-        ("Show or hide side panel", "J"),
-        ("Edit transcript", "E"),
-        ("Settings", ","),
+        ("New session", with_main("N")),
+        ("Switch model", with_main("M")),
+        ("Open a folder", with_main("O")),
+        ("Find in this session", with_main("F")),
+        ("Rename session", "F2".into()),
+        ("Show or hide side panel", with_main("J")),
+        ("Show or hide sidebar", with_main("B")),
+        ("Edit transcript", with_main("E")),
+        ("Previous session", with_main("↑")),
+        ("Next session", with_main("↓")),
+        ("Stop the agent", "Esc".into()),
+        ("Settings", with_main(",")),
     ];
-    assert_eq!(actions, expected.map(|(label, keys)| (label, format!("{MAIN_KEY} {keys}"))));
+    assert_eq!(actions, expected);
     assert_eq!(palette.search(), None);
 }
 

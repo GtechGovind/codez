@@ -1,6 +1,12 @@
 //! What the side panel shows: a card for every command, and the files that Codez wrote.
 
-use std::{collections::HashSet, iter::once, ops::Range, path::PathBuf, time::Instant};
+use std::{
+    collections::HashSet,
+    iter::once,
+    ops::Range,
+    path::{Component, Path, PathBuf},
+    time::Instant,
+};
 
 use gpui_kit::SharedString;
 
@@ -9,9 +15,10 @@ use crate::{
     app::{Command, CommandResult, SessionState},
     features::session::{
         hints::{Deed, deed, seconds_text},
-        plain_words::useful_line,
+        plain_words::{PlainWords, useful_line},
         words::clock,
     },
+    numbers::thousands,
     paths::short_path,
 };
 
@@ -36,11 +43,17 @@ pub struct Log {
     pub rows: Vec<Row>,
     cards: Vec<Card>,
     session: Option<String>,
-    /// The calls of the cards of which only the command is shown.
-    folded: HashSet<String>,
-    /// The calls of the cards that show every line.
-    whole: HashSet<String>,
+    /// The cards of which only the command is shown. Some providers use a call id again, so the place is
+    /// part of the key.
+    folded: HashSet<CardKey>,
+    /// The cards that show every line.
+    whole: HashSet<CardKey>,
+    /// Of the session when the rows were made. `None` after the user changed how cards are shown.
+    revision: Option<u64>,
 }
+
+/// The call id and the place of a card.
+type CardKey = (String, usize);
 
 /// One row of the terminal. `card` is the place of its command.
 #[derive(Debug, Clone, PartialEq)]
@@ -84,10 +97,11 @@ struct Card {
     rows: Vec<Row>,
 }
 
-/// What a card was made from. If it changes, the card is made again.
+/// What a card was made from. If it changes, the card is made again. [`Log::is_made_from`] compares each field.
 #[derive(Debug, Clone, PartialEq)]
 struct Source {
     call_id: String,
+    place: usize,
     bytes: usize,
     has_lost_start: bool,
     has_full_output: bool,
@@ -95,6 +109,9 @@ struct Source {
     has_cursor: bool,
     is_folded: bool,
     is_whole: bool,
+    /// The head shows how it ended, and the plain words change what the card shows of the command.
+    result: Option<CommandResult>,
+    plain_words: Option<PlainWords>,
 }
 
 /// A part of the output with its own colour. Everything else is quiet.
@@ -113,39 +130,59 @@ impl Log {
     /// Takes over what is new, and tells which rows changed. Cards that did not change stay as they are.
     pub fn update(&mut self, session: &SessionState) -> Option<Change> {
         let is_other = !self.is_of(&session.info.id);
-        if is_other {
-            *self = Self { session: Some(session.info.id.clone()), ..Self::default() };
+        let revision = Some(session.revision());
+        // While a command runs, its card changes with time too.
+        if !is_other && self.revision == revision && !session.is_working() {
+            return None;
         }
-        let pairs = self.cards.iter().zip(session.commands());
-        let same = pairs.take_while(|(card, command)| card.source == self.source(command)).count();
+        self.revision = revision;
+        if is_other {
+            *self = Self { session: Some(session.info.id.clone()), revision, ..Self::default() };
+        }
+        let pairs = self.cards.iter().zip(session.commands().enumerate());
+        let same =
+            pairs.take_while(|(card, (place, command))| self.is_made_from(&card.source, *place, command));
+        let same = same.count();
         if !is_other && same == self.cards.len() && same == session.commands().count() {
             return None;
         }
+        // The folder and the rows of the cards that stayed.
+        let kept = 1 + self.cards[..same].iter().map(|card| card.rows.len()).sum::<usize>();
         self.cards.truncate(same);
         for (place, command) in session.commands().enumerate().skip(same) {
-            let source = self.source(command);
+            let source = self.source(place, command);
             self.cards.push(Card { rows: rows_of(place, command, &source), source });
         }
-        let folder = Row::Folder(short_path(&session.info.folder, LONGEST_PATH).into());
-        let rows = once(folder).chain(self.cards.iter().flat_map(|card| card.rows.iter().cloned())).collect();
-        let old = std::mem::replace(&mut self.rows, rows);
-        Some(change(&old, &self.rows))
+        if self.rows.len() < kept {
+            let folder = Row::Folder(short_path(&session.info.folder, LONGEST_PATH).into());
+            let rows = self.cards.iter().flat_map(|card| card.rows.iter().cloned());
+            let old = std::mem::replace(&mut self.rows, once(folder).chain(rows).collect());
+            return Some(change(&old, &self.rows));
+        }
+        // Only the rows after those that stayed are made and compared again, because a running command
+        // changes them on every frame and the others can hold much output.
+        let old = self.rows.split_off(kept);
+        self.rows.extend(self.cards[same..].iter().flat_map(|card| card.rows.iter().cloned()));
+        let Change { old: changed, count } = change(&old, &self.rows[kept..]);
+        Some(Change { old: changed.start + kept..changed.end + kept, count })
     }
 
     /// Folds these cards, or opens them again. [`Self::update`] changes the rows.
     pub fn fold(&mut self, places: Range<usize>, is_folded: bool) {
+        self.revision = None;
         for card in self.cards.get(places).unwrap_or_default() {
-            let call = &card.source.call_id;
+            let key = card.source.key();
             match is_folded {
-                true => self.folded.insert(call.clone()),
-                false => self.folded.remove(call),
+                true => self.folded.insert(key),
+                false => self.folded.remove(&key),
             };
         }
     }
 
     /// Shows every line of this card. [`Self::update`] changes the rows.
     pub fn show_all(&mut self, place: usize) {
-        self.whole.extend(self.cards.get(place).map(|card| card.source.call_id.clone()));
+        self.revision = None;
+        self.whole.extend(self.cards.get(place).map(|card| card.source.key()));
     }
 
     pub fn card_count(&self) -> usize {
@@ -165,16 +202,44 @@ impl Log {
         self.rows.iter().position(|row| matches!(row, Row::Head { card, .. } if *card == place))
     }
 
-    fn source(&self, command: &Command) -> Source {
+    fn source(&self, place: usize, command: &Command) -> Source {
+        let key = (command.call_id.clone(), place);
         Source {
-            call_id: command.call_id.clone(),
+            is_folded: self.folded.contains(&key),
+            is_whole: self.whole.contains(&key),
+            call_id: key.0,
+            place,
             bytes: command.shown_output().len(),
             has_lost_start: command.has_lost_start,
             has_full_output: command.full_output.is_some(),
             has_cursor: command.result.is_none() && !command.is_quick(),
-            is_folded: self.folded.contains(&command.call_id),
-            is_whole: self.whole.contains(&command.call_id),
+            result: command.result.clone(),
+            plain_words: command.plain_words.clone(),
         }
+    }
+}
+
+impl Log {
+    /// Whether this source is still the one of the command. Like comparing with [`Self::source`], without
+    /// copying the result and the plain words on every render.
+    fn is_made_from(&self, source: &Source, place: usize, command: &Command) -> bool {
+        let key = source.key();
+        source.call_id == command.call_id
+            && source.place == place
+            && source.is_folded == self.folded.contains(&key)
+            && source.is_whole == self.whole.contains(&key)
+            && source.bytes == command.shown_output().len()
+            && source.has_lost_start == command.has_lost_start
+            && source.has_full_output == command.full_output.is_some()
+            && source.has_cursor == (command.result.is_none() && !command.is_quick())
+            && source.result == command.result
+            && source.plain_words == command.plain_words
+    }
+}
+
+impl Source {
+    fn key(&self) -> CardKey {
+        (self.call_id.clone(), self.place)
     }
 }
 
@@ -275,16 +340,8 @@ fn text_of(command: &Command) -> String {
 pub fn lines_text(lines: usize) -> String {
     match lines {
         1 => "1 line".into(),
-        lines => format!("{} lines", thousands(lines)),
+        lines => format!("{} lines", thousands(lines as u64)),
     }
-}
-
-/// `1,284`
-fn thousands(number: usize) -> String {
-    let digits = number.to_string();
-    let parts: Vec<&str> =
-        digits.as_bytes().rchunks(3).rev().filter_map(|part| str::from_utf8(part).ok()).collect();
-    parts.join(",")
 }
 
 /// What stands at the end of a command's line: `0.2s`, `exit 1 · 0.3s`, or `0:14` while it runs.
@@ -338,7 +395,7 @@ fn place(line: &str) -> Vec<(Range<usize>, Mark)> {
 /// A file that Codez wrote or changed in this session.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WrittenFile {
-    /// As it is in the command.
+    /// The path from the folder of the session, or the full path if it is outside.
     pub name: String,
     pub path: PathBuf,
     /// Codez wrote all of it.
@@ -351,17 +408,130 @@ pub struct WrittenFile {
 
 /// The files of a session. The one that changed last is the last.
 pub fn written_files(session: &SessionState) -> Vec<WrittenFile> {
+    let start = &session.info.folder;
     let mut files: Vec<WrittenFile> = Vec::new();
     for (place, command) in session.commands().enumerate() {
         let Some(words) = deed(command).filter(|words| Deed::of(words).is_file()) else { continue };
         let content = words.content.clone().and_then(|content| command.text.get(content));
-        for name in &words.what {
-            let path = session.info.folder.join(name);
+        for path in paths_of(start, &words) {
             let known = files.iter().position(|file| file.path == path).map(|known| files.remove(known));
             let is_new = known.map_or(Deed::of(&words) == Deed::Created, |known| known.is_new);
+            let name = path.strip_prefix(start).unwrap_or(&path).display().to_string();
             let content = content.map(str::to_owned);
-            files.push(WrittenFile { name: name.clone(), path, is_new, command: place, content });
+            files.push(WrittenFile { name, path, is_new, command: place, content });
         }
     }
     files
+}
+
+/// The full paths of the files that a command names, from the folder of the session `start`. After
+/// `cd frontend && sed -i ... src/main.rs`, the names are in that folder.
+pub fn paths_of(start: &Path, words: &PlainWords) -> Vec<PathBuf> {
+    let folder = words.folder.as_deref().map_or_else(|| start.to_owned(), |folder| in_folder(start, folder));
+    words.what.iter().map(|name| plain_path(&folder.join(name))).collect()
+}
+
+/// Where `cd folder` leads from `start`. Also `cd ~` and `cd ~/code`. A folder that only the shell
+/// knows, such as `cd -` or `cd $HOME`, counts as `start`.
+fn in_folder(start: &Path, folder: &str) -> PathBuf {
+    let home = std::env::home_dir();
+    let rest = folder.strip_prefix("~/").or_else(|| folder.strip_prefix("~\\"));
+    match (folder, rest, home) {
+        ("~", _, Some(home)) => home,
+        (_, Some(rest), Some(home)) => home.join(rest),
+        _ if folder == "-" || folder.starts_with(['~', '$', '%']) => start.to_owned(),
+        // A full path replaces the start.
+        _ => start.join(folder),
+    }
+}
+
+/// The path without `.` and `..`, so that `src/../a.rs` and `a.rs` are the same file. Links are not
+/// followed.
+fn plain_path(path: &Path) -> PathBuf {
+    let mut plain = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir if matches!(plain.components().next_back(), Some(Component::Normal(_))) => {
+                plain.pop();
+            }
+            part => plain.push(part),
+        }
+    }
+    plain
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use codez_backend::domain::{AssistantMessage, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+
+    use super::*;
+
+    /// A session of commands, each with some lines of output.
+    fn session_of(commands: usize) -> SessionState {
+        let mut messages = vec![Message::user("Look around")];
+        for place in 0..commands {
+            let call_id = format!("c{place}");
+            let input = serde_json::json!({ "command": format!("ls {place}") });
+            let call = ToolCall { id: call_id.clone(), tool: "bash".into(), input, signatures: Vec::new() };
+            messages.push(Message::Assistant(AssistantMessage {
+                tool_calls: vec![call],
+                ..AssistantMessage::default()
+            }));
+            messages.push(Message::Output { call_id, text: format!("line {place}\n").repeat(3) });
+        }
+        let info = SessionInfo {
+            id: "1".into(),
+            folder: "/code".into(),
+            title: "Look".into(),
+            model: None,
+            last_task: None,
+            is_pinned: false,
+            is_archived: false,
+            parent: None,
+            created_at: 0,
+            updated_at: 0,
+            usage: Usage::default(),
+        };
+        SessionState::new(SessionDetails { info, messages }, PathBuf::new())
+    }
+
+    /// What a log that sees the session for the first time shows.
+    fn fresh_rows(session: &SessionState) -> Vec<Row> {
+        let mut log = Log::default();
+        log.update(session);
+        log.rows
+    }
+
+    #[test]
+    fn a_change_of_one_card_makes_the_same_rows_as_a_new_log() {
+        let mut session = session_of(4);
+        let mut log = Log::default();
+        log.update(&session);
+        assert_eq!(log.rows, fresh_rows(&session));
+
+        // The last card gets more output.
+        session.command_mut(3).unwrap().output.push_str("one more line\n");
+        let before = log.rows.clone();
+        let change = log.update(&session).expect("the card changed");
+        assert_eq!(log.rows, fresh_rows(&session));
+        let mut spliced = before;
+        spliced
+            .splice(change.old.clone(), log.rows[change.old.start..change.old.start + change.count].to_vec());
+        assert_eq!(spliced, log.rows, "the change says which rows are others");
+        assert!(change.old.start > 1 + 3 * 2, "the rows of the cards before it stay: {change:?}");
+
+        // A card in the middle folds.
+        log.fold(1..2, true);
+        let before = log.rows.clone();
+        let change = log.update(&session).expect("the card folded");
+        let mut spliced = before;
+        spliced
+            .splice(change.old.clone(), log.rows[change.old.start..change.old.start + change.count].to_vec());
+        assert_eq!(spliced, log.rows);
+        assert!(log.is_folded(1));
+        assert_eq!(log.update(&session).map(|change| change.old), None, "nothing new");
+    }
 }

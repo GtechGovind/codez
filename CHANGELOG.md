@@ -5,6 +5,61 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Documents in search: PDF, Word, PowerPoint and spreadsheets in the project are read as text into
+  `.codez/docs/`, with a heading for each page, slide or sheet. Search quotes the matching line, and the agent
+  cites the file, the line and the page. Scanned PDFs without text are left out. No AI is called.
+- Library folders: folders listed in `.codez/library.txt`, one per line, are searched too, as `@folder/…`.
+- Skills: the system prompt only lists them, and the agent reads one when a task needs it. The built-in ones are
+  in `catalog/` of the Codez folder, next to your own, and a project can have its own in `.codez/catalog`.
+- Sidebar: a chat's subchats sit under it and can be folded with the chevron on its row, which then shows how
+  many there are. ⌘↑ and ⌘↓ pass folded subchats by.
+- Sidebar: select many chats with ⌘-click, Shift-click or **Select…** in the menu, then archive them, with Undo,
+  or delete them in one go. ⌘A selects the whole folder.
+- Settings: Remove next to Replace takes a saved API key out of the key store.
+- Diagrams zoom with a pinch, ⌘ and the wheel, a double click or the buttons, and open large over the window.
+  Copy them as SVG or PNG, or save them. A diagram that cannot be drawn says why and on which line.
+- Replies show TeX formulas, GitHub callouts, task lists with how many are done, folding `<details>`, and wide
+  tables that scroll and copy as Markdown or CSV.
+- Code blocks have line numbers, fold when long, wrap, and shell code has ▶ to run it in the terminal, after a
+  question. A patch shows only its changed parts.
+- File paths in replies, such as `src/app.rs:385`, open the file at that line in the Files tab. ⌘-click opens
+  it in its app.
+
+### Changed
+
+- The project index is a SQLite file, `.codez/index.db`, instead of `index.json`. Only changed files are written
+  again. It also keeps which files import or name each other, and search follows those links up to 2 steps when
+  it finds little.
+- Search ranks code higher when its doc comment has the words, or when the `remember` note of its folder has them.
+- The system prompt holds only what every task needs, and how-tos moved into skills. With the list of skills it
+  is 2,102 tokens, up from 1,897. It no longer says that attachments and sending while it works do not exist.
+- The open chat has a ring in the colour of its own dot. Archiving a chat takes its subchats along.
+- A long chat opens and resizes faster: only the rows near the screen are measured at once.
+
+### Fixed
+
+- A task that failed while its tools ran no longer blocks every later request of the session.
+- Processes that a command leaves behind are stopped when it ends, and Stop no longer reaches an unrelated
+  process group.
+- `sed -i` and other commands that write are no longer taken for reads and run at the same time.
+- A second transcript edit while the first is on trial no longer loses messages.
+- Deleting a chat no longer leaves its subchats as rows in the sidebar, and the question says they go too.
+- Paths to other computers, such as `\\server\share` or `/net/…`, are never opened, and pictures in replies
+  only load from web addresses that cannot carry data out or reach the local network.
+- A click on a file never runs a program. After `cd sub && …`, the Files tab and the chat use the right path.
+- One turn without a price no longer hides the cost of the whole session.
+- A custom endpoint must start with `http://` or `https://`, instead of being dropped silently.
+- A late read of the session list no longer brings back a deleted session or hides a new one.
+- ⌘K reaches every action. The × on a waiting message says "Don't send".
+- "Continue last session" on Home stays in the chosen folder.
+- The `@` file list closes when the cursor leaves its word.
+- A file with a time stamp in the future is indexed once, not at every search.
+- A picture that is still too large after it was made smaller is made smaller again. A page that is too large
+  to add is refused.
+- The Linux installer puts the launcher where the menu finds it, with the full path to Codez.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

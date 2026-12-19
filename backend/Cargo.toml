@@ -8,18 +8,22 @@ description = "The Codez agent, with no user interface: sessions, the agent loop
 
 [dependencies]
 anyhow = "1"
+calamine = "0.38.0" # spreadsheets as text, for the index
 futures = "0.3.34"
 genai = "=0.7.7" # fixed: not yet 1.0, so updates can break us
 ignore = "0.4.35" # walks the project like git: follows .gitignore
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
 keyring = "4.2.0"
 keyring-core = "1.1" # its entries: they also search, and tests can replace the store
+pdf-extract = "0.12.1" # PDF text, for the index
 process-wrap = { version = "11.1.0", default-features = false, features = ["tokio1", "process-group", "job-object"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+rusqlite = { version = "0.40.2", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sync", "time"] }
 tokio-util = "0.7.20"
+zip = { version = "9.7.3", default-features = false, features = ["deflate"] } # docx, pptx
 
 [dev-dependencies]
 keyring-core = { version = "1.1", features = ["sample"] } # its store in memory, so that tests never touch the real one
