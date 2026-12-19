@@ -507,9 +507,10 @@ fn entries_of(messages: &[Message]) -> Vec<Entry> {
     entries
 }
 
-/// The last command with this id that still runs. Some providers use an id more than once.
+/// The first command with this id that still runs. Some providers use an id more than once, also in one
+/// reply, and the outputs come in the order of the calls.
 fn unfinished_command<'a>(entries: &'a mut [Entry], call_id: &str) -> Option<&'a mut Command> {
-    entries.iter_mut().rev().find_map(|entry| match entry {
+    entries.iter_mut().find_map(|entry| match entry {
         Entry::Command(command) if command.call_id == call_id && command.result.is_none() => Some(command),
         _ => None,
     })

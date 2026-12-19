@@ -179,7 +179,9 @@ const KB: f64 = 1_000.0;
 /// About how many bytes of text make one token.
 const BYTES_PER_TOKEN: usize = 4;
 
-const TEXT_SIZES: RangeInclusive<f32> = 12.0..=20.0;
+pub const TEXT_SIZES: RangeInclusive<f32> = 12.0..=20.0;
+/// 10 MB: more would not fit in the context of any model.
+const MAX_OUTPUT_KB: f64 = 10_000.0;
 
 impl Field {
     /// In the order of the enum, so that a field is also an index.
@@ -261,7 +263,8 @@ impl Field {
             Field::CommandTimeout => settings.command_timeout_s = number(text)?,
             Field::OutputLimit => {
                 let size: f64 = number(text.trim_end_matches(['K', 'k', 'B', 'b']).trim_end())?;
-                ensure!(size >= 1.0, "the AI must see at least 1 KB");
+                ensure!(size.is_finite() && size >= 1.0, "the AI must see at least 1 KB");
+                ensure!(size <= MAX_OUTPUT_KB, "the AI can see at most {MAX_OUTPUT_KB} KB");
                 settings.output_limit = (size * KB).round() as usize;
             }
             Field::Endpoint => settings.endpoint = not_empty.map(Into::into),

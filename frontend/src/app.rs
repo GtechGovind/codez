@@ -106,6 +106,8 @@ pub struct AppState {
     pub rejected: HashSet<&'static str>,
     /// The models of Ollama. `None` if it is not running.
     pub ollama_models: Option<Vec<String>>,
+    /// Goes up when a key is saved, so that an older check of the keys does not undo it.
+    key_generation: u64,
     pub toasts: Vec<Toast>,
     next_toast: usize,
 }
@@ -138,6 +140,7 @@ impl AppState {
             loading_since: None,
             connected: None,
             rejected: HashSet::new(),
+            key_generation: 0,
             ollama_models: None,
             toasts: Vec::new(),
             next_toast: 0,
@@ -418,16 +421,24 @@ impl AppState {
             *listed = info;
         }
         if !self.open[id].is_working() {
-            self.refresh_sessions();
+            self.refresh_sessions(cx);
         }
         cx.notify();
     }
 
     /// Reads the list again, for the new dates and order.
-    fn refresh_sessions(&mut self) {
-        if let Ok(sessions) = self.bridge.backend().list_sessions() {
-            self.sessions = sessions;
-        }
+    /// Off the window's thread: it reads a file for each session.
+    fn refresh_sessions(&mut self, cx: &mut Context<Self>) {
+        let listed = self.bridge.run(cx, |backend| backend.list_sessions());
+        cx.spawn(async move |app, cx| {
+            if let Ok(sessions) = listed.await {
+                let _ = app.update(cx, |app, cx| {
+                    app.sessions = sessions;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// Stops the task of the current session. Its last event then says so.
@@ -571,6 +582,7 @@ impl AppState {
         self.bridge.backend().set_api_key(provider.key_model, key)?;
         self.rejected.remove(provider.id);
         self.connected.get_or_insert_default().insert(provider.id);
+        self.key_generation += 1;
         cx.notify();
         Ok(())
     }
@@ -589,18 +601,28 @@ impl AppState {
 
     /// Finds out which providers have a key, and whether Ollama runs.
     pub fn check_providers(&self, cx: &mut Context<Self>) {
+        let generation = self.key_generation;
         let checked = self.bridge.run(cx, |backend| {
+            let settings = backend.settings().ok();
+            // The endpoint is for Ollama only when Ollama runs the model.
+            let endpoint = settings
+                .filter(|settings| models::provider_of(&settings.model) == Some(models::OLLAMA))
+                .and_then(|settings| settings.endpoint);
             let has_key = |provider: &Provider| {
                 let saved = backend.has_api_key(provider.key_model).unwrap_or(false);
                 saved || env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty())
             };
             let with_key = models::providers().filter(|provider| *provider != models::OLLAMA).filter(has_key);
-            (with_key.map(|provider| provider.id).collect(), ollama::installed_models().ok())
+            let ollama_models = ollama::installed_models(endpoint.as_deref()).ok();
+            (with_key.map(|provider| provider.id).collect(), ollama_models)
         });
         cx.spawn(async move |app, cx| {
             let (connected, ollama_models) = checked.await;
             let _ = app.update(cx, |app, cx| {
-                app.connected = Some(connected);
+                // A key saved or deleted during the check is newer than what the check read.
+                if app.key_generation == generation {
+                    app.connected = Some(connected);
+                }
                 app.ollama_models = ollama_models;
                 cx.notify();
             });

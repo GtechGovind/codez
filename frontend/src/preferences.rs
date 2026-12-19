@@ -59,13 +59,51 @@ impl Default for Preferences {
 
 impl Preferences {
     /// Missing or damaged: the defaults.
+    /// Numbers out of range, as in a file edited by hand, are brought back in: a text size of 0 would leave
+    /// nothing readable.
     pub fn load(home: &Path) -> Self {
         let text = fs::read_to_string(home.join(FILE)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        let mut preferences: Self = serde_json::from_str(&text).unwrap_or_default();
+        let defaults = Self::default();
+        let sizes = crate::features::settings::state::TEXT_SIZES;
+        if !preferences.text_size.is_finite() {
+            preferences.text_size = defaults.text_size;
+        }
+        preferences.text_size = preferences.text_size.clamp(*sizes.start(), *sizes.end());
+        if !preferences.output_pane_width.is_finite() || preferences.output_pane_width < 200.0 {
+            preferences.output_pane_width = defaults.output_pane_width;
+        }
+        preferences
     }
 
+    /// Through a new file, so that a crash cannot leave half a file and lose every preference.
     pub fn save(&self, home: &Path) -> Result<()> {
         fs::create_dir_all(home)?;
-        Ok(fs::write(home.join(FILE), serde_json::to_string_pretty(self)?)?)
+        let new = home.join(format!("{FILE}.{}.new", std::process::id()));
+        fs::write(&new, serde_json::to_string_pretty(self)?)?;
+        Ok(fs::rename(new, home.join(FILE))?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numbers_out_of_range_are_brought_back() {
+        let home = tempfile::tempdir().unwrap();
+        fs::write(home.path().join(FILE), r#"{"text_size":0,"output_pane_width":-3,"onboarded":true}"#)
+            .unwrap();
+        let loaded = Preferences::load(home.path());
+        assert_eq!((loaded.text_size, loaded.output_pane_width, loaded.onboarded), (12.0, 382.0, true));
+    }
+
+    #[test]
+    fn saving_leaves_only_the_file() {
+        let home = tempfile::tempdir().unwrap();
+        Preferences::default().save(home.path()).unwrap();
+        let names: Vec<_> =
+            fs::read_dir(home.path()).unwrap().map(|entry| entry.unwrap().file_name()).collect();
+        assert_eq!(names, [FILE]);
     }
 }

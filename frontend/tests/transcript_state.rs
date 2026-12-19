@@ -106,3 +106,21 @@ fn the_same_messages_are_not_news() {
 fn big_numbers_have_commas() {
     assert_eq!([7, 1_284, 1_000_000].map(thousands), ["7", "1,284", "1,000,000"]);
 }
+
+#[test]
+fn calls_with_the_same_id_in_one_reply_keep_their_own_output() {
+    let call = |command: &str| ToolCall {
+        id: "same".into(),
+        tool: "bash".into(),
+        input: json!({ "command": command }),
+        signatures: Vec::new(),
+    };
+    let reply = AssistantMessage { tool_calls: vec![call("ls"), call("pwd")], ..AssistantMessage::default() };
+    let output = |text: &str| Message::Output { call_id: "same".into(), text: text.into() };
+    let state =
+        state(&[Message::Assistant(reply), output("a\n[exit 0, 0.1s]"), output("/w\n[exit 0, 0.1s]")]);
+
+    let outputs: Vec<_> =
+        state.items.iter().filter_map(|item| item.output.as_ref()).map(|out| out.text.as_str()).collect();
+    assert_eq!(outputs, ["a\n[exit 0, 0.1s]", "/w\n[exit 0, 0.1s]"]);
+}

@@ -216,16 +216,60 @@ fn sed(arguments: &[String]) -> Option<Deed> {
             }
             "-E" | "-r" => {}
             "-e" => {
-                words.next()?;
+                if !is_plain_substitution(words.next()?) {
+                    return None;
+                }
                 has_script = true;
             }
             _ if word.starts_with("-i.") => is_in_place = true,
             _ if word.starts_with('-') => return None,
-            _ if !has_script => has_script = true,
+            _ if !has_script => {
+                if !is_plain_substitution(word) {
+                    return None;
+                }
+                has_script = true;
+            }
             _ => files.push(word.clone()),
         }
     }
     (is_in_place && !files.is_empty()).then_some(Deed { verb: EDITED, what: files, content: None })
+}
+
+/// Only `s/a/b/` scripts, joined by `;`, with no flag but `g`, `i`, `I`, `p` or a number. Other sed
+/// commands can run a command (`e`) or write another file (`w`), and then "Changed a file" would hide it.
+fn is_plain_substitution(script: &str) -> bool {
+    let mut rest = script.trim();
+    while !rest.is_empty() {
+        let Some(after) = rest.strip_prefix('s') else { return false };
+        let Some(delimiter) =
+            after.chars().next().filter(|c| !c.is_alphanumeric() && *c != '\\' && *c != '\n')
+        else {
+            return false;
+        };
+        // Two parts, each up to a delimiter that no backslash escapes.
+        let mut chars = after[delimiter.len_utf8()..].char_indices();
+        let mut found = 0;
+        let mut end = None;
+        while let Some((at, c)) = chars.next() {
+            if c == '\\' {
+                chars.next();
+            } else if c == delimiter {
+                found += 1;
+                if found == 2 {
+                    end = Some(delimiter.len_utf8() + at + c.len_utf8());
+                    break;
+                }
+            }
+        }
+        let Some(end) = end else { return false };
+        let flags_end = after[end..].find(';').map_or(after.len(), |at| end + at);
+        let flags = after[end..flags_end].trim();
+        if !flags.chars().all(|c| matches!(c, 'g' | 'i' | 'I' | 'p') || c.is_ascii_digit()) {
+            return false;
+        }
+        rest = after[flags_end..].trim_start_matches(';').trim();
+    }
+    true
 }
 
 /// `"fn chat" in src`

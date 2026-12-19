@@ -29,6 +29,8 @@ enum Picture {
     File(PathBuf, Option<SystemTime>),
     Web(SharedString),
     Data(SharedString),
+    /// A web address that is not loaded, see [`is_safe_to_load`]. Its alt text shows instead.
+    Refused,
 }
 
 /// Finds the picture that a reply names. `folder` is the one of the session.
@@ -54,7 +56,11 @@ impl Picture {
         let starts_with =
             |start: &str| address.get(..start.len()).is_some_and(|text| text.eq_ignore_ascii_case(start));
         if starts_with("http://") || starts_with("https://") {
-            return Self::Web(address.to_owned().into());
+            return if is_safe_to_load(address) {
+                Self::Web(address.to_owned().into())
+            } else {
+                Self::Refused
+            };
         }
         if starts_with("data:") {
             return Self::Data(address.to_owned().into());
@@ -63,6 +69,29 @@ impl Picture {
         let modified = fs::metadata(&path).and_then(|file| file.modified()).ok();
         Self::File(path, modified)
     }
+}
+
+/// Pictures load as soon as a reply shows, without a click. Text that the agent read can make it write any
+/// address, so an address must not be able to carry data out (a query such as `?key=…`) or reach this
+/// computer and its network (`localhost`, `192.168.1.1`, `router.local`).
+fn is_safe_to_load(address: &str) -> bool {
+    let Ok(url) = Url::parse(address) else { return false };
+    let Some(host) = url.host_str() else { return false };
+    // An IP address is most often one of the local network.
+    if host.starts_with('[') || host.parse::<std::net::IpAddr>().is_ok() {
+        return false;
+    }
+    let host = host.trim_end_matches('.').to_ascii_lowercase();
+    let is_local = host == "localhost"
+        || !host.contains('.')
+        || [".localhost", ".local", ".lan", ".home", ".internal", ".intranet", ".corp", ".home.arpa"]
+            .iter()
+            .any(|end| host.ends_with(end));
+    url.query().is_none()
+        && url.fragment().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && !is_local
 }
 
 /// `docs/my%20plan.png`, `~/plan.png`, `/tmp/plan.png` or `file:///tmp/plan.png`.
@@ -95,13 +124,16 @@ impl Asset for Loader {
         let resource = match &picture {
             Picture::File(path, _) => Some(Resource::Path(path.as_path().into())),
             Picture::Web(address) => Some(Resource::Uri(address.clone().into())),
-            Picture::Data(_) => None,
+            Picture::Data(_) | Picture::Refused => None,
         };
         let resource = resource.map(|resource| ImageAssetLoader::load(resource, cx));
         async move {
             let image = match (resource, picture) {
                 (Some(resource), _) => resource.await,
                 (None, Picture::Data(address)) => decode(&address, svg),
+                (None, Picture::Refused) => {
+                    Err(ImageCacheError::Asset("not loaded, to keep data private".into()))
+                }
                 (None, _) => unreachable!("only data is not a resource"),
             };
             LOADED.fetch_add(1, Ordering::Relaxed);
@@ -148,6 +180,20 @@ mod tests {
     fn other_addresses_are_not_files() {
         let folder = Path::new("/project");
         assert!(matches!(Picture::at("HTTPS://example.com/a.png", folder), Picture::Web(_)));
+        for refused in [
+            "https://example.com/a.png?key=secret",
+            "https://example.com/a.png#secret",
+            "https://user:pass@example.com/a.png",
+            "http://localhost:8080/admin.png",
+            "http://127.0.0.1/a.png",
+            "http://192.168.1.1/a.png",
+            "http://[::1]/a.png",
+            "http://router.local/a.png",
+            "http://nas/a.png",
+            "https://",
+        ] {
+            assert_eq!(Picture::at(refused, folder), Picture::Refused, "{refused}");
+        }
         assert!(matches!(Picture::at("data:image/png;base64,aGk=", folder), Picture::Data(_)));
         assert_eq!(image_in("data:image/png;base64,aGk=").unwrap().bytes(), b"hi");
         assert!(image_in("data:text/plain,hi").is_none());

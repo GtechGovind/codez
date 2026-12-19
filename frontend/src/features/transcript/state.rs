@@ -171,8 +171,10 @@ fn items_of(messages: &[Message]) -> Vec<Item> {
                 if !reply.text.trim().is_empty() {
                     add(Speaker::Codez, &reply.text, None);
                 }
-                for call in &reply.tool_calls {
-                    let output = output_of(&call.id, &messages[place + 1..]).map(Output::of);
+                for (number, call) in reply.tool_calls.iter().enumerate() {
+                    let same_id =
+                        reply.tool_calls[..number].iter().filter(|other| other.id == call.id).count();
+                    let output = output_of(&call.id, same_id, &messages[place + 1..]).map(Output::of);
                     add(Speaker::Command, &call.label(), output);
                 }
             }
@@ -183,12 +185,13 @@ fn items_of(messages: &[Message]) -> Vec<Item> {
 }
 
 /// The output of a call. It is right after the reply with the call, and other turns can use the same id.
-fn output_of<'a>(call: &str, next: &'a [Message]) -> Option<&'a str> {
-    let mut outputs = next.iter().map_while(|message| match message {
+/// `same_id` is how many calls before it in the reply have its id: their outputs come first.
+fn output_of<'a>(call: &str, same_id: usize, next: &'a [Message]) -> Option<&'a str> {
+    let outputs = next.iter().map_while(|message| match message {
         Message::Output { call_id, text } => Some((call_id, text)),
         _ => None,
     });
-    outputs.find(|(call_id, _)| *call_id == call).map(|(_, text)| text.as_str())
+    outputs.filter(|(call_id, _)| *call_id == call).nth(same_id).map(|(_, text)| text.as_str())
 }
 
 /// Folds whole turns: a reply stays with the output of its commands.

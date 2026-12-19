@@ -136,10 +136,16 @@ fn come_to_front<V: 'static>(opened: Task<Result<(AnyWindowHandle, V)>>, cx: &mu
 }
 
 fn window_bounds(place: Option<WindowPlace>, cx: &App) -> WindowBounds {
-    let Some(place) = place else {
-        return WindowBounds::centered(None, size(px(1440.0), px(900.0)), cx);
-    };
+    let centered = || WindowBounds::centered(None, size(px(1440.0), px(900.0)), cx);
+    let Some(place) = place else { return centered() };
     let bounds = Bounds::new(point(px(place.x), px(place.y)), size(px(place.width), px(place.height)));
+    // A screen that was unplugged, or a window that was minimized, would open where nobody sees it.
+    let is_usable = place.width >= 400.0 && place.height >= 300.0;
+    let title_bar = Bounds::new(bounds.origin, size(bounds.size.width, px(40.0)));
+    let is_seen = cx.displays().iter().any(|display| display.bounds().intersects(&title_bar));
+    if !is_usable || !is_seen {
+        return centered();
+    }
     match place.maximized {
         true => WindowBounds::Maximized(bounds),
         false => WindowBounds::Windowed(bounds),

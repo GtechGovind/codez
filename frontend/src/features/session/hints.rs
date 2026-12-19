@@ -1,7 +1,7 @@
 //! What the chat says about a command: that it ran and what it was for, not the command itself.
 
 use super::{
-    follow_ups::{commits, runs_tests},
+    follow_ups::{commits, contains_word, only_looks, runs_tests},
     plain_words::{
         ADDED, CREATED, DELETED, EDITED, LISTED, PlainWords, READ, SEARCHED, WROTE, plain_words, useful_line,
     },
@@ -152,7 +152,7 @@ pub fn purpose(command: &Command) -> String {
     if commits(&command.text) {
         return "commit".into();
     }
-    if SERVERS.iter().any(|server| command.text.contains(server)) {
+    if !only_looks(&command.text) && SERVERS.iter().any(|server| contains_word(&command.text, server)) {
         return "dev server".into();
     }
     if let Some(words) = deed(command) {
@@ -214,6 +214,21 @@ mod tests {
     fn shown(command: &Command) -> String {
         let Line { title, hint, .. } = line(command);
         format!("{title} · {hint}")
+    }
+
+    #[test]
+    fn hidden_errors_and_lookalike_words_are_seen() {
+        use super::super::shell::steps;
+        for command in ["cargo build >/dev/null 2>&1", "cargo build &>/dev/null"] {
+            assert!(steps(command).unwrap()[0].hides_errors, "{command}");
+        }
+        assert!(!steps("cargo build >/dev/null").unwrap()[0].hides_errors);
+
+        assert!(!runs_tests("grep -rn pytest setup.cfg"));
+        assert!(!runs_tests("cat docs/how-to-run-cargo test.md"));
+        assert!(runs_tests("cd backend && cargo test"));
+        assert!(!commits("grep -n 'git commit' CONTRIBUTING.md"));
+        assert_ne!(purpose(&finished("echo invite", "invite\n[exit 0, 0.0s]")), "dev server");
     }
 
     #[test]

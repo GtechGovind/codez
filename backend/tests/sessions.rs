@@ -107,3 +107,16 @@ fn each_model_has_its_own_usage() {
     assert_eq!(usage.by_model, [("a".into(), a), ("b".into(), b)].into());
     assert_eq!((usage.input_tokens, usage.cost_usd), (30, None));
 }
+
+#[test]
+fn a_copied_session_folder_is_left_out() {
+    let (home, store) = new_store();
+    let session = store.create(home.path()).unwrap();
+    let sessions = home.path().join("sessions");
+    let copy = sessions.join(format!("{} (1)", session.info.id));
+    fs::create_dir(&copy).unwrap();
+    for file in ["session.json", "transcript.json", "last_good.json"] {
+        let _ = fs::copy(sessions.join(&session.info.id).join(file), copy.join(file));
+    }
+    assert_eq!(store.list().unwrap().len(), 1);
+}

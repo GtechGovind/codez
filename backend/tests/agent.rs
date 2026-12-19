@@ -13,7 +13,9 @@ use codez_backend::{
     session::{Session, SessionStore},
     tools::Tools,
 };
-use support::{EventLog, FakeAi, FakeReply, anthropic, anthropic_cut_off, error, openai};
+use support::{
+    EventLog, FakeAi, FakeReply, anthropic, anthropic_cut_in_call, anthropic_cut_off, error, openai,
+};
 use tempfile::TempDir;
 use tokio_util::sync::CancellationToken;
 
@@ -132,6 +134,27 @@ async fn a_cut_off_reply_is_continued() {
     let mut setup = Setup::new(vec![anthropic_cut_off("One, two"), anthropic("three.", &[])]).await;
     assert_eq!(setup.run(ANTHROPIC, "Count").await.unwrap(), "three.");
     assert!(setup.ai.requests()[1].to_string().contains("cut off by the length limit"));
+}
+
+#[tokio::test]
+async fn a_call_cut_off_by_the_length_limit_does_not_run() {
+    let cut = anthropic_cut_in_call("Writing it.", r#"{"command": "cat > big.txt <<'X'\nline"#);
+    let mut setup = Setup::new(vec![cut, anthropic("Done in parts.", &[])]).await;
+    assert_eq!(setup.run(ANTHROPIC, "Write a big file").await.unwrap(), "Done in parts.");
+
+    let second = setup.ai.requests()[1].to_string();
+    assert!(second.contains("cut off by the length limit while you wrote this call"), "{second}");
+    assert!(!second.contains("missing field"), "{second}");
+    assert!(!setup.project.path().join("big.txt").exists());
+}
+
+#[tokio::test]
+async fn a_reply_cut_off_while_thinking_is_continued() {
+    let mut setup = Setup::new(vec![anthropic_cut_off(""), anthropic("Here.", &[])]).await;
+    assert_eq!(setup.run(ANTHROPIC, "Think hard").await.unwrap(), "Here.");
+    assert!(
+        setup.ai.requests()[1].to_string().contains("Your reply was cut off by the length limit. Continue.")
+    );
 }
 
 #[tokio::test]

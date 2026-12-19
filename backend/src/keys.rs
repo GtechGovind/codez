@@ -24,12 +24,15 @@ impl Keys {
     /// `None` if no key is saved for this provider, or if this computer has no credential store. Then a key
     /// can still come from a variable.
     pub fn get(&self, provider: &str) -> Result<Option<String>> {
-        if let Some(key) = self.read().get(provider) {
+        // Held while the store is read, so that a key saved at the same time cannot be replaced in the
+        // cache by the old one.
+        let mut read = self.read();
+        if let Some(key) = read.get(provider) {
             return Ok(Some(key.clone()));
         }
         match self.entry(provider).and_then(|entry| entry.get_password()) {
             Ok(key) => {
-                self.read().insert(provider.into(), key.clone());
+                read.insert(provider.into(), key.clone());
                 Ok(Some(key))
             }
             Err(Error::NoEntry | Error::NoDefaultStore) => Ok(None),
@@ -52,7 +55,8 @@ impl Keys {
     }
 
     pub fn set(&self, provider: &str, key: &str) -> Result<()> {
-        self.read().remove(provider);
+        let mut read = self.read();
+        read.remove(provider);
         match self.entry(provider).and_then(|entry| entry.set_password(key)) {
             Err(Error::NoDefaultStore) => bail!(
                 "this computer has no credential store. Start GNOME Keyring or KWallet, or set the key as a variable"
@@ -62,7 +66,8 @@ impl Keys {
     }
 
     pub fn delete(&self, provider: &str) -> Result<()> {
-        self.read().remove(provider);
+        let mut read = self.read();
+        read.remove(provider);
         match self.entry(provider).and_then(|entry| entry.delete_credential()) {
             Ok(()) | Err(Error::NoEntry) => Ok(()),
             Err(error) => Err(error).context("could not delete the API key"),

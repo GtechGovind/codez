@@ -3,12 +3,14 @@
 use std::{
     collections::HashMap,
     env,
+    panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
+use futures::FutureExt;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio_util::sync::CancellationToken;
 
@@ -151,7 +153,16 @@ impl Backend {
             let on_event = |event| drop(sender.send(event));
             let (started, before) = (Instant::now(), session.info.usage.clone());
             session.info.last_task = None;
-            let result = run_task(&ai, &tools, &mut session, &text, &task.stop, &on_event).await;
+            // A bug that panics must still end the task with `Failed`, or the app waits for it forever.
+            let work = AssertUnwindSafe(run_task(&ai, &tools, &mut session, &text, &task.stop, &on_event));
+            let result = work.catch_unwind().await.unwrap_or_else(|panic| {
+                let message = panic
+                    .downcast_ref::<&str>()
+                    .map(|text| text.to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                Err(anyhow!("Codez hit an internal error: {message}"))
+            });
             let last_event = finish(&mut session, &before, started.elapsed(), result);
             if !matches!(last_event, Event::Done { .. }) {
                 // The last turn did not report its time.

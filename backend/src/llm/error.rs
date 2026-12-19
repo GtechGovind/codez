@@ -11,6 +11,8 @@ use super::model::{provider_name, without_effort, without_provider};
 pub struct AiError {
     pub kind: ErrorKind,
     message: String,
+    /// How long the provider asked to wait before trying again, in seconds.
+    pub retry_after_s: Option<u64>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -25,7 +27,7 @@ pub enum ErrorKind {
 
 impl AiError {
     pub(super) fn new(kind: ErrorKind, message: impl Into<String>) -> Self {
-        Self { kind, message: message.into() }
+        Self { kind, message: message.into(), retry_after_s: None }
     }
 
     /// The error of a request to `model`, with a clear message if the provider does not know that model.
@@ -50,13 +52,18 @@ impl std::error::Error for AiError {}
 impl From<Error> for AiError {
     fn from(error: Error) -> Self {
         match error {
-            Error::HttpError { status, body, .. } => {
+            Error::HttpError { status, body, headers, .. } => {
                 let kind = match status.as_u16() {
                     400 | 413 | 422 => ErrorKind::Refused,
                     408 | 409 | 429 | 500.. => ErrorKind::Temporary,
                     _ => ErrorKind::Permanent,
                 };
-                Self::new(kind, format!("HTTP {status}: {body}"))
+                let header = |name| {
+                    headers.get(name).and_then(|value| value.to_str().ok()?.trim().parse::<u64>().ok())
+                };
+                let retry_after_s =
+                    header("retry-after").or_else(|| header("retry-after-ms").map(|ms| ms.div_ceil(1000)));
+                Self { retry_after_s, ..Self::new(kind, format!("HTTP {status}: {body}")) }
             }
             // While streaming, genai wraps the real error.
             Error::WebStream { error, cause, .. } => match error.downcast::<Error>() {

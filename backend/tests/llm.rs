@@ -7,7 +7,7 @@ use codez_backend::{
     llm::{AiClient, AiError, ErrorKind, Reply},
 };
 use serde_json::json;
-use support::{EventLog, FakeAi, anthropic, error, error_body, openai};
+use support::{EventLog, FakeAi, anthropic, error, error_body, openai, rate_limited};
 
 const ANTHROPIC: &str = "claude-opus-5-5";
 const OPENAI: &str = "openai::my-model";
@@ -91,6 +91,14 @@ async fn retries_when_the_server_is_busy() {
     assert_eq!(reply.message.text, "Hi.");
     assert!(matches!(&log.all()[0], Event::Retrying { reason, wait_s: 1 } if reason.contains("overloaded")));
     assert_eq!(ai.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn waits_as_long_as_the_provider_asks() {
+    let ai = FakeAi::start(vec![rate_limited(3), anthropic("Hi.", &[])]).await;
+    let log = EventLog::default();
+    send(&ai, ANTHROPIC, &hello(), &log).await.unwrap();
+    assert!(matches!(&log.all()[0], Event::Retrying { wait_s: 3, .. }), "{:?}", log.all()[0]);
 }
 
 #[tokio::test]

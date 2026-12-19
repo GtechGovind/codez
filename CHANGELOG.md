@@ -12,6 +12,26 @@ and versions follow [Semantic Versioning](https://semver.org).
   `search` tool instead of exploring with `ls` and `cat`. What it learns about a folder it keeps with
   `remember`, for the next sessions.
 
+### Fixed
+
+- Pictures in replies no longer load from addresses that could carry data out (a query, a fragment, a login)
+  or that reach this computer or its network.
+- Editing the transcript after a refused edit no longer stops the task, and an edit made from an older
+  version is kept aside instead of dropping the newer turns. A byte order mark no longer breaks a file.
+- A task that hits an internal error now ends as failed instead of looking busy forever.
+- A tool call cut off by the length limit no longer runs half written, and a reply cut off while thinking
+  is continued.
+- Retries wait as long as the provider asks. Stopping a command that has just ended works on macOS.
+- Saved files survive a power loss. A newly saved key is no longer replaced by the old one.
+- The chat no longer calls `sed -i 'e …'` an edit, sees errors hidden with `>/dev/null 2>&1`, and does not
+  take a search for `pytest` as running the tests. Calls with the same id keep their own output.
+- The window no longer opens off screen after a display was unplugged, and its preferences are saved safely.
+- Opening a script or a program from the Files tab shows it in its folder instead of running it.
+- Typing a path in the palette and finishing a task no longer read the disk on the window's thread.
+- The output limit refuses `inf` and sizes over 10 MB. Out-of-range numbers in `window.json` are brought back.
+- A key saved while the providers were checked stays saved. Usage counts a session from "the future" as today.
+- The Ollama check also asks the endpoint of an Ollama model, and `OLLAMA_HOST`.
+
 ## [0.0.1] - 2026-12-18
 
 The first release.
