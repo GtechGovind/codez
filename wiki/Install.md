@@ -23,7 +23,7 @@ Or get the installer for your system from the [latest release](https://github.co
 ## macOS
 
 1. Open the `.dmg` and drag Codez to Applications.
-2. Open Codez. It is signed and notarized by Apple, so it opens without a warning.
+2. Open Codez once. Then open **System Settings → Privacy & Security** and choose **Open Anyway**.
 3. When you send the first message, macOS asks whether Codez may use your key. Choose **Always Allow**.
 
 ## Windows
