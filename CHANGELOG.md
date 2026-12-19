@@ -5,6 +5,16 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Pictures in a message: paste a screenshot, drop picture files or pick them with the paperclip. They show as
+  tiles you can open large or take out, and in the chat after sending. Large ones are made smaller first.
+- Files and context in a message: type `@` to pick a project file or folder, drop or pick files, PDFs for models
+  that read them, a long paste becomes a "Pasted text" chip, and a pasted link can be added as a page. A file is
+  read when you send, names that look like secrets ask first, and a lot of context shows a warning.
+- Send while it works: Enter during a task adds your message. It waits above the box and the agent reads it at
+  its next step, without stopping. You can change or take it back until then, and Stop gives it back to you.
+
 ## [0.2.0] - 2026-12-19
 
 ### Added

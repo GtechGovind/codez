@@ -8,9 +8,9 @@
 
 **Backend:** `send`, `stop` and the event channel (story 6).
 
-**Later:** Pictures, files and sending while a task runs are backend stories
+**See also:** pictures, files and sending while a task runs are backend stories
 [11](../../backend/stories/11-show-it-a-picture.md), [12](../../backend/stories/12-add-files-and-context.md) and
-[13](../../backend/stories/13-send-while-it-works.md). Not shown until they work.
+[13](../../backend/stories/13-send-while-it-works.md).
 
 ## Acceptance criteria
 
@@ -21,8 +21,8 @@
 - **AC4** Send turns into Stop in the same place. Stop or Esc ends the task within a second and says so.
 - **AC5** The view keeps 60 fps while text streams, and follows the bottom unless I scroll up.
 - **AC6** A text I have not sent stays with its session, and Home has its own.
-- **AC7** While a task runs, the message box is blank. Enter keeps my text and says when I can send it. The line
-  below says that AI can make mistakes, and that Esc stops.
+- **AC7** While a task runs, Enter adds my message to the task (story 13). The line below says so, and that Esc
+  stops. Otherwise it says that AI can make mistakes.
 - **AC8** In the empty composer, the up arrow brings back my last messages, and the down arrow goes back.
 - **AC9** In a narrow session, whole parts of the bar are left out (effort text, then meter text), never half a word.
 - **AC10** On Home the folders are tabs: the last 3, and a menu with a search for the rest. The current one is
@@ -51,7 +51,7 @@
 | 5 | 5 | Real task with a real key | Smooth, nothing frozen | manual |
 | 6 | 5 | Scroll up through a long session | Every step moves the same distance, the scroll bar is right | `a_long_session_scrolls_evenly` |
 | 7 | 6 | Write in Home and two sessions, switch | Each has its own text | `each_session_keeps_its_draft` |
-| 8 | 7 | Press Enter while a task runs | The text stays, a hint shows | manual |
+| 8 | 7 | Press Enter while a task runs | The message waits above the box | `messages_wait_while_a_task_runs` |
 | 9 | 8 | Up, up, down, down | Last, older, last, empty | `the_up_arrow_brings_back_messages`, `arrows_bring_back_sent_messages` |
 | 10 | 9 | Open the output pane in a narrow window | No part is cut | `a_narrow_bar_leaves_out_whole_parts` |
 | 11 | 10 | Pick a folder that is not among the first 3 | It becomes the first tab | `home_shows_the_current_folder_among_its_tabs` |

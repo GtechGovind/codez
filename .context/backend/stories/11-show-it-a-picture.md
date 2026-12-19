@@ -24,31 +24,32 @@ of a bug, a design to build or an error dialog without me describing it in words
 - **AC8** Pictures are saved as files in the session's folder. The transcript names the file, so
   `transcript.json` stays small and readable, and an old transcript without pictures still loads.
 - **AC9** Pictures I have not sent stay with their session, like the text (F4 AC6).
-- **AC10** If the model of the session cannot see pictures, the box says so before I send and Enter is held,
-  with a link to pick another model. For a model we cannot know about (Ollama), the provider's answer is shown
-  in plain words (F13).
+- **AC10** Every model in the list can see pictures. A local model (Ollama) that cannot gives the provider's
+  answer in plain words (F13), and the message goes back into the box.
 - **AC11** Pictures count in the context meter and the cost of the turn (F7).
 
 ## Test cases
 
 | TC | AC | Steps | Expected | Test |
 |---|---|---|---|---|
-| 1 | 1 | Paste a PNG from the clipboard, then plain text | One tile, then the text in the box | `pasting_a_picture_adds_a_tile` |
+| 1 | 1, 6, 7 | Paste a PNG from the clipboard, then plain text, then Enter | One tile, the text in the box, then both in the chat | `pasting_a_picture_adds_a_tile` |
 | 2 | 2 | Drop two JPEGs on the chat | Two tiles, the frame shows during the drag | manual |
 | 3 | 3 | Add a 4000 × 3000 picture | It is sent at 2000 × 1500 | `a_large_picture_is_made_smaller` |
 | 4 | 3 | Drop a `.zip` and a broken `.png` | Not added, a line for each | `only_pictures_are_added` |
-| 5 | 4 | Add 11 pictures | The 11th is refused | `at_most_ten_pictures` |
-| 6 | 5 | Click × on a tile | It is gone, the text stays | `a_tile_can_be_taken_out` |
-| 7 | 6 | Send a message with only a picture, fake AI | The AI gets one picture part and no text | `a_picture_reaches_the_ai` |
-| 8 | 7, 8 | Send a picture, restart, open the session | The picture shows; the transcript names its file | `a_picture_stays_after_a_restart` |
+| 5 | 4 | Add 11 pictures, in the box and to the backend | The 11th is refused | `at_most_ten_pictures` (both) |
+| 6 | 5 | Backspace at the start of the text, and × on a tile | The picture is gone, the text stays | `backspace_at_the_start_takes_out_the_last_one`, manual for × |
+| 7, 8 | 6, 7, 8 | Send only a picture to a fake AI, open the session again | One picture part and no text; the transcript names its file, which is there | `a_picture_reaches_the_ai_and_stays` |
 | 9 | 8 | Load a transcript from before this story | It loads | `an_old_transcript_still_loads` |
 | 10 | 9 | Add a picture in one session, switch away and back | The tile is still there | `each_session_keeps_its_pictures` |
-| 11 | 10 | Pick a text-only model with a picture in the box | The line shows, Enter does nothing | `a_model_that_cannot_see_holds_the_message` |
+| 11 | 10 | Send a picture to a local model that cannot see | The provider's answer, the message back in the box | manual |
 | 12 | 1–7 | Real model: paste a screenshot of an error and ask what it says | It reads the error | manual |
 
-**Code:** `backend/src/domain/message.rs`, `backend/src/llm/client.rs`, `backend/src/backend.rs`,
-`frontend/src/models.rs`, `frontend/src/features/session/composer.rs`, `frontend/src/features/session/message.rs`
+**Code:** `backend/src/attachments.rs`, `backend/src/domain/message.rs`, `backend/src/llm/client.rs`,
+`frontend/src/features/session/attachments.rs`, `frontend/src/features/session/attach_box.rs`,
+`frontend/src/features/session/tiles.rs`
+
+**Tests:** `backend/src/attachments.rs`, `backend/tests/attachments.rs`, `frontend/tests/attachments.rs`
 
 **Issue:** [#18](https://github.com/GtechGovind/codez/issues/18)
 
-**Status:** To do
+**Status:** Done, manual TCs left
