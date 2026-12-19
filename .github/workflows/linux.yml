@@ -20,8 +20,16 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v7
+      # Keeps the compiled dependencies between runs. Only main saves, so pull requests start from main's cache.
+      # The container builds into target/container and keeps its downloads in ~/.cargo, where the cache looks.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target/container"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test and build
-        run: TEST=1 scripts/linux-app.sh
+        run: TEST=1 CODEZ_CARGO="$HOME/.cargo" CODEZ_TARGET="$PWD/target/container" scripts/linux-app.sh
+      - name: Give the build back to the runner, so the cache can tidy it
+        run: sudo chown -R "$(id -u):$(id -g)" target "$HOME/.cargo"
       - uses: actions/upload-artifact@v7
         with:
           name: linux

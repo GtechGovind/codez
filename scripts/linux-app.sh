@@ -1,17 +1,19 @@
 #!/bin/bash
 # Builds the Linux app in a container, also on a Mac: target/linux/Codez-<version>-linux-x86_64.deb and .tar.gz.
 # It needs Docker. The first build takes a while. With TEST=1 it runs the tests first.
+# CODEZ_CARGO and CODEZ_TARGET can name folders to use in place of the Docker volumes, such as for a CI cache.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 if [ "${1:-}" != --in-container ]; then
     docker build --tag codez-linux --file scripts/linux.Dockerfile scripts
-    exec docker run --rm --volume "$PWD:/codez" --volume codez-cargo:/cargo --volume codez-target:/target \
+    exec docker run --rm --volume "$PWD:/codez" --volume "${CODEZ_CARGO:-codez-cargo}:/cargo" --volume "${CODEZ_TARGET:-codez-target}:/target" \
         --env CARGO_HOME=/cargo --env CARGO_TARGET_DIR=/target --env TEST --workdir /codez \
         codez-linux scripts/linux-app.sh --in-container
 fi
 
-[ -z "${TEST:-}" ] || cargo test --locked --workspace
+# In release, so the build below reuses what the tests compiled.
+[ -z "${TEST:-}" ] || cargo test --locked --workspace --release
 cargo build --locked --release --package codez-app --bin codez
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' frontend/Cargo.toml | head -1)
 name="Codez-$version-linux-x86_64"
