@@ -18,7 +18,7 @@ use gpui_kit::{
 
 use super::{
     attach_box::append_within,
-    attachments::{Draft, Item},
+    attachments::{Draft, Item, mention_at},
     context::{ContextMeter, ContextWarning},
     controls::Fit,
     recall::{Arrow, recall},
@@ -103,6 +103,18 @@ impl Composer {
             input.update(cx, |input, cx| input.focus(window, cx));
         }
         cx.subscribe_in(&input, window, Self::on_input).detach();
+        // A click can take the cursor out of the `@` word without a change of the text, and then the list of
+        // files closes at once. Only the start of the word is compared, because this can come before the news
+        // of a change of the text, which narrows the list.
+        cx.observe(&input, |composer: &mut Self, input, cx| {
+            let Some(start) = composer.mention.as_ref().map(|mention| mention.start) else { return };
+            let input = input.read(cx);
+            if mention_at(&input.value(), input.cursor()).is_none_or(|(at, _)| at != start) {
+                composer.mention = None;
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(&app, window, Self::on_app_event).detach();
         cx.observe_in(&app, window, Self::follow_app).detach();
         Self {
@@ -251,9 +263,10 @@ impl Composer {
         Draft { text: self.input.read(cx).value().to_string(), items: self.items.clone() }
     }
 
-    /// The same as an empty [`Self::draft`], without copying it.
+    /// The same as an empty [`Self::draft`], without copying it. It runs on every frame, so the text is read
+    /// where it is kept.
     pub(super) fn has_nothing_to_send(&self, cx: &App) -> bool {
-        self.items.is_empty() && self.input.read(cx).value().trim().is_empty()
+        self.items.is_empty() && self.input.read(cx).text().chars().all(char::is_whitespace)
     }
 
     fn set_draft(&mut self, draft: Draft, window: &mut Window, cx: &mut Context<Self>) {

@@ -1,6 +1,6 @@
 //! The matches of the find bar, and which one is marked.
 
-use std::{collections::HashMap, ops::Range};
+use std::{any::Any, collections::HashMap, ops::Range};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Match {
@@ -14,11 +14,16 @@ pub struct Match {
 #[derive(Default)]
 pub struct Found {
     query: String,
-    /// By entry: a key of the text as it was searched, and where the query is in it.
-    texts: HashMap<usize, (TextKey, Vec<Range<usize>>)>,
+    /// By entry: a key of the text as it was searched, what keeps that text in memory, and where the query
+    /// is in it.
+    texts: HashMap<usize, Searched>,
 }
 
-/// Tells a text from another without comparing them: where it is in memory, and its length.
+/// A text as it was searched: its key, what keeps it in memory, and where the query is in it.
+type Searched = (TextKey, Box<dyn Any>, Vec<Range<usize>>);
+
+/// Tells a text from another without comparing them: where it is in memory, and its length. The text is
+/// kept while its key is, so that no other text can take its place in memory and seem the same.
 pub type TextKey = (usize, usize);
 
 impl Found {
@@ -34,15 +39,16 @@ impl Found {
         }
     }
 
-    /// The matches in the text of this entry. `text` is read only if it changed.
-    pub fn in_text(&mut self, entry: usize, text: &str) -> Vec<Match> {
+    /// The matches in the text of this entry. `text` is read only if it changed. `owner` holds `text`, such
+    /// as a cheap copy of what the view renders, and is kept for that.
+    pub fn in_text(&mut self, entry: usize, text: &str, owner: impl Any) -> Vec<Match> {
         let key = Self::key_of(text);
-        let known = self.texts.get(&entry).filter(|(known, _)| *known == key);
+        let known = self.texts.get(&entry).filter(|(known, _, _)| *known == key);
         let ranges = match known {
-            Some((_, ranges)) => ranges.clone(),
+            Some((_, _, ranges)) => ranges.clone(),
             None => {
                 let ranges = ranges_of(&self.query, text);
-                self.texts.insert(entry, (key, ranges.clone()));
+                self.texts.insert(entry, (key, Box::new(owner), ranges.clone()));
                 ranges
             }
         };
@@ -149,7 +155,7 @@ mod tests {
         let mut found = Found::default();
         found.set_query("test");
         let all: Vec<_> =
-            shown.iter().enumerate().flat_map(|(entry, text)| found.in_text(entry, text)).collect();
+            shown.iter().enumerate().flat_map(|(entry, text)| found.in_text(entry, text, ())).collect();
         assert_eq!(all.len(), 3);
 
         let mut matches = Matches::start(all.clone(), 1);
@@ -172,13 +178,25 @@ mod tests {
         let mut found = Found::default();
         found.set_query("a");
         let text = String::from("a b a");
-        assert_eq!(found.in_text(0, &text).len(), 2);
-        let (key, _) = found.texts[&0].clone();
-        assert_eq!(found.in_text(0, &text).len(), 2);
+        assert_eq!(found.in_text(0, &text, ()).len(), 2);
+        let key = found.texts[&0].0;
+        assert_eq!(found.in_text(0, &text, ()).len(), 2);
         assert_eq!(found.texts[&0].0, key);
-        assert_eq!(found.in_text(0, "a b a a").len(), 3, "it grew");
+        assert_eq!(found.in_text(0, "a b a a", ()).len(), 3, "it grew");
         found.set_query("b");
-        assert_eq!(found.in_text(0, "a b a a").len(), 1, "another query");
+        assert_eq!(found.in_text(0, "a b a a", ()).len(), 1, "another query");
+    }
+
+    #[test]
+    fn a_text_of_the_same_length_in_the_same_place_is_still_searched_while_the_old_one_is_kept() {
+        let mut found = Found::default();
+        found.set_query("a");
+        let old = std::rc::Rc::<str>::from("a a");
+        assert_eq!(found.in_text(0, &old, old.clone()).len(), 2);
+        // The old text is kept, so a new one of the same length cannot take its place in memory.
+        drop(old);
+        let new = std::rc::Rc::<str>::from("b b");
+        assert_eq!(found.in_text(0, &new, new.clone()).len(), 0);
     }
 
     #[test]

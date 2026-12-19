@@ -1,6 +1,9 @@
 //! Groups the sessions by project folder. Archived sessions are apart from them.
 
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use codez_backend::domain::SessionInfo;
 
@@ -9,37 +12,65 @@ pub struct FolderGroup<'a> {
     pub path: &'a Path,
     /// The pinned ones first, and then the last used first.
     pub sessions: Vec<&'a SessionInfo>,
+    /// The ids of `sessions`, so that finding a parent does not go through the whole list each time.
+    ids: HashSet<&'a str>,
 }
 
 /// The folder with the last used session first. `sessions` must be sorted that way already.
+/// Linear in the number of sessions: the sidebar groups them on each frame of its animations.
 pub fn group_by_folder(sessions: &[SessionInfo]) -> Vec<FolderGroup<'_>> {
     let mut groups: Vec<FolderGroup> = Vec::new();
+    let mut place_of: HashMap<&Path, usize> = HashMap::new();
     for session in sessions.iter().filter(|session| !session.is_archived) {
-        match groups.iter_mut().find(|group| group.path == session.folder) {
-            Some(group) => group.sessions.push(session),
-            None => groups.push(FolderGroup { path: &session.folder, sessions: vec![session] }),
-        }
+        let place = *place_of.entry(&session.folder).or_insert_with(|| {
+            groups.push(FolderGroup { path: &session.folder, sessions: Vec::new(), ids: HashSet::new() });
+            groups.len() - 1
+        });
+        groups[place].sessions.push(session);
+        groups[place].ids.insert(&session.id);
     }
     for group in &mut groups {
         // This keeps the order of the others.
         group.sessions.sort_by_key(|session| !session.is_pinned);
-        // Each subchat follows its parent, in the same order.
-        let (subchats, mut sessions): (Vec<&SessionInfo>, Vec<&SessionInfo>) =
-            group.sessions.iter().partition(|session| group.is_subchat(session));
-        for subchat in subchats.into_iter().rev() {
-            let parent = sessions.iter().position(|session| subchat.parent.as_ref() == Some(&session.id));
-            sessions.insert(parent.map_or(0, |place| place + 1), subchat);
-        }
-        group.sessions = sessions;
+        group.sessions = with_subchats_after_parents(&group.sessions, &group.ids);
     }
     groups
+}
+
+/// Each subchat follows its parent, in the same order, and a subchat of a subchat follows that one.
+/// `ids` are those of `sessions`.
+fn with_subchats_after_parents<'a>(
+    sessions: &[&'a SessionInfo],
+    ids: &HashSet<&str>,
+) -> Vec<&'a SessionInfo> {
+    let mut children: HashMap<&str, Vec<&'a SessionInfo>> = HashMap::new();
+    let mut roots = Vec::new();
+    for session in sessions {
+        match session.parent.as_deref().filter(|parent| ids.contains(parent)) {
+            Some(parent) => children.entry(parent).or_default().push(session),
+            None => roots.push(*session),
+        }
+    }
+    let mut ordered = Vec::with_capacity(sessions.len());
+    let mut stack: Vec<&SessionInfo> = roots.into_iter().rev().collect();
+    while let Some(session) = stack.pop() {
+        ordered.push(session);
+        if let Some(subchats) = children.remove(session.id.as_str()) {
+            stack.extend(subchats.into_iter().rev());
+        }
+    }
+    // Parents that point at each other have no way in from the top: they still show, at the end.
+    if ordered.len() < sessions.len() {
+        let placed: HashSet<&str> = ordered.iter().map(|session| session.id.as_str()).collect();
+        ordered.extend(sessions.iter().filter(|session| !placed.contains(session.id.as_str())));
+    }
+    ordered
 }
 
 impl FolderGroup<'_> {
     /// A subchat whose parent is in this group. Its row follows the parent's.
     pub fn is_subchat(&self, session: &SessionInfo) -> bool {
-        let parent = session.parent.as_ref();
-        parent.is_some_and(|parent| self.sessions.iter().any(|session| &session.id == parent))
+        session.parent.as_deref().is_some_and(|parent| self.ids.contains(parent))
     }
 
     /// How many chats it has, not counting subchats, as the list counts them.
@@ -62,9 +93,16 @@ pub fn folders_by_age(sessions: &[SessionInfo]) -> Vec<&Path> {
     folders
 }
 
-/// The sessions that were put away, the last used first.
+/// The sessions that were put away, the last used first. A subchat follows its parent if that is put away
+/// too.
 pub fn archived(sessions: &[SessionInfo]) -> Vec<&SessionInfo> {
-    sessions.iter().filter(|session| session.is_archived).collect()
+    let archived: Vec<&SessionInfo> = sessions.iter().filter(|session| session.is_archived).collect();
+    with_subchats_after_parents(&archived, &archived_ids(&archived))
+}
+
+/// The ids of these sessions, to find out which ones are subchats of another one among them.
+pub fn archived_ids<'a>(archived: &[&'a SessionInfo]) -> HashSet<&'a str> {
+    archived.iter().map(|session| session.id.as_str()).collect()
 }
 
 /// The title of a session as it shows everywhere. One with no title yet is a new session.

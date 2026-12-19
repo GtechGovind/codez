@@ -1,6 +1,9 @@
 //! Several chats picked at once, to archive or delete them together. Pure: each step is given the list.
 
-use std::path::Path;
+use std::{
+    collections::{HashMap, HashSet},
+    path::Path,
+};
 
 use codez_backend::domain::SessionInfo;
 
@@ -11,6 +14,8 @@ use super::folders::{archived, group_by_folder};
 pub struct Selection {
     /// Picked by the user, in the order picked.
     picked: Vec<String>,
+    /// The same ids, so that each row of the sidebar finds out at once whether it is picked.
+    is_picked: HashSet<String>,
     /// The last chat clicked: Shift-click reaches from it, and ⌘A takes its folder.
     anchor: Option<String>,
     /// Picked in the Archived list. A chat of the other list starts a new selection.
@@ -33,7 +38,7 @@ pub struct Working;
 impl Selection {
     /// Nothing picked yet.
     pub fn new(in_archive: bool) -> Self {
-        Self { picked: Vec::new(), anchor: None, in_archive }
+        Self { picked: Vec::new(), is_picked: HashSet::new(), anchor: None, in_archive }
     }
 
     /// Adds the chat, or takes it out again. A subchat that comes with its parent stays.
@@ -45,6 +50,7 @@ impl Selection {
     ) -> Result<(), Working> {
         if let Some(place) = self.picked.iter().position(|picked| picked == id) {
             self.picked.remove(place);
+            self.is_picked.remove(id);
             self.anchor = Some(id.into());
             return Ok(());
         }
@@ -102,11 +108,13 @@ impl Selection {
         is_working: &impl Fn(&str) -> bool,
     ) -> usize {
         let mut left_out = 0;
+        let ids: HashSet<&str> = chats.iter().map(|chat| chat.id.as_str()).collect();
         for chat in chats {
-            let is_carried = chat.parent.as_ref().is_some_and(|parent| {
-                chats.iter().any(|other| &other.id == parent) || self.picked.contains(parent)
-            });
-            if is_carried || self.picked.contains(&chat.id) {
+            let is_carried = chat
+                .parent
+                .as_deref()
+                .is_some_and(|parent| ids.contains(parent) || self.is_picked.contains(parent));
+            if is_carried || self.is_picked.contains(&chat.id) {
                 continue;
             }
             match is_busy(&chat.id, sessions, is_working) {
@@ -119,15 +127,19 @@ impl Selection {
 
     /// A picked parent takes its subchats along, so they are not picked on their own.
     fn pick(&mut self, id: &str, sessions: &[SessionInfo]) {
-        let subchats: Vec<&str> = subchats_of(id, sessions).map(|session| session.id.as_str()).collect();
-        self.picked.retain(|picked| !subchats.contains(&picked.as_str()));
+        let subchats: HashSet<&str> = subchats_of(id, sessions).map(|session| session.id.as_str()).collect();
+        if subchats.iter().any(|subchat| self.is_picked.contains(*subchat)) {
+            self.picked.retain(|picked| !subchats.contains(picked.as_str()));
+            self.is_picked.retain(|picked| !subchats.contains(picked.as_str()));
+        }
         self.picked.push(id.into());
+        self.is_picked.insert(id.into());
     }
 
     pub fn mark(&self, session: &SessionInfo) -> Mark {
-        if self.picked.contains(&session.id) {
+        if self.is_picked.contains(&session.id) {
             Mark::Picked
-        } else if session.parent.as_ref().is_some_and(|parent| self.picked.contains(parent)) {
+        } else if session.parent.as_ref().is_some_and(|parent| self.is_picked.contains(parent)) {
             Mark::Carried
         } else {
             Mark::No
@@ -140,17 +152,19 @@ impl Selection {
 
     /// The picked chats that are still in their list, in the order picked.
     pub fn picked<'a>(&self, sessions: &'a [SessionInfo]) -> Vec<&'a SessionInfo> {
-        let is_here = |session: &&SessionInfo| session.is_archived == self.in_archive;
-        let find = |id: &String| sessions.iter().find(|session| &session.id == id).filter(is_here);
-        self.picked.iter().filter_map(find).collect()
+        let by_id: HashMap<&str, &SessionInfo> = sessions
+            .iter()
+            .filter(|session| session.is_archived == self.in_archive && self.is_picked.contains(&session.id))
+            .map(|session| (session.id.as_str(), session))
+            .collect();
+        self.picked.iter().filter_map(|id| by_id.get(id.as_str()).copied()).collect()
     }
 
     /// The subchats that go with the picked chats.
     pub fn carried<'a>(&self, sessions: &'a [SessionInfo]) -> Vec<&'a SessionInfo> {
-        let picked = self.picked(sessions);
-        let is_carried = |session: &&SessionInfo| {
-            session.parent.as_ref().is_some_and(|parent| picked.iter().any(|chat| &chat.id == parent))
-        };
+        let picked: HashSet<&str> = self.picked(sessions).iter().map(|chat| chat.id.as_str()).collect();
+        let is_carried =
+            |session: &&SessionInfo| session.parent.as_deref().is_some_and(|parent| picked.contains(parent));
         sessions.iter().filter(is_carried).collect()
     }
 
@@ -163,14 +177,15 @@ impl Selection {
     /// The picked chats, but not a subchat whose parent is picked too: the parent takes it along.
     pub fn roots(&self, sessions: &[SessionInfo]) -> Vec<String> {
         let picked = self.picked(sessions);
-        let is_root = |session: &&&SessionInfo| {
-            session.parent.as_ref().is_none_or(|parent| picked.iter().all(|chat| &chat.id != parent))
-        };
+        let ids: HashSet<&str> = picked.iter().map(|chat| chat.id.as_str()).collect();
+        let is_root =
+            |session: &&&SessionInfo| session.parent.as_deref().is_none_or(|parent| !ids.contains(parent));
         picked.iter().filter(is_root).map(|session| session.id.clone()).collect()
     }
 
     pub fn is_empty(&self, sessions: &[SessionInfo]) -> bool {
-        self.picked(sessions).is_empty()
+        let is_here = |session: &SessionInfo| session.is_archived == self.in_archive;
+        !sessions.iter().any(|session| is_here(session) && self.is_picked.contains(&session.id))
     }
 }
 

@@ -383,7 +383,9 @@ fn format(
 
 /// The first line of the chunk below its heading that has a term of the query, cut to [`QUOTE_LIMIT`].
 fn quote(file: &str, chunk: &Chunk, terms: &HashSet<&String>) -> Option<String> {
-    let lines = file.lines().skip(chunk.start as usize - 1).take((chunk.end - chunk.start + 1) as usize);
+    // Saturating: the numbers come from the index file, which may be damaged.
+    let length = chunk.end.saturating_sub(chunk.start).saturating_add(1);
+    let lines = file.lines().skip((chunk.start as usize).saturating_sub(1)).take(length as usize);
     let line = lines
         .map(str::trim)
         .filter(|line| !line.is_empty() && *line != chunk.signature)

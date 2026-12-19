@@ -95,13 +95,15 @@ impl AppState {
         if ids.iter().any(|id| self.refuse_while_working(id, cx)) {
             return;
         }
-        match self.set_archived(&ids, true) {
-            Ok(()) => {
-                for id in &ids {
-                    self.leave_session(id, cx);
-                }
-                self.add_toast("Session archived".into(), false, Some(id.into()), cx);
+        let archived = self.set_archived(&ids, true);
+        // Also those archived before one failed: they are out of the list.
+        for id in &ids {
+            if self.session_info(id).is_some_and(|session| session.is_archived) {
+                self.leave_session(id, cx);
             }
+        }
+        match archived {
+            Ok(()) => self.add_toast("Session archived".into(), false, Some(id.into()), cx),
             Err(error) => self.toast(format!("The session could not be archived: {error:#}"), cx),
         }
     }

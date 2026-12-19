@@ -105,3 +105,15 @@ fn only_paths_of_files_in_the_folder_are_links(cx: &mut TestAppContext) {
     let cx = show("Only `gone.rs:3`.", folder.path().to_path_buf(), &mut other);
     assert!(cx.debug_bounds("file-link").is_none());
 }
+
+#[gpui_kit::test]
+fn a_long_patch_shows_its_first_rows_until_shown_whole(cx: &mut TestAppContext) {
+    let added: String = (1..=1000).map(|line| format!("+line {line}\n")).collect();
+    let reply = format!("```diff\n--- /dev/null\n+++ b/big.rs\n@@ -0,0 +1,1000 @@\n{added}```");
+    let cx = show(&reply, PathBuf::new(), cx);
+    // Tall enough that the button below the first rows can be clicked.
+    cx.simulate_resize(gpui_kit::size(px(800.0), px(6000.0)));
+    let shown = height(cx);
+    click("diff-show-all", cx);
+    assert!(height(cx) > shown * 4.0, "{shown:?}");
+}

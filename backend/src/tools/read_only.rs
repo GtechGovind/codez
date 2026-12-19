@@ -114,7 +114,9 @@ fn sed_scripts(options: &[&str]) -> Option<Vec<String>> {
         } else if let Some(letters) = word.strip_prefix('-').filter(|letters| !letters.is_empty()) {
             // In a group such as `-nl80` or `-ne p`, `l` and `e` take the rest, or else the next word.
             let Some(at) = letters.find(|letter: char| !SED_SHORT_FLAGS.contains(letter)) else { continue };
-            let (letter, rest) = (letters[at..].chars().next()?, &letters[at + 1..]);
+            let letter = letters[at..].chars().next()?;
+            // By the letter's own length: `-né` must not cut `é` in two.
+            let rest = &letters[at + letter.len_utf8()..];
             match letter {
                 'e' if rest.is_empty() => scripts.push(words.next()?.clone()),
                 'l' if rest.is_empty() => drop(words.next()?),
@@ -314,6 +316,7 @@ mod tests {
             "sed -s 'w out' in",
             "sed --unknown x 'w out' in",
             "tree -R -H . -L 1",
+            "sed -né p in.txt",
         ] {
             assert!(!only_reads(command), "{command}");
         }

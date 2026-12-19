@@ -41,6 +41,20 @@ pub fn highlights(language: &str, code: &str, colors: &Colors, is_dark: bool) ->
     }
 }
 
+/// The colours of a block of code in the light and in the dark theme, from one reading of it. Safe on any
+/// thread, so that a reply can colour its code while it is parsed, away from the window.
+pub fn highlights_of_both(language: &str, code: &str) -> [Highlights; 2] {
+    let colors = [Colors::light(), Colors::dark()];
+    if is_diff(language, code) {
+        return colors.map(|colors| DiffColors::of(&colors).highlights(code));
+    }
+    thread_local! {
+        static THEMES: [HighlightTheme; 2] =
+            [syntax_theme(&Colors::light(), false), syntax_theme(&Colors::dark(), true)];
+    }
+    THEMES.with(|[light, dark]| syntax_highlights_in(language, code, [light, dark]))
+}
+
 /// GPUI Kit takes these colours only in the form of a theme file.
 fn syntax_theme(colors: &Colors, is_dark: bool) -> HighlightTheme {
     let (name, appearance) = if is_dark { ("Codez dark", "dark") } else { ("Codez light", "light") };
@@ -86,19 +100,29 @@ fn syntax_theme(colors: &Colors, is_dark: bool) -> HighlightTheme {
 }
 
 fn syntax_highlights(language: &str, code: &str, theme: &HighlightTheme) -> Highlights {
+    let [highlights] = syntax_highlights_in(language, code, [theme]);
+    highlights
+}
+
+/// The code is read once, and coloured with each theme.
+fn syntax_highlights_in<const N: usize>(
+    language: &str,
+    code: &str,
+    themes: [&HighlightTheme; N],
+) -> [Highlights; N] {
     // To make one is slow, because it prepares the grammar.
     thread_local! {
         static HIGHLIGHTERS: RefCell<HashMap<String, SyntaxHighlighter>> = RefCell::default();
     }
     if language.is_empty() {
-        return Vec::new();
+        return themes.map(|_| Vec::new());
     }
     let language = grammar_of(language);
     HIGHLIGHTERS.with_borrow_mut(|highlighters| {
         let highlighter =
             highlighters.entry(language).or_insert_with_key(|language| SyntaxHighlighter::new(language));
         highlighter.update(None, &Rope::from_str(code), None);
-        highlighter.styles(&(0..code.len()), theme)
+        themes.map(|theme| highlighter.styles(&(0..code.len()), theme))
     })
 }
 
@@ -208,6 +232,19 @@ mod tests {
         assert!(is_diff("Patch", ""));
         assert!(!is_diff("", "- one\n- two"));
         assert!(!is_diff("yaml", "--- \n+++ "));
+    }
+
+    #[test]
+    fn both_themes_are_coloured_at_once() {
+        let [light, dark] = highlights_of_both("rust", "fn main() {}");
+        let theme = |colors: &Colors, is_dark| {
+            syntax_highlights("rust", "fn main() {}", &syntax_theme(colors, is_dark))
+        };
+        assert_eq!(light, theme(&Colors::light(), false));
+        assert_eq!(dark, theme(&Colors::dark(), true));
+        assert_ne!(light, dark);
+        let [light, _] = highlights_of_both("diff", DIFF);
+        assert_eq!(light, DiffColors::of(&Colors::light()).highlights(DIFF));
     }
 
     #[test]

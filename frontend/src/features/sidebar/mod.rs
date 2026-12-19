@@ -23,7 +23,7 @@ use gpui_kit::{
 
 use crate::{
     actions::{Run, UserAction, shortcut_of},
-    app::{AppState, FolderGroup, Overlay, Route, folder_name, group_by_folder},
+    app::{AppState, FolderGroup, Overlay, Route, Status, folder_name, group_by_folder},
     platform::KEY_GAP,
     theme::{
         TextStyles, colors, motion, radius,
@@ -32,10 +32,10 @@ use crate::{
     ui::{self, IconName},
 };
 use clock::Clock;
-use folders::archived;
 pub use folders::folders_by_age;
+use folders::{archived, archived_ids};
 use rename::Rename;
-use session_row::slot;
+use session_row::{Branch, slot};
 use subchats::Folded;
 
 const FOLDER_HEIGHT: f32 = 32.0;
@@ -151,13 +151,19 @@ impl Sidebar {
         cx.default_global::<Folded>().open_for(&session);
     }
 
+    /// Runs on each change of the app, such as each part of a reply: the ids are copied only when the list
+    /// has changed.
     fn notice_arrival(&mut self, cx: &Context<Self>) {
         let sessions = &self.app.read(cx).sessions;
+        let mut has_new = false;
         for session in listed(sessions).filter(|session| !self.known.contains(&session.id)) {
             self.folded.remove(&session.folder);
             self.arrival = Some(Arrival { id: session.id.clone(), at: Instant::now() });
+            has_new = true;
         }
-        self.known = listed(sessions).map(|session| session.id.clone()).collect();
+        if has_new || listed(sessions).count() != self.known.len() {
+            self.known = listed(sessions).map(|session| session.id.clone()).collect();
+        }
     }
 
     fn is_arriving(&self, id: &str) -> bool {
@@ -313,13 +319,23 @@ impl Sidebar {
         let is_folded = self.folded.contains(group.path);
         let app = self.app.read(cx);
         let row_of = |session: &SessionInfo| shown.get(session.id.as_str()).copied();
+        let is_working = |session: &SessionInfo| matches!(app.status_of(session), Status::Working { .. });
         let is_working_unseen =
-            group.sessions.iter().any(|session| row_of(session).is_none() && app.is_working(&session.id));
+            group.sessions.iter().any(|session| row_of(session).is_none() && is_working(session));
+        // Counted here once, as each row would go through the whole list.
+        let mut branches: HashMap<&str, Branch> = HashMap::new();
+        for session in group.sessions.iter().filter(|session| group.is_subchat(session)) {
+            branches.entry(&session.id).or_default().is_subchat = true;
+            let parent = branches.entry(session.parent.as_deref().unwrap_or_default()).or_default();
+            parent.count += 1;
+            parent.is_working |= is_working(session);
+        }
         let ring = self.hidden_open(group, cx).then(|| (folder_key(group.path), ui::folder_color(order)));
         let folder = folder_row(group, order, is_folded, is_working_unseen, ring, cx);
         let mut rows = vec![slot(folder, FOLDER_GAP + FOLDER_HEIGHT, *open)];
         rows.extend(group.sessions.iter().filter_map(|session| {
-            Some(self.session_row(session, ui::folder_color(order), row_of(session)?, clock, cx))
+            let branch = branches.get(session.id.as_str()).copied().unwrap_or_default();
+            Some(self.session_row(session, ui::folder_color(order), row_of(session)?, branch, clock, cx))
         }));
         let key = show_all_key(group.path);
         if let Some(open) = shown.get(&key) {
@@ -368,9 +384,13 @@ impl Sidebar {
         let archive = fold_row("archived", tile, "Archived".into(), count, !self.is_archive_open, None, cx);
         let mut rows = vec![archive.on_click(toggle).into_any_element()];
         let color = tokens::hex(tokens::tile::GREY);
+        // Subchats fold with their parent in the folders only.
+        let ids = archived_ids(&sessions);
         rows.extend(sessions.iter().filter_map(|session| {
             let open = shown.get(&archive_key(session))?;
-            Some(self.session_row(session, color, *open, clock, cx))
+            let is_subchat = session.parent.as_deref().is_some_and(|parent| ids.contains(parent));
+            let branch = Branch { is_subchat, ..Branch::default() };
+            Some(self.session_row(session, color, *open, branch, clock, cx))
         }));
         rows
     }

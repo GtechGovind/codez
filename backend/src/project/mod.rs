@@ -23,7 +23,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Result, bail};
@@ -121,6 +121,8 @@ pub struct Project {
     index: Mutex<Option<Index>>,
     /// The index was brought up to date once. After that, a busy index is only a short refresh, worth waiting for.
     ready: AtomicBool,
+    /// Reads documents, which can take long, without holding the index for that long.
+    reader: Arc<docs::Reader>,
 }
 
 impl Project {
@@ -131,6 +133,7 @@ impl Project {
             file: folder.join(STORE).join(INDEX_FILE),
             index: Mutex::new(None),
             ready: AtomicBool::new(false),
+            reader: Arc::default(),
         }
     }
 
@@ -206,7 +209,12 @@ impl Project {
         let mut seen = Vec::new();
         let mut changed = Vec::new();
         let now = SystemTime::now();
-        let docs = self.file.with_file_name("docs");
+        let docs = Documents {
+            folder: self.file.with_file_name("docs"),
+            reader: &self.reader,
+            until: Instant::now()
+                + if self.ready.load(Ordering::Acquire) { docs::WAIT } else { docs::FIRST_WAIT },
+        };
         index.libraries = self.libraries();
         index.root.clone_from(&self.folder);
         let mut found = self.walk(&self.folder, "");
@@ -228,7 +236,8 @@ impl Project {
                 // A time in the future is not racy: else the file would be read again at every refresh.
                 let is_racy = now.duration_since(time).is_ok_and(|age| age < RACY);
                 let stamp = if is_racy { 0 } else { modified };
-                index.files.insert(path.clone(), read_file(&path, &full, stamp, meta.len(), &docs));
+                let entry = read_file(&path, &full, (modified, meta.len()), stamp, &docs);
+                index.files.insert(path.clone(), entry);
                 changed.push(path.clone());
                 refreshed.read += 1;
             }
@@ -239,7 +248,7 @@ impl Project {
         for path in &removed {
             index.files.remove(path);
             if docs::is_document(path) {
-                drop(fs::remove_file(docs.join(format!("{path}.md"))));
+                drop(fs::remove_file(docs.folder.join(format!("{path}.md"))));
             }
         }
         refreshed.removed = removed.len();
@@ -428,8 +437,18 @@ pub fn module_of(path: &str) -> &str {
     path.rsplit_once('/').map_or(".", |(folder, _)| folder)
 }
 
-/// Reads a file into chunks and links. A document is read as text, which is kept in `docs` for the agent.
-fn read_file(path: &str, full: &Path, modified: u64, size: u64, docs: &Path) -> FileEntry {
+/// Where and how long a refresh reads documents.
+struct Documents<'a> {
+    /// Where their text is kept for the agent.
+    folder: PathBuf,
+    reader: &'a Arc<docs::Reader>,
+    until: Instant,
+}
+
+/// Reads a file into chunks and links, with the time and size it has in `found`, and keeps `stamp` as its
+/// time. A document is read as text, which is kept in `docs` for the agent.
+fn read_file(path: &str, full: &Path, found: (u64, u64), stamp: u64, docs: &Documents) -> FileEntry {
+    let (modified, size) = (stamp, found.1);
     let empty = FileEntry { modified, size, lines: 0, chunks: Vec::new(), links: Vec::new() };
     let name = path.rsplit('/').next().unwrap_or(path);
     let is_document = docs::is_document(path);
@@ -442,18 +461,13 @@ fn read_file(path: &str, full: &Path, modified: u64, size: u64, docs: &Path) -> 
         return empty;
     }
     let (text, as_path) = if is_document {
-        let kept = docs.join(format!("{path}.md"));
-        let Some(text) = docs::text_of(full) else {
-            drop(fs::remove_file(&kept));
-            return empty;
-        };
-        // Without its text on disk, the agent could not read what search shows.
-        let written = kept.parent().is_some_and(|folder| fs::create_dir_all(folder).is_ok())
-            && fs::write(&kept, &text).is_ok();
-        if !written {
-            return empty;
+        let kept = docs.folder.join(format!("{path}.md"));
+        match docs.reader.text(full, &kept, found.0, found.1, docs.until) {
+            docs::Found::Text(text) => (text, format!("{path}.md")),
+            docs::Found::Nothing => return empty,
+            // A time of 0 never matches, so the next refresh asks again.
+            docs::Found::Later => return FileEntry { modified: 0, ..empty },
         }
-        (text, format!("{path}.md"))
     } else {
         let Ok(bytes) = fs::read(full) else { return empty };
         if bytes[..bytes.len().min(8000)].contains(&0) {

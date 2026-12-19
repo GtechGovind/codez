@@ -123,19 +123,23 @@ impl OutputPane {
         }
         let session = self.app.read(cx).session();
         let revision = session.map(SessionState::revision);
-        let made_from = match revision.is_some() && revision == self.files.revision {
-            true => self.files.made_from.clone(),
-            false => session.map(commands_of),
-        };
-        self.files.revision = revision;
-        if made_from != self.files.made_from {
-            self.files.all = session.map(written_files).unwrap_or_default();
-            self.files.made_from = made_from;
+        if revision.is_none() || revision != self.files.revision {
+            self.files.revision = revision;
+            let made_from = session.map(commands_of);
+            if made_from != self.files.made_from {
+                self.files.all = session.map(written_files).unwrap_or_default();
+                self.files.made_from = made_from;
+            }
         }
         let is_dark = cx.global::<Theme>().is_dark;
-        let shown = self.files.shown().cloned();
-        let read = shown.as_ref().map(|file| (file.path.clone(), file.command));
-        if read == self.files.read && is_dark == self.files.is_dark {
+        // Compared without a copy, because a file that Codez wrote carries its whole text.
+        let shown = self.files.shown();
+        let is_read = match (shown, &self.files.read) {
+            (Some(file), Some((path, command))) => file.path == *path && file.command == *command,
+            (None, None) => true,
+            _ => false,
+        };
+        if is_read && is_dark == self.files.is_dark {
             if self.files.reading.is_none()
                 && let Some(line) = self.files.line.take()
             {
@@ -143,6 +147,8 @@ impl OutputPane {
             }
             return;
         }
+        let shown = shown.cloned();
+        let read = shown.as_ref().map(|file| (file.path.clone(), file.command));
         (self.files.read, self.files.is_dark) = (read, is_dark);
         let Some(file) = shown else { return };
         let colors = colors(cx).clone();

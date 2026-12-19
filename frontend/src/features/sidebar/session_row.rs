@@ -14,7 +14,7 @@ use super::{
     pressed, quiet_text,
     selecting::{check, check_size, picked_fill},
     selection::Mark,
-    subchats::{Folded, subchat_count},
+    subchats::Folded,
 };
 use crate::theme::tokens::scaled;
 use crate::{
@@ -57,18 +57,19 @@ impl Sidebar {
         session: &SessionInfo,
         color: Hsla,
         shown: f32,
+        branch: Branch,
         clock: Clock,
         cx: &Context<Self>,
     ) -> AnyElement {
         let app = self.app.read(cx);
         let colors = colors(cx);
-        let status = app.status(&session.id);
+        let status = app.status_of(session);
         let is_shown = matches!(app.route, Route::Session | Route::Transcript);
         let is_selected = is_shown && app.current.as_ref() == Some(&session.id);
 
         // The ring has the colour of the dot in it, and that of the folder while nothing runs.
         let ring = dot_color(status, colors).unwrap_or(color);
-        let is_subchat = session.parent.is_some();
+        let is_subchat = branch.is_subchat;
         // While chats of its list are picked, the dot is a check.
         let selection =
             app.selection.as_ref().filter(|selection| selection.in_archive == session.is_archived);
@@ -105,11 +106,7 @@ impl Sidebar {
             move |place, _, cx| open_menu(place, cx)
         });
         let pin = session.is_pinned.then(|| ui::icon(IconName::Pin, 12.0, colors.secondary));
-        let subchats = match is_subchat || session.is_archived {
-            true => 0,
-            false => subchat_count(session, &app.sessions),
-        };
-        let fold = (subchats > 0).then(|| self.fold_button(session, subchats, cx));
+        let fold = (!is_subchat && branch.count > 0).then(|| self.fold_button(session, branch, cx));
         let row = div()
             .id(session.id.clone())
             .group("row")
@@ -165,14 +162,10 @@ impl Sidebar {
 impl Sidebar {
     /// The arrow that folds the subchats of a chat, or opens them again, without opening the chat. It is
     /// seen while the mouse is on the row, and while they are folded, with how many there are.
-    fn fold_button(&self, session: &SessionInfo, subchats: usize, cx: &Context<Self>) -> Stateful<Div> {
+    fn fold_button(&self, session: &SessionInfo, subchats: Branch, cx: &Context<Self>) -> Stateful<Div> {
         let colors = colors(cx);
-        let app = self.app.read(cx);
         let is_folded = cx.try_global::<Folded>().is_some_and(|folded| folded.is_folded(&session.id));
-        let is_working_unseen = is_folded
-            && app.sessions.iter().any(|other| {
-                other.parent.as_ref() == Some(&session.id) && !other.is_archived && app.is_working(&other.id)
-            });
+        let is_working_unseen = is_folded && subchats.is_working;
         let about = if is_folded { "Show subchats" } else { "Hide subchats" };
         let id = session.id.clone();
         div()
@@ -182,7 +175,8 @@ impl Sidebar {
             .items_center()
             .gap(px(4.0))
             .px(px(3.0))
-            .h(px(18.0))
+            // As tall as its count, which grows with the text size.
+            .h(scaled(18.0))
             .rounded(px(5.0))
             .hover(|button| button.bg(colors.on_shell))
             .when(!is_folded, |button| button.invisible().group_hover("row", |button| button.visible()))
@@ -194,9 +188,21 @@ impl Sidebar {
                 cx.notify();
             }))
             .when(is_working_unseen, |button| button.child(ui::working_dot("hidden-work", cx)))
-            .when(is_folded, |button| button.child(quiet_text(subchats.to_string(), cx)))
+            .when(is_folded, |button| button.child(quiet_text(subchats.count.to_string(), cx)))
             .child(ui::Chevron::new("chevron", is_folded, 12.0, colors.quiet))
     }
+}
+
+/// Where a row is in its list: on the branch of a subchat, or above subchats of its own. Found once for
+/// the whole list, as each row would go through all of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Branch {
+    /// Its parent is in the same list, and its row is above this one.
+    pub is_subchat: bool,
+    /// How many subchats it has in the list.
+    pub count: usize,
+    /// One of them works, which the folded row shows.
+    pub is_working: bool,
 }
 
 /// What the session does, as a dot on the line of its folder, or on a subchat's branch. `open`: there is

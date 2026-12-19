@@ -293,7 +293,7 @@ impl Chat {
             self.texts.borrow_mut().truncate(same);
         }
         for (row, text) in texts {
-            self.take_text(row, text, cx);
+            self.take_text(row, text, was_shown, cx);
         }
         let was_working = mem::replace(&mut self.is_working, is_working);
         // The user sent a message and wants to see the answer, also after scrolling up.
@@ -328,7 +328,9 @@ impl Chat {
         self.arrivals.iter().rev().find(|(new, _)| *new == entry).map(|(_, at)| *at)
     }
 
-    fn take_text(&self, row: usize, text: TextChange, cx: &mut Context<SessionPage>) {
+    /// `was_shown`: the chat saw every change. Otherwise a reply that seems to have grown may be another one,
+    /// such as after a retry while the user was away, so it is parsed again.
+    fn take_text(&self, row: usize, text: TextChange, was_shown: bool, cx: &mut Context<SessionPage>) {
         let mut texts = self.texts.borrow_mut();
         if let Some(size) = self.sizes.borrow_mut().get_mut(row) {
             size.guess = None;
@@ -336,6 +338,12 @@ impl Chat {
         // Keeps what is parsed already, and lets only the new words fade in.
         if let Some(Some(known)) = texts.get_mut(row) {
             match &text {
+                TextChange::Grew { length, .. } if !was_shown => {
+                    known.length = *length;
+                    // Made again from the session when it is drawn, which also looks for pictures.
+                    known.view = None;
+                    known.has_pictures = true;
+                }
                 TextChange::Grew { added, length, last_lines } => {
                     known.length = *length;
                     known.has_pictures |= pictures::are_in(last_lines);
@@ -395,6 +403,7 @@ impl Chat {
         let mut texts = self.texts.borrow_mut();
         let Some(Some(text)) = texts.get_mut(row) else { return };
         if text.view.is_none() {
+            text.has_pictures = pictures::are_in(markdown);
             let view = cx.new(|cx| TextViewState::markdown(markdown, cx));
             cx.observe(&view, SessionPage::on_text_change).detach();
             text.view = Some(view);

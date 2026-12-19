@@ -1,8 +1,10 @@
 //! Code blocks in replies: line numbers past 5 lines, folded past 30, Wrap, Copy, and ▶ Run in terminal for
 //! shell code, which asks first. A patch shows only its changed parts, see [`diff`](super::diff).
 //!
-//! [`CodeBlocks`] is a plugin of the reply text. What it reads from a block is kept in the parsed text, and
-//! the colours of the code are kept in [`PAINTED`], so that drawing a block again does not read it again.
+//! [`CodeBlocks`] is a plugin of the reply text. What it reads from a block, its colours too, is kept in the
+//! parsed text, so that drawing a block again does not read it again. The text is parsed away from the
+//! window, so a long block that is still written does not hold up the window. [`PAINTED`] keeps the colours
+//! for a text that is parsed again.
 
 use std::{
     collections::HashMap,
@@ -45,11 +47,13 @@ const NUMBERED_PAST: usize = 5;
 /// A block with more lines is folded, and shows this many of them.
 const FOLDED_PAST: usize = 30;
 const SHOWN_FOLDED: usize = 12;
-/// How many coloured blocks are kept, so that a block is not coloured again on each frame.
+/// A file of a patch with more rows shows this many, until all are asked for.
+const DIFF_SHOWN: usize = 200;
+/// How many coloured blocks are kept, so that a block that is parsed again is not coloured again.
 const KEPT: usize = 128;
 const COPIED_TIME: Duration = Duration::from_millis(1500);
-/// By the hash of the code and whether the theme is dark.
-type PaintedCache = Mutex<HashMap<(u64, bool), Arc<Painted>>>;
+/// By the hash of the language and the code.
+type PaintedCache = Mutex<HashMap<u64, Arc<Painted>>>;
 static PAINTED: LazyLock<PaintedCache> = LazyLock::new(Mutex::default);
 
 /// Finds the code blocks of a reply and draws them. `folder` is where the files of a patch are.
@@ -74,13 +78,22 @@ struct Block {
     /// Of the language and the code, to keep the state of the block and its colours.
     key: u64,
     patch: Option<Arc<Vec<FilePatch>>>,
+    /// Empty for a patch, which is drawn in its own way.
+    painted: Arc<Painted>,
 }
 
-/// The colours of a block, and where its lines end.
+/// The colours of a block in the light and the dark theme, and where its lines end.
+#[derive(Default)]
 struct Painted {
-    marks: Highlights,
+    marks: [Highlights; 2],
     /// After the last letter of each line.
     line_ends: Vec<usize>,
+}
+
+impl Painted {
+    fn marks(&self, is_dark: bool) -> &Highlights {
+        &self.marks[usize::from(is_dark)]
+    }
 }
 
 /// What the user changed on a block.
@@ -116,13 +129,19 @@ impl MarkdownPlugin for CodeBlocks {
         let mut hasher = DefaultHasher::new();
         (&language, &code.value).hash(&mut hasher);
         let patch = diff::is_diff(&language, &code.value).then(|| Arc::new(diff::parse(&code.value)));
+        let patch = patch.filter(|files| !files.is_empty());
+        let painted = match patch {
+            Some(_) => Arc::default(),
+            None => painted(hasher.finish(), &language, &code.value),
+        };
         let block = Block {
             language: language.into(),
             code: code.value.clone().into(),
             line_count: code.value.lines().count().max(1),
             is_closed: is_closed(markdown),
             key: hasher.finish(),
-            patch: patch.filter(|files| !files.is_empty()),
+            patch,
+            painted,
         };
         Some(MarkdownNode::new(NAME, block).text(code.value.clone()).markdown(markdown.to_owned()))
     }
@@ -169,22 +188,21 @@ pub fn shown_lines(line_count: usize, is_whole: bool) -> usize {
     if line_count > FOLDED_PAST && !is_whole { SHOWN_FOLDED } else { line_count }
 }
 
-fn painted(block: &Block, cx: &App) -> Arc<Painted> {
-    let is_dark = cx.global::<Theme>().is_dark;
+/// The colours of a block, for both themes. Slow for a long block: it is called while the text is parsed,
+/// which is not on the thread of the window. `key` is the hash of the language and the code.
+fn painted(key: u64, language: &str, code: &str) -> Arc<Painted> {
     let lock = || PAINTED.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some(painted) = lock().get(&(block.key, is_dark)) {
+    if let Some(painted) = lock().get(&key) {
         return painted.clone();
     }
-    let code = &block.code;
     let mut line_ends: Vec<usize> = code.match_indices('\n').map(|(at, _)| at).collect();
     line_ends.push(code.len());
-    let marks = code::highlights(&block.language, code, colors(cx), is_dark);
-    let painted = Arc::new(Painted { marks, line_ends });
+    let painted = Arc::new(Painted { marks: code::highlights_of_both(language, code), line_ends });
     let mut kept = lock();
     if kept.len() >= KEPT {
         kept.clear();
     }
-    kept.insert((block.key, is_dark), painted.clone());
+    kept.insert(key, painted.clone());
     painted
 }
 
@@ -206,7 +224,7 @@ fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
     let (wraps, is_whole, is_asking) = (state.wraps, state.is_whole, state.is_asking);
     let colors = colors(cx).clone();
     let count = shown_lines(block.line_count, is_whole);
-    let painted = painted(block, cx);
+    let is_dark = cx.global::<Theme>().is_dark;
     let numbered = block.line_count > NUMBERED_PAST;
     let language = if block.language.is_empty() { "code".into() } else { block.language.to_string() };
     let label = match block.line_count > FOLDED_PAST {
@@ -246,8 +264,9 @@ fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
         .text_color(colors.secondary)
         .child(label)
         .child(tools);
+    let painted = &block.painted;
     let end = painted.line_ends.get(count.saturating_sub(1)).copied().unwrap_or(block.code.len());
-    let body = code_body(block, &painted, count, end, numbered, wraps, &colors);
+    let body = code_body(block, painted.marks(is_dark), count, end, numbered, wraps, &colors);
     let more = (block.line_count > FOLDED_PAST).then(|| {
         let text = match is_whole {
             false => format!("⋯ show all {} lines ⋯", block.line_count),
@@ -269,7 +288,7 @@ fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
 /// The lines of the code. Without wrapping, all lines are one text that can be selected at once.
 fn code_body(
     block: &Block,
-    painted: &Painted,
+    marks: &Highlights,
     count: usize,
     end: usize,
     numbered: bool,
@@ -297,17 +316,22 @@ fn code_body(
         .text_color(colors.ink);
     if wraps {
         let rows = (0..count).map(|line| {
-            let start = if line == 0 { 0 } else { painted.line_ends[line - 1] + 1 };
-            let range = start..painted.line_ends[line];
+            let line_ends = &block.painted.line_ends;
+            let start = if line == 0 { 0 } else { line_ends[line - 1] + 1 };
+            let range = start..line_ends[line];
             let text = SharedString::from(block.code[range.clone()].to_owned());
-            let marks = marks_in(&painted.marks, range);
+            let marks = marks_in(marks, range);
             div().flex().when(numbered, |row| row.child(number(line + 1))).child(
                 div().flex_1().min_w_0().child(SelectableText::new(("line", line), text).highlights(marks)),
             )
         });
         return body.flex().flex_col().children(rows);
     }
-    let text = SharedString::from(block.code[..end].to_owned());
+    // Not copied on each frame when all of it shows.
+    let text = match end == block.code.len() {
+        true => block.code.clone(),
+        false => SharedString::from(block.code[..end].to_owned()),
+    };
     let numbers = numbered.then(|| div().flex().flex_col().children((1..=count).map(number)));
     let code = div()
         .id(("code-text", block.key))
@@ -316,7 +340,7 @@ fn code_body(
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .whitespace_nowrap()
-        .child(SelectableText::new("code", text).highlights(marks_in(&painted.marks, 0..end)));
+        .child(SelectableText::new("code", text).highlights(marks_in(marks, 0..end)));
     body.flex().children(numbers).child(code)
 }
 
@@ -363,7 +387,7 @@ fn diff_view(
     cx: &mut App,
 ) -> Div {
     let state = shown.read(cx);
-    let (side_by_side, opened) = (state.side_by_side, state.opened.clone());
+    let (side_by_side, is_whole, opened) = (state.side_by_side, state.is_whole, state.opened.clone());
     let colors = colors(cx).clone();
     let switch = {
         let label = if side_by_side { "Side by side ⇄ Unified" } else { "Unified ⇄ Side by side" };
@@ -381,18 +405,40 @@ fn diff_view(
         let opened: Vec<usize> =
             opened.iter().filter(|(file, _)| *file == index).map(|(_, place)| *place).collect();
         let parts = diff::folded(&file.lines, &opened);
-        let rows: Vec<AnyElement> = match side_by_side {
-            false => parts
-                .iter()
-                .enumerate()
-                .map(|(row, part)| unified_row(block, index, row, part, shown, &colors))
-                .collect(),
-            true => diff::side_by_side(&parts)
-                .iter()
-                .enumerate()
-                .map(|(row, pair)| pair_row(block, index, row, pair, shown, &colors))
-                .collect(),
+        // A long patch draws only its first rows on each frame, until all are asked for.
+        let limit = if is_whole { usize::MAX } else { DIFF_SHOWN };
+        let (mut rows, count): (Vec<AnyElement>, usize) = match side_by_side {
+            false => (
+                parts
+                    .iter()
+                    .take(limit)
+                    .enumerate()
+                    .map(|(row, part)| unified_row(block, index, row, part, shown, &colors))
+                    .collect(),
+                parts.len(),
+            ),
+            true => {
+                let pairs = diff::side_by_side(&parts);
+                let rows = pairs
+                    .iter()
+                    .take(limit)
+                    .enumerate()
+                    .map(|(row, pair)| pair_row(block, index, row, pair, shown, &colors))
+                    .collect();
+                (rows, pairs.len())
+            }
         };
+        if count > DIFF_SHOWN {
+            let text = match is_whole {
+                false => format!("⋯ show all {count} lines ⋯"),
+                true => "⋯ show fewer lines ⋯".to_owned(),
+            };
+            let shown = shown.clone();
+            let more = quiet_row(("diff-show-all", block.key ^ index as u64), text, &colors)
+                .debug_selector(|| "diff-show-all".into())
+                .on_click(move |_, _, cx| change(&shown, cx, |shown| shown.is_whole = !shown.is_whole));
+            rows.push(more.into_any_element());
+        }
         let body = div()
             .id(("diff-body", block.key ^ index as u64))
             .flex()
@@ -421,7 +467,11 @@ fn file_head(index: usize, file: &FilePatch, folder: &std::path::Path, colors: &
         target
     });
     let open = target.map(|target| {
-        let tooltip = links::preview(&target);
+        // Read from the file only when the tooltip shows, not on each frame.
+        let tooltip = {
+            let target = target.clone();
+            move |window: &mut Window, cx: &mut App| ui::tooltip(links::preview(&target))(window, cx)
+        };
         div()
             .id(("open-file", index))
             .px(px(6.0))
@@ -433,7 +483,7 @@ fn file_head(index: usize, file: &FilePatch, folder: &std::path::Path, colors: &
                 let fill = colors.fill;
                 move |open| open.bg(fill)
             })
-            .tooltip(ui::tooltip(tooltip))
+            .tooltip(tooltip)
             .on_click(move |event, _, cx| links::open(&target, event.modifiers(), cx))
             .child("Open ↗")
     });
@@ -509,9 +559,7 @@ fn pair_row(
         match line {
             Some(line) => {
                 let (text, tint, _) = line_colors(line.kind, colors);
-                half.text_color(text)
-                    .when_some(tint, |half, tint| half.bg(tint))
-                    .child(SharedString::from(line.text.clone()))
+                half.text_color(text).when_some(tint, |half, tint| half.bg(tint)).child(line.text.clone())
             }
             None => half.bg(colors.fill),
         }

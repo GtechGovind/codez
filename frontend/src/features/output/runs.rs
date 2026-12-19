@@ -73,10 +73,11 @@ pub fn append(output: &mut String, text: &str) {
     }
 }
 
-/// The last lines of an output.
+/// The last lines of an output. It runs on every frame, so only the end of the output is read.
 pub fn end_of(output: &str) -> String {
-    let lines: Vec<&str> = output.trim_end().lines().collect();
-    lines[lines.len().saturating_sub(SHOWN_LINES)..].join("\n")
+    let output = output.trim_end();
+    let start = output.rmatch_indices('\n').nth(SHOWN_LINES - 1).map_or(0, |(newline, _)| newline + 1);
+    output[start..].lines().collect::<Vec<_>>().join("\n")
 }
 
 impl OutputPane {
@@ -113,7 +114,9 @@ impl OutputPane {
                 let Some(run) = pane.runs.all.iter_mut().find(|run| run.id == id) else { return };
                 let ending = match ended {
                     Some(Ok(result)) => {
-                        run.output = result.output.clone();
+                        // As much as the output that came while it ran, not the whole limit of the settings.
+                        run.output.clear();
+                        append(&mut run.output, &result.output);
                         ending_of(&result)
                     }
                     Some(Err(error)) => {
@@ -301,6 +304,15 @@ mod tests {
         assert!(output.len() <= KEPT_BYTES);
         assert!(output.starts_with("line ") && output.ends_with("line 29999\n"));
         assert_eq!(end_of(&output).lines().count(), SHOWN_LINES);
+        assert!(end_of(&output).ends_with("line 29999"));
+        assert!(end_of(&output).starts_with(&format!("line {}", 30_000 - SHOWN_LINES)));
+    }
+
+    #[test]
+    fn the_end_of_a_short_output_is_all_of_it() {
+        assert_eq!(end_of("a\r\nb\n\n"), "a\nb");
+        assert_eq!(end_of("one"), "one");
+        assert_eq!(end_of(""), "");
     }
 
     #[test]

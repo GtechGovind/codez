@@ -21,8 +21,14 @@ use crate::{
 
 /// How many sources are kept. Those that no reply shows any more go first.
 const KEPT: usize = 96;
+/// The largest side of an SVG of a reply. A larger one would make the chat as wide, as it shrinks only
+/// so far.
+const LARGEST_SVG: f32 = 20_000.0;
 static SLOTS: LazyLock<Mutex<Slots>> = LazyLock::new(Mutex::default);
 type Slots = HashMap<(Kind, SharedString), Arc<Slot>>;
+/// Held while a source is drawn, so that one is drawn at a time. A long diagram that is still written makes
+/// a new source with each line; those that no reply shows any more by their turn are not drawn.
+static TURN: Mutex<()> = Mutex::new(());
 
 /// What a source is written in.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -128,13 +134,19 @@ impl Slot {
             return;
         }
         let (slot, renderer) = (self.clone(), cx.svg_renderer());
-        let drawing = cx.background_spawn(async move { draw(slot.kind, &slot.source, &renderer) });
+        let drawing = cx.background_spawn(async move {
+            let _turn = TURN.lock().unwrap_or_else(PoisonError::into_inner);
+            // This clone, the one of the task below, and the one in `SLOTS`: no reply has it.
+            slot.is_shown(2).then(|| draw(slot.kind, &slot.source, &renderer))
+        });
         let slot = self.clone();
         cx.spawn(async move |cx| {
-            let drawing = drawing.await;
-            *slot.drawing.lock().unwrap_or_else(PoisonError::into_inner) = drawing;
-            // The row of the reply has another height now.
-            pictures::note_loaded();
+            // Not drawn: still `Waiting`, so that a reply that shows it again starts it again.
+            if let Some(drawing) = drawing.await {
+                *slot.drawing.lock().unwrap_or_else(PoisonError::into_inner) = drawing;
+                // The row of the reply has another height now.
+                pictures::note_loaded();
+            }
             cx.update(|cx| {
                 let windows = cx.default_global::<Drawn>().0.remove(&key).unwrap_or_default();
                 for window in windows {
@@ -143,6 +155,16 @@ impl Slot {
             });
         })
         .detach();
+    }
+}
+
+impl Slot {
+    /// Whether something holds it besides `own` clones of the caller and [`SLOTS`].
+    fn is_shown(self: &Arc<Self>, own: usize) -> bool {
+        let key = (self.kind, self.source.clone());
+        let slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+        let is_kept = slots.get(&key).is_some_and(|kept| Arc::ptr_eq(kept, self));
+        Arc::strong_count(self) > own + usize::from(is_kept)
     }
 }
 
@@ -228,6 +250,9 @@ fn draw_svg(source: &str, renderer: &SvgRenderer) -> Result<Diagram, Mistake> {
     if width <= 0.0 || height <= 0.0 {
         return Err(Mistake::plain("The picture has no size."));
     }
+    if width.max(height) > LARGEST_SVG {
+        return Err(Mistake::plain(&format!("The picture is {width} × {height} pixels, too large to show.")));
+    }
     let image = Arc::new(Image::from_bytes(ImageFormat::Svg, svg.into_bytes()));
     Ok(Diagram {
         source: source.to_owned().into(),
@@ -312,6 +337,11 @@ mod tests {
         let Drawing::Drawn(diagram) = draw(Kind::Svg, svg, &renderer) else { panic!("an svg is drawn") };
         assert_eq!((diagram.width, diagram.height), (40.0, 20.0));
         assert!(matches!(draw(Kind::Svg, "<svg", &renderer), Drawing::Failed(_)));
+        let huge = r#"<svg xmlns="http://www.w3.org/2000/svg" width="1e9" height="20"/>"#;
+        assert!(
+            matches!(draw(Kind::Svg, huge, &renderer), Drawing::Failed(_)),
+            "a huge picture is not shown"
+        );
     }
 
     #[test]
@@ -320,6 +350,9 @@ mod tests {
         let second = slot(Kind::Mermaid, "flowchart LR\n  shared --> slot");
         assert!(Arc::ptr_eq(&first, &second));
         assert!(!Arc::ptr_eq(&first, &slot(Kind::Svg, "flowchart LR\n  shared --> slot")));
+        assert!(first.is_shown(1), "two replies hold it");
+        drop(second);
+        assert!(!first.is_shown(1), "only this one holds it now");
         assert_eq!(line_at("a\nb\nc", 2), 2);
         assert_eq!(line_at("a\nb", 99), 2);
     }

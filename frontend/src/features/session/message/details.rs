@@ -109,7 +109,8 @@ fn opens(line: &str) -> bool {
 static FOUND: LazyLock<Mutex<(String, Vec<Range<usize>>)>> = LazyLock::new(Mutex::default);
 
 /// Where the sections are in `source`: each from the line that opens it to the end of the line that closes
-/// it, or to the end of the text while it is still written. Sections inside a section belong to it.
+/// it, or to the end of the text while it is still written. Sections inside a section belong to it. Tags in
+/// fenced code are code.
 fn sections_of(source: &str) -> Vec<Range<usize>> {
     let mut found = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     if found.0 != source {
@@ -121,7 +122,20 @@ fn sections_of(source: &str) -> Vec<Range<usize>> {
 fn find_sections(source: &str) -> Vec<Range<usize>> {
     let mut sections = Vec::new();
     let (mut depth, mut start, mut at) = (0usize, 0, 0);
+    let mut fence: Option<&str> = None;
     for line in source.split_inclusive('\n') {
+        let marker = fence_of(line);
+        match (fence, marker) {
+            (None, Some(marker)) => fence = Some(marker),
+            (Some(open), Some(marker)) if marker.starts_with(open) && line.trim().len() == marker.len() => {
+                fence = None
+            }
+            _ => {}
+        }
+        if fence.is_some() || marker.is_some() {
+            at += line.len();
+            continue;
+        }
         if opens(line) {
             if depth == 0 {
                 start = at;
@@ -141,6 +155,17 @@ fn find_sections(source: &str) -> Vec<Range<usize>> {
         sections.push(start..source.len());
     }
     sections
+}
+
+/// The ``` or ~~~ that a line of fenced code starts with.
+fn fence_of(line: &str) -> Option<&str> {
+    let start = line.trim_start_matches(' ');
+    if line.len() - start.len() > 3 {
+        return None;
+    }
+    let letter = start.chars().next().filter(|letter| *letter == '`' || *letter == '~')?;
+    let marker = &start[..start.len() - start.trim_start_matches(letter).len()];
+    (marker.len() >= 3).then_some(marker)
 }
 
 /// The summary and the body of the Markdown of a section.
@@ -182,7 +207,8 @@ fn without_tags(text: &str) -> String {
 
 /// The body without the indent that all of its lines share, so that it is not read as code.
 fn dedent(body: &str) -> String {
-    let indent = |line: &&str| line.len() - line.trim_start().len();
+    // Spaces and tabs only, which are one byte each: other blank letters are longer.
+    let indent = |line: &&str| line.len() - line.trim_start_matches([' ', '\t']).len();
     let common =
         body.lines().filter(|line| !line.trim().is_empty()).map(|line| indent(&line)).min().unwrap_or(0);
     body.lines().map(|line| line.get(common..).unwrap_or("")).collect::<Vec<_>>().join("\n")
@@ -204,6 +230,9 @@ mod tests {
         const STILL_WRITTEN: &str = "<details>\n<summary>Log</summary>\n\nstill written";
         assert_eq!(find_sections(STILL_WRITTEN), vec![0..STILL_WRITTEN.len()]);
         assert!(find_sections("Use `<details>` for that.").is_empty());
+        const IN_CODE: &str = "Write:\n\n```html\n<details>\n```\n\nThe rest shows.";
+        assert!(find_sections(IN_CODE).is_empty(), "a tag in code opens nothing");
+        assert_eq!(dedent("  a\n\u{3000}b"), "  a\n\u{3000}b", "no line is lost");
     }
 
     #[test]

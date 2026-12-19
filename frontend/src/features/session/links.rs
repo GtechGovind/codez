@@ -12,6 +12,7 @@ use std::{
     io::{BufRead, BufReader},
     path::{Path, PathBuf},
     sync::{LazyLock, Mutex, PoisonError},
+    time::{Duration, Instant},
 };
 
 use gpui_kit::{
@@ -39,8 +40,11 @@ const NAME: &str = "file-path";
 const KEPT: usize = 2048;
 /// Lines of a file in the preview beside the mouse.
 const PREVIEW_LINES: usize = 5;
-/// By folder and path as written: the file it is, if there is one.
-type FoundCache = Mutex<HashMap<(PathBuf, String), Option<PathBuf>>>;
+/// How long a path whose file is missing is not looked up again. The agent may write the file later, and a
+/// reply that is still written asks for the same path with each word.
+const MISSING_FOR: Duration = Duration::from_secs(3);
+/// By folder and path as written: the file it is, if there is one, and when it was looked up.
+type FoundCache = Mutex<HashMap<(PathBuf, String), (Option<PathBuf>, Instant)>>;
 static FOUND: LazyLock<FoundCache> = LazyLock::new(Mutex::default);
 
 /// A path as it is written, with the line and column behind it.
@@ -99,14 +103,14 @@ pub fn find(reference: &Reference, folder: &Path) -> Option<Target> {
     let lock = || FOUND.lock().unwrap_or_else(PoisonError::into_inner);
     let known = lock().get(&key).cloned();
     let path = match known {
-        Some(path) => path,
-        None => {
+        Some((path, at)) if path.is_some() || at.elapsed() < MISSING_FOR => path,
+        _ => {
             let path = look_up(&reference.path, folder);
             let mut found = lock();
             if found.len() >= KEPT {
                 found.clear();
             }
-            found.insert(key, path.clone());
+            found.insert(key, (path.clone(), Instant::now()));
             path
         }
     };
@@ -146,15 +150,23 @@ pub fn open(target: &Target, modifiers: Modifiers, cx: &mut App) {
     }
 }
 
-/// For `TextView::on_link_click` of a reply: a file link opens the file, any other link opens as usual.
+/// For `TextView::on_link_click` of a reply: a file link opens the file, a web or mail link opens as usual.
+/// Other addresses are not opened: a `file://` link out of the folder could start a program, and another
+/// scheme an app.
 pub fn on_link_click(
     folder: PathBuf,
 ) -> impl Fn(&SharedString, &ClickEvent, &mut Window, &mut App) + Send + Sync {
     move |address, event, _, cx| match target_of_link(address, &folder) {
         Some(target) => open(&target, event.modifiers(), cx),
-        None if address.starts_with(SCHEME) => {}
-        None => cx.open_url(address),
+        None if opens_in_browser(address) => cx.open_url(address),
+        None => {}
     }
+}
+
+/// `https://…`, `http://…` or `mailto:…`.
+pub fn opens_in_browser(address: &str) -> bool {
+    let scheme = address.split_once(':').map_or("", |(scheme, _)| scheme);
+    ["http", "https", "mailto"].iter().any(|known| scheme.eq_ignore_ascii_case(known))
 }
 
 /// For `TextView::link_tooltip` of a reply: a file link shows the lines around its line.
@@ -223,7 +235,11 @@ impl MarkdownPlugin for FilePaths {
         let id = ElementId::from((SharedString::from(format!("file-link-{}", target.path.display())), start));
         let colors = colors(cx);
         let (accent, hovered) = (colors.accent, colors.fill);
-        let preview = preview(&target);
+        // Read from the file only when the tooltip shows, not on each frame.
+        let preview = {
+            let target = target.clone();
+            move |window: &mut Window, cx: &mut App| ui::tooltip(preview(&target))(window, cx)
+        };
         let link = div()
             .id(id)
             .debug_selector(|| "file-link".into())
@@ -237,7 +253,7 @@ impl MarkdownPlugin for FilePaths {
             .underline()
             .cursor_pointer()
             .hover(move |link| link.bg(hovered))
-            .tooltip(ui::tooltip(preview))
+            .tooltip(preview)
             .on_click(move |event, _, cx| open(&target, event.modifiers(), cx))
             .child(SharedString::from(node.as_text().to_owned()));
         Some(InlineElement::new(link))
@@ -280,6 +296,22 @@ mod tests {
         assert!(found("src/missing.rs").is_none());
         assert!(found("src").is_none(), "a folder is no file");
         assert!(found("../outside.rs").is_none());
+        assert!(found("src/later.rs").is_none());
+        fs::write(folder.path().join("src/later.rs"), "").unwrap();
+        assert!(found("src/later.rs").is_none(), "a missing file is not looked up again at once");
+        let mut kept = FOUND.lock().unwrap_or_else(PoisonError::into_inner);
+        kept.values_mut().for_each(|(_, at)| *at = at.checked_sub(MISSING_FOR).unwrap_or(*at));
+        drop(kept);
+        assert!(found("src/later.rs").is_some(), "a file that the agent wrote later is found");
+    }
+
+    #[test]
+    fn only_web_and_mail_links_open_outside() {
+        assert!(opens_in_browser("https://example.com") && opens_in_browser("HTTP://a.b"));
+        assert!(opens_in_browser("mailto:a@b.c"));
+        for address in ["file:///Applications/Calculator.app", "smb://server/share", "javascript:x", "a.rs"] {
+            assert!(!opens_in_browser(address), "{address}");
+        }
     }
 
     #[test]

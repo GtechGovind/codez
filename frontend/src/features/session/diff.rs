@@ -1,6 +1,8 @@
 //! A patch in a reply, read into its files and changed parts. Long runs of unchanged lines are folded, so
 //! that a reply shows what changed. Plain data: `code_block` draws it.
 
+use gpui_kit::SharedString;
+
 /// Unchanged lines kept beside a change. A longer run is folded in its middle.
 const CONTEXT: usize = 2;
 
@@ -14,8 +16,8 @@ pub enum Kind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Line {
     pub kind: Kind,
-    /// Without the `+`, `-` or space in front.
-    pub text: String,
+    /// Without the `+`, `-` or space in front. Cheap to clone, as the rows are made again on each frame.
+    pub text: SharedString,
     /// From 1, in the old and the new file. `None` in a patch without `@@` lines.
     pub old: Option<usize>,
     pub new: Option<usize>,
@@ -109,7 +111,7 @@ pub fn parse(code: &str) -> Vec<FilePatch> {
         let file = files.last_mut().expect("there is a file");
         let line = Line {
             kind,
-            text: text.to_owned(),
+            text: text.to_owned().into(),
             old: old.filter(|_| kind != Kind::Added),
             new: new.filter(|_| kind != Kind::Removed),
         };
@@ -118,8 +120,9 @@ pub fn parse(code: &str) -> Vec<FilePatch> {
             Kind::Removed => file.removed += 1,
             Kind::Same => {}
         }
-        old = old.map(|old| old + usize::from(kind != Kind::Added));
-        new = new.map(|new| new + usize::from(kind != Kind::Removed));
+        // A patch may say any number, even the largest.
+        old = old.map(|old| old.saturating_add(usize::from(kind != Kind::Added)));
+        new = new.map(|new| new.saturating_add(usize::from(kind != Kind::Removed)));
         file.lines.push(line);
     }
     files.retain(|file| !file.lines.is_empty() || file.path.is_some());
@@ -197,7 +200,7 @@ fn gap(before: &Line, after: &Line) -> Option<usize> {
         (Some(before), Some(after)) => (before, after),
         _ => (before.new?, after.new?),
     };
-    let count = after.checked_sub(before + 1)?;
+    let count = after.checked_sub(before.checked_add(1)?)?;
     (count > 0).then_some(count)
 }
 
@@ -265,7 +268,7 @@ mod tests {
         assert_eq!((file.added, file.removed), (2, 1));
         let added = file.lines.iter().find(|line| line.kind == Kind::Added).unwrap();
         assert_eq!(
-            (added.old, added.new, added.text.as_str()),
+            (added.old, added.new, added.text.as_ref()),
             (None, Some(14), "    Some(_) => return self.start(),")
         );
         assert_eq!(file.lines.last().unwrap().old, Some(41));
@@ -285,6 +288,13 @@ mod tests {
         let files = parse("-old\n+new\n same");
         assert_eq!(files[0].lines.len(), 3);
         assert_eq!(files[0].lines[0].old, None);
+    }
+
+    #[test]
+    fn the_largest_line_numbers_do_not_overflow() {
+        let files = parse(&format!("@@ -{max} +{max} @@\n a\n b\n-c\n+d\n", max = usize::MAX));
+        assert_eq!(files[0].lines.last().unwrap().new, Some(usize::MAX));
+        assert!(!folded(&files[0].lines, &[]).is_empty());
     }
 
     #[test]
@@ -308,7 +318,7 @@ mod tests {
     fn removed_and_added_lines_stand_side_by_side() {
         let parts = folded(&parse("@@ -1,3 +1,3 @@\n a\n-b\n-c\n+B\n d\n")[0].lines, &[]);
         let pairs = side_by_side(&parts);
-        let text = |line: &Option<Line>| line.as_ref().map(|line| line.text.clone());
+        let text = |line: &Option<Line>| line.as_ref().map(|line| line.text.to_string());
         let rows: Vec<_> = pairs
             .iter()
             .map(|pair| match pair {

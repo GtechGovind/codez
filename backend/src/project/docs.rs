@@ -5,14 +5,18 @@
 //! Nothing is sent to an AI: a scanned PDF without text stays out of the index.
 
 use std::{
+    collections::{HashMap, HashSet},
     fmt::Write as _,
     fs,
     io::{Cursor, Read},
     panic::{AssertUnwindSafe, catch_unwind},
-    path::Path,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc},
+    thread,
+    time::{Duration, Instant},
 };
 
-use calamine::Reader;
+use calamine::Reader as _;
 
 /// The files that are read as documents.
 const ENDINGS: &[&str] = &[".pdf", ".docx", ".pptx", ".xlsx", ".xlsm", ".xls", ".ods"];
@@ -44,6 +48,93 @@ pub fn text_of(full: &Path) -> Option<String> {
         sheets(full)
     }?;
     (!text.trim().is_empty()).then_some(text)
+}
+
+/// How long one refresh waits for the documents it reads, all together. The index is locked meanwhile, so
+/// a search waits too. What takes longer is read on in the background and taken in at a later refresh.
+pub const WAIT: Duration = Duration::from_secs(2);
+/// The same for the first build, which the agent does not wait for.
+pub const FIRST_WAIT: Duration = Duration::from_secs(30);
+/// Documents read in the background at the same time, at most.
+const MOST_READING: usize = 2;
+
+/// Reads documents on threads of their own, so that a large PDF cannot hold the index for minutes.
+#[derive(Default)]
+pub struct Reader(Mutex<Reading>);
+
+#[derive(Default)]
+struct Reading {
+    /// The documents being read now, by their full path.
+    running: HashSet<PathBuf>,
+    /// The ones read since, with the time and size their file had: the text, or `None` without one.
+    done: HashMap<PathBuf, (u64, u64, Option<String>)>,
+}
+
+/// What [`Reader::text`] found.
+#[derive(Debug, PartialEq)]
+pub enum Found {
+    Text(String),
+    /// Scanned, locked or damaged: it stays out of the index until it changes.
+    Nothing,
+    /// Still being read: ask again at the next refresh.
+    Later,
+}
+
+impl Reader {
+    /// The text of the document at `full`, whose file has the time `modified` and `size`. It is also kept in
+    /// `kept`, where the agent reads it. Waits until `until` at most.
+    pub fn text(
+        self: &Arc<Self>,
+        full: &Path,
+        kept: &Path,
+        modified: u64,
+        size: u64,
+        until: Instant,
+    ) -> Found {
+        {
+            let mut reading = self.lock();
+            if let Some((time, length, text)) = reading.done.remove(full)
+                && (time, length) == (modified, size)
+            {
+                return text.map_or(Found::Nothing, Found::Text);
+            }
+            if reading.running.contains(full) || reading.running.len() >= MOST_READING {
+                return Found::Later;
+            }
+            reading.running.insert(full.to_path_buf());
+        }
+        let (sent, ended) = mpsc::channel();
+        let (reader, full, kept) = (Arc::clone(self), full.to_path_buf(), kept.to_path_buf());
+        let read = full.clone();
+        thread::spawn(move || {
+            // The readers of these formats can panic on a damaged file. It is only left out then.
+            let text = catch_unwind(AssertUnwindSafe(|| text_of(&read))).ok().flatten();
+            // Without its text on disk, the agent could not read what search shows.
+            let text = text.filter(|text| {
+                kept.parent().is_some_and(|folder| fs::create_dir_all(folder).is_ok())
+                    && fs::write(&kept, text).is_ok()
+            });
+            if text.is_none() {
+                drop(fs::remove_file(&kept));
+            }
+            let mut reading = reader.lock();
+            reading.running.remove(&read);
+            reading.done.insert(read, (modified, size, text));
+            drop(reading);
+            let _ = sent.send(());
+        });
+        match ended.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            Ok(()) => match self.lock().done.remove(&full) {
+                Some((_, _, text)) => text.map_or(Found::Nothing, Found::Text),
+                None => Found::Later,
+            },
+            Err(_) => Found::Later,
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Reading> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 fn pdf(bytes: &[u8]) -> Option<String> {
@@ -219,6 +310,57 @@ mod tests {
     #[test]
     fn entities_are_decoded() {
         assert_eq!(unescape("a &lt;b&gt; &#233;&#x41; & c &bogus;"), "a <b> éA & c &bogus;");
+    }
+
+    /// A Word file with one paragraph.
+    fn docx(text: &str) -> Vec<u8> {
+        use std::io::Write;
+        let xml =
+            format!("<w:document><w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>");
+        let mut file = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        file.start_file("word/document.xml", zip::write::SimpleFileOptions::default()).unwrap();
+        file.write_all(xml.as_bytes()).unwrap();
+        file.finish().unwrap().into_inner()
+    }
+
+    /// Asks until the background reading has ended.
+    fn when_read(reader: &Arc<Reader>, full: &Path, kept: &Path, stamp: (u64, u64)) -> Found {
+        let started = Instant::now();
+        loop {
+            let found = reader.text(full, kept, stamp.0, stamp.1, Instant::now() + Duration::from_secs(5));
+            if found != Found::Later || started.elapsed() > Duration::from_secs(10) {
+                return found;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn a_document_read_too_long_is_taken_in_later() {
+        let folder = tempfile::tempdir().unwrap();
+        let (full, kept) = (folder.path().join("a.docx"), folder.path().join("docs/a.docx.md"));
+        fs::write(&full, docx("Zebra rules")).unwrap();
+        let reader = Arc::new(Reader::default());
+
+        // No time left to wait: the refresh goes on, and the text comes at a later one.
+        assert_eq!(reader.text(&full, &kept, 1, 2, Instant::now()), Found::Later);
+        assert_eq!(when_read(&reader, &full, &kept, (1, 2)), Found::Text("Zebra rules\n\n".into()));
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "Zebra rules\n\n");
+
+        // A text read from an older version of the file is not taken.
+        assert_eq!(reader.text(&full, &kept, 1, 2, Instant::now()), Found::Later);
+        fs::write(&full, docx("Lion rules")).unwrap();
+        assert_eq!(when_read(&reader, &full, &kept, (3, 4)), Found::Text("Lion rules\n\n".into()));
+    }
+
+    #[test]
+    fn a_damaged_document_has_nothing() {
+        let folder = tempfile::tempdir().unwrap();
+        let (full, kept) = (folder.path().join("a.pdf"), folder.path().join("docs/a.pdf.md"));
+        fs::write(&full, b"%PDF-1.4 not really").unwrap();
+        let reader = Arc::new(Reader::default());
+        assert_eq!(when_read(&reader, &full, &kept, (1, 2)), Found::Nothing);
+        assert!(!kept.exists());
     }
 
     #[test]

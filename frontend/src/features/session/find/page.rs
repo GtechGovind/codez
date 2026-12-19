@@ -186,7 +186,7 @@ fn search_in(chat: &Chat, found: &mut Found, cx: &App) -> Vec<Match> {
     for (index, row) in chat.rows.iter().enumerate() {
         let (Row::Entry(entry), Some(text)) = (row, chat.text(index)) else { continue };
         let rendered = text.read(cx).rendered_text();
-        all.extend(found.in_text(*entry, rendered.as_str()));
+        all.extend(found.in_text(*entry, rendered.as_str(), rendered.clone()));
     }
     all
 }

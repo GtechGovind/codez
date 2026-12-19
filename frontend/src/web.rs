@@ -53,8 +53,12 @@ pub fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(ip) => {
             let [first, second, ..] = ip.octets();
-            // 0.0.0.0/8 is this network, and 100.64.0.0/10 is shared by a provider's customers.
-            let is_reserved = first == 0 || (first == 100 && second & 0xC0 == 64);
+            // 0.0.0.0/8 is this network, 100.64.0.0/10 is shared by a provider's customers, 198.18.0.0/15
+            // is for tests of networks, and 240.0.0.0/4 is reserved.
+            let is_reserved = first == 0
+                || (first == 100 && second & 0xC0 == 64)
+                || (first == 198 && second & 0xFE == 18)
+                || first >= 240;
             !(ip.is_loopback()
                 || ip.is_private()
                 || ip.is_link_local()
@@ -63,7 +67,9 @@ pub fn is_public(ip: IpAddr) -> bool {
                 || ip.is_multicast()
                 || is_reserved)
         }
-        IpAddr::V6(ip) => match ip.to_ipv4_mapped() {
+        // An IPv4 address in an IPv6 one counts as itself: mapped (::ffff:a.b.c.d), the old compatible form
+        // (::a.b.c.d), and NAT64 (64:ff9b::a.b.c.d), which a gateway turns into the IPv4 address.
+        IpAddr::V6(ip) => match ip.to_ipv4().or_else(|| nat64(ip)) {
             Some(ip) => is_public(ip.into()),
             None => {
                 !(ip.is_loopback()
@@ -74,6 +80,13 @@ pub fn is_public(ip: IpAddr) -> bool {
             }
         },
     }
+}
+
+/// The IPv4 address that a NAT64 address of the well-known prefix stands for.
+fn nat64(ip: std::net::Ipv6Addr) -> Option<std::net::Ipv4Addr> {
+    let octets = ip.octets();
+    let is_nat64 = octets[..12] == [0x00, 0x64, 0xff, 0x9b, 0, 0, 0, 0, 0, 0, 0, 0];
+    is_nat64.then(|| std::net::Ipv4Addr::new(octets[12], octets[13], octets[14], octets[15]))
 }
 
 /// A web address whose host is not a local IP address. A name is checked when it is looked up.

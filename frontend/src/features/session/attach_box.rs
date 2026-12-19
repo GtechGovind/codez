@@ -30,6 +30,8 @@ const MENTION_ROWS: usize = 8;
 /// How many waiting messages show before their list scrolls. A little of the next one shows, so it is
 /// clear that there are more.
 const WAITING_ROWS: f32 = 3.5;
+/// More words than a waiting row shows.
+const WAITING_WORDS: usize = 80;
 
 impl Composer {
     // ---- Adding ----
@@ -438,15 +440,17 @@ impl Composer {
             return None;
         }
         let colors = colors(cx).clone();
-        let tiles = self.items.iter().enumerate().map(|(index, item)| {
-            // By id, because the items can change before the click.
+        let tiles = self.items.iter().map(|item| {
+            // By id, because the items can change before the click, and a tile keeps its state, such as an
+            // open large view, only under its own id.
             let id = item.id;
+            let key = id as usize;
             let remove = cx.listener(move |composer, _, _, cx| {
                 cx.stop_propagation();
                 composer.remove_item(id, cx);
             });
             let close = div()
-                .id(("remove", index))
+                .id(("remove", key))
                 .flex()
                 .items_center()
                 .justify_center()
@@ -461,8 +465,7 @@ impl Composer {
                 Some((picture, size)) => {
                     let close = close.absolute().top(px(3.0)).right(px(3.0)).bg(colors.card).shadow_sm();
                     let label = format!("Picture, {}", item.label);
-                    ZoomableTile::new(("tile", index), picture.clone(), *size, label, close)
-                        .into_any_element()
+                    ZoomableTile::new(("tile", key), picture.clone(), *size, label, close).into_any_element()
                 }
                 None => {
                     let failed = matches!(item.state, ItemState::Failed(_));
@@ -470,8 +473,7 @@ impl Composer {
                         ItemState::Loading => format!("{} · loading", item.label).into(),
                         _ => item.label.clone(),
                     };
-                    let mut chip =
-                        chip(("chip", index), item.kind, label, failed, cx).pr(px(4.0)).child(close);
+                    let mut chip = chip(("chip", key), item.kind, label, failed, cx).pr(px(4.0)).child(close);
                     chip = match &item.state {
                         ItemState::Failed(error) => chip.tooltip(ui::tooltip(error.clone())),
                         _ if item.kind == Kind::Paste => {
@@ -620,7 +622,9 @@ impl Composer {
                     cx.notify();
                 });
             });
-            let mut words = waiting.draft.text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // One line shows, so a long text is not joined whole on every frame.
+            let mut words =
+                waiting.draft.text.split_whitespace().take(WAITING_WORDS).collect::<Vec<_>>().join(" ");
             let added = waiting.draft.items.len();
             if added > 0 {
                 let things =

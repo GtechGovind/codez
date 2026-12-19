@@ -5,10 +5,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codez_app::{app::AppState, bridge::Bridge, features::session::SessionView, theme};
+use codez_app::{
+    app::{AppState, Route},
+    bridge::Bridge,
+    features::session::SessionView,
+    theme,
+};
 use codez_backend::{
     Backend,
-    domain::{AssistantMessage, Message, ToolCall},
+    domain::{AssistantMessage, Event, Message, ToolCall},
     keys::Keys,
     session::SessionStore,
 };
@@ -200,6 +205,58 @@ fn a_huge_session_costs_little_per_frame(cx: &mut TestAppContext) {
     let per_resize = started.elapsed() / 3;
     assert!(per_resize < Duration::from_millis(60), "a frame after a resize took {per_resize:?}");
     assert!(list.max_offset_for_scrollbar().y > px(100_000.0), "the rows outside the screen still count");
+
+    // Scrolling draws the rows that come near whole, and only those.
+    let started = Instant::now();
+    let frames = 30;
+    for _ in 0..frames {
+        list.scroll_by(px(-400.0));
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    }
+    let per_frame = started.elapsed() / frames;
+    eprintln!("a frame while scrolling took {per_frame:?}");
+    assert!(per_frame < Duration::from_millis(60), "a frame while scrolling took {per_frame:?}");
+}
+
+/// A retry while the user looks at another page replaces the reply. Coming back, the chat shows the new
+/// one, not the start of the old one with the end of the new one.
+#[gpui_kit::test]
+fn a_reply_that_was_replaced_meanwhile_is_shown_whole(cx: &mut TestAppContext) {
+    let home = tempdir().unwrap();
+    let id = save_huge_session(&home, 2);
+    let tokio = Runtime::new().unwrap();
+    let (view, app, cx) = open(&home, &id, &tokio, cx);
+    let apply = |events: Vec<Event>, cx: &mut VisualTestContext| {
+        app.update(cx, |app, cx| {
+            let session = app.session_mut().unwrap();
+            for event in events {
+                session.apply(event, Instant::now());
+            }
+            cx.notify();
+        });
+        cx.run_until_parked();
+    };
+    app.update(cx, |app, _| app.session_mut().unwrap().start(&"Go on".into(), Instant::now()));
+    apply(vec![Event::Text { text: "Old words".into() }], cx);
+
+    app.update(cx, |app, cx| app.show(Route::Usage, cx));
+    cx.run_until_parked();
+    let retry = Event::Retrying { reason: "HTTP 529 overloaded".into(), wait_s: 1 };
+    apply(vec![retry, Event::Text { text: "A new reply that is longer".into() }], cx);
+    app.update(cx, |app, cx| app.show(Route::Session, cx));
+    cx.run_until_parked();
+
+    let page = view.read_with(cx, |view, _| view.page.clone());
+    let shown = page.read_with(cx, |page, cx| {
+        let chat = page.chat().unwrap();
+        let entries = app.read(cx).session().unwrap().entries.len();
+        let row = chat.row_of(entries - 1).unwrap();
+        chat.text(row).map(|text| text.read(cx).rendered_text().as_str().to_owned())
+    });
+    let shown = shown.expect("the reply is on the screen, so it is parsed");
+    assert!(shown.contains("A new reply that is longer"), "{shown:?}");
+    assert!(!shown.contains("Old"), "{shown:?}");
 }
 
 fn is_close(a: Pixels, b: Pixels) -> bool {

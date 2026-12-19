@@ -32,7 +32,7 @@ const BLOCK_SCALE: f32 = 1.2;
 /// How many drawn formulas are kept, so that a reply that is still written does not draw them again
 /// with each word.
 const KEPT: usize = 512;
-/// By formula and whether the theme is dark. `None`: it cannot be drawn.
+/// By formula and whether it stands on its own line. `None`: it cannot be drawn.
 type DrawnCache = Mutex<HashMap<(String, bool), Option<Formula>>>;
 static DRAWN: LazyLock<DrawnCache> = LazyLock::new(Mutex::default);
 static FONT: LazyLock<Option<MathFont>> = LazyLock::new(|| MathFont::stix_two_math().ok());

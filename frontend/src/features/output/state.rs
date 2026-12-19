@@ -146,15 +146,25 @@ impl Log {
         if !is_other && same == self.cards.len() && same == session.commands().count() {
             return None;
         }
+        // The folder and the rows of the cards that stayed.
+        let kept = 1 + self.cards[..same].iter().map(|card| card.rows.len()).sum::<usize>();
         self.cards.truncate(same);
         for (place, command) in session.commands().enumerate().skip(same) {
             let source = self.source(place, command);
             self.cards.push(Card { rows: rows_of(place, command, &source), source });
         }
-        let folder = Row::Folder(short_path(&session.info.folder, LONGEST_PATH).into());
-        let rows = once(folder).chain(self.cards.iter().flat_map(|card| card.rows.iter().cloned())).collect();
-        let old = std::mem::replace(&mut self.rows, rows);
-        Some(change(&old, &self.rows))
+        if self.rows.len() < kept {
+            let folder = Row::Folder(short_path(&session.info.folder, LONGEST_PATH).into());
+            let rows = self.cards.iter().flat_map(|card| card.rows.iter().cloned());
+            let old = std::mem::replace(&mut self.rows, once(folder).chain(rows).collect());
+            return Some(change(&old, &self.rows));
+        }
+        // Only the rows after those that stayed are made and compared again, because a running command
+        // changes them on every frame and the others can hold much output.
+        let old = self.rows.split_off(kept);
+        self.rows.extend(self.cards[same..].iter().flat_map(|card| card.rows.iter().cloned()));
+        let Change { old: changed, count } = change(&old, &self.rows[kept..]);
+        Some(Change { old: changed.start + kept..changed.end + kept, count })
     }
 
     /// Folds these cards, or opens them again. [`Self::update`] changes the rows.
@@ -449,4 +459,79 @@ fn plain_path(path: &Path) -> PathBuf {
         }
     }
     plain
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::PathBuf;
+
+    use codez_backend::domain::{AssistantMessage, Message, SessionDetails, SessionInfo, ToolCall, Usage};
+
+    use super::*;
+
+    /// A session of commands, each with some lines of output.
+    fn session_of(commands: usize) -> SessionState {
+        let mut messages = vec![Message::user("Look around")];
+        for place in 0..commands {
+            let call_id = format!("c{place}");
+            let input = serde_json::json!({ "command": format!("ls {place}") });
+            let call = ToolCall { id: call_id.clone(), tool: "bash".into(), input, signatures: Vec::new() };
+            messages.push(Message::Assistant(AssistantMessage {
+                tool_calls: vec![call],
+                ..AssistantMessage::default()
+            }));
+            messages.push(Message::Output { call_id, text: format!("line {place}\n").repeat(3) });
+        }
+        let info = SessionInfo {
+            id: "1".into(),
+            folder: "/code".into(),
+            title: "Look".into(),
+            model: None,
+            last_task: None,
+            is_pinned: false,
+            is_archived: false,
+            parent: None,
+            created_at: 0,
+            updated_at: 0,
+            usage: Usage::default(),
+        };
+        SessionState::new(SessionDetails { info, messages }, PathBuf::new())
+    }
+
+    /// What a log that sees the session for the first time shows.
+    fn fresh_rows(session: &SessionState) -> Vec<Row> {
+        let mut log = Log::default();
+        log.update(session);
+        log.rows
+    }
+
+    #[test]
+    fn a_change_of_one_card_makes_the_same_rows_as_a_new_log() {
+        let mut session = session_of(4);
+        let mut log = Log::default();
+        log.update(&session);
+        assert_eq!(log.rows, fresh_rows(&session));
+
+        // The last card gets more output.
+        session.command_mut(3).unwrap().output.push_str("one more line\n");
+        let before = log.rows.clone();
+        let change = log.update(&session).expect("the card changed");
+        assert_eq!(log.rows, fresh_rows(&session));
+        let mut spliced = before;
+        spliced
+            .splice(change.old.clone(), log.rows[change.old.start..change.old.start + change.count].to_vec());
+        assert_eq!(spliced, log.rows, "the change says which rows are others");
+        assert!(change.old.start > 1 + 3 * 2, "the rows of the cards before it stay: {change:?}");
+
+        // A card in the middle folds.
+        log.fold(1..2, true);
+        let before = log.rows.clone();
+        let change = log.update(&session).expect("the card folded");
+        let mut spliced = before;
+        spliced
+            .splice(change.old.clone(), log.rows[change.old.start..change.old.start + change.count].to_vec());
+        assert_eq!(spliced, log.rows);
+        assert!(log.is_folded(1));
+        assert_eq!(log.update(&session).map(|change| change.old), None, "nothing new");
+    }
 }

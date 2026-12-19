@@ -308,6 +308,19 @@ impl AppState {
             return session.status();
         }
         let info = self.sessions.iter().find(|session| session.id == id);
+        Self::listed_status(info)
+    }
+
+    /// As [`Self::status`], for a session at hand: the list does not look for it, so that a row of the
+    /// sidebar does not go through all the others.
+    pub fn status_of(&self, info: &SessionInfo) -> Status {
+        match self.open.get(&info.id) {
+            Some(session) => session.status(),
+            None => Self::listed_status(Some(info)),
+        }
+    }
+
+    fn listed_status(info: Option<&SessionInfo>) -> Status {
         match info.and_then(|info| info.last_task.as_ref()) {
             Some(TaskEnd::Done { .. }) => Status::Done,
             Some(TaskEnd::Failed { .. }) => Status::Failed,
@@ -791,11 +804,24 @@ impl AppState {
                         return app.refresh_sessions(cx);
                     }
                     app.sessions = sessions;
+                    app.keep_working_infos();
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    /// A task that runs changes its session faster than the list on disk does, such as a subchat that is
+    /// not saved yet, or a new title: what the open session shows is newer than a read of the list.
+    fn keep_working_infos(&mut self) {
+        let working = self.open.values().filter(|session| session.is_working());
+        for info in working.map(|session| &session.info) {
+            match self.sessions.iter_mut().find(|listed| listed.id == info.id) {
+                Some(listed) => *listed = info.clone(),
+                None => self.sessions.insert(0, info.clone()),
+            }
+        }
     }
 
     /// Stops the running task and its background processes. Without a task it does nothing, so a stray Esc

@@ -103,7 +103,8 @@ pub struct DiagramState {
     /// Room for the diagram in the large view, from the last time it was drawn.
     room: (f32, f32),
     focus: FocusHandle,
-    /// Sharper pictures for a large zoom, by theme and sharpness. `None` while one is drawn.
+    /// Sharper pictures for a large zoom, by theme and sharpness. `None` while one is drawn. Only the last
+    /// one that was drawn is kept: each can take hundreds of megabytes.
     sharp: HashMap<(bool, u32), Option<Arc<RenderImage>>>,
     /// The chat shows the source instead of the drawing.
     shows_code: bool,
@@ -512,6 +513,7 @@ fn draw_sharper(state: &Entity<DiagramState>, svg: Vec<u8>, key: (bool, u32), cx
                 .spawn(async move { renderer.render_single_frame(&svg, key.1 as f32).ok() });
             let Some(image) = drawing.await else { return };
             let _ = state.update(cx, |state, cx| {
+                state.sharp.retain(|_, image| image.is_none());
                 state.sharp.insert(key, Some(image));
                 cx.notify();
             });
@@ -685,6 +687,10 @@ fn on_key(state: &Entity<DiagramState>, event: &KeyDownEvent, natural: Natural, 
 fn close_large(state: &Entity<DiagramState>, cx: &mut App) {
     state.update(cx, |state, cx| {
         state.window = None;
+        // The chat needs no sharper picture while it fits.
+        if state.chat.zoom.is_none() {
+            state.sharp.clear();
+        }
         cx.notify();
     });
 }
