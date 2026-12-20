@@ -198,7 +198,7 @@ pub fn answer_open_calls(session: &mut Session, note: &str) {
 async fn prompt(session: &Session, tools: &Tools) -> String {
     // How to lead subchats is in the description of the `agent` tool, which only a parent has.
     let team = match &session.info.parent {
-        Some(_) => format!("{SUBCHAT_NOTE}\n\n"),
+        Some(_) => format!("{}\n\n", SUBCHAT_NOTE.trim_end()),
         None => String::new(),
     };
     let home = home_of(session);

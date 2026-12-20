@@ -19,6 +19,8 @@ pub struct Settings {
     pub command_timeout_s: u64,
     /// How many bytes of a command's output the AI sees.
     pub output_limit: usize,
+    /// The agent shows a plan and waits for the user's OK before it changes files.
+    pub plan_first: bool,
 }
 
 impl Default for Settings {
@@ -29,6 +31,7 @@ impl Default for Settings {
             bash_path: None,
             command_timeout_s: 120,
             output_limit: 16_000,
+            plan_first: true,
         }
     }
 }
@@ -62,6 +65,7 @@ impl Settings {
                 0 => default.output_limit,
                 bytes => bytes,
             },
+            plan_first: self.plan_first,
         }
     }
 }
@@ -86,6 +90,7 @@ mod tests {
             bash_path: None,
             command_timeout_s: 0,
             output_limit: 0,
+            plan_first: true,
         };
         assert_eq!(wrong.or_defaults(), Settings::default());
         let good =

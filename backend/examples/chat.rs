@@ -91,6 +91,11 @@ async fn show(backend: &Backend, session_id: &str, mut events: UnboundedReceiver
             Some(Event::Failed { message }) => println!("\n[failed] {message}"),
             Some(Event::SubchatStarted { details, .. }) => println!("\n[subchat {}]", details.info.title),
             Some(Event::Subchat { .. }) => {}
+            Some(Event::PlanUpdated { plan }) => println!("\n[plan v{}]", plan.version),
+            Some(Event::QuestionAsked { question }) => {
+                println!("\n[question] {}", question.question.question)
+            }
+            Some(Event::QuestionAnswered { answer, .. }) => println!("\n[answer] {answer}"),
         }
         stdout().flush()?;
     }

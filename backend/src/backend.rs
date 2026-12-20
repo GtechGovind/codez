@@ -21,8 +21,8 @@ use crate::{
     agent::{FAILED, answer_open_calls, run_task},
     attachments::{self, MAX_PICTURES, Opened, attach},
     domain::{
-        Attachment, BackgroundProcess, Event, Message, Picture, Prompt, SearchHit, SessionDetails,
-        SessionInfo, Settings, TaskEnd, Usage,
+        Attachment, BackgroundProcess, Event, Message, OpenQuestion, Picture, Plan, Prompt, SearchHit,
+        SessionDetails, SessionInfo, Settings, TaskEnd, Usage,
     },
     files::{read_json, write_json},
     keys::Keys,
@@ -265,6 +265,35 @@ impl Backend {
             }
         });
         Ok(receiver)
+    }
+
+    // ---- The plan and the questions (pipeline phase 1) ----
+
+    /// The plan of the session, if its agent made one.
+    pub fn plan(&self, session_id: &str) -> Result<Option<Plan>> {
+        let _ = session_id;
+        Ok(None)
+    }
+
+    /// The user approves `version` of the session's plan: files may change now. True if a task waited for this
+    /// answer and goes on; false if none waits, and the app then sends "Approved plan vN." as a message.
+    pub fn approve_plan(&self, session_id: &str, version: u32) -> Result<bool> {
+        let _ = (session_id, version);
+        Ok(false)
+    }
+
+    /// Answers the question `question_id` (the id of its `ask` call) of the session or one of its subchats. True
+    /// if an agent waited for it and goes on; false if none waits, and the app then sends the answer as a
+    /// message.
+    pub fn answer_question(&self, session_id: &str, question_id: &str, answer: &str) -> Result<bool> {
+        let _ = (session_id, question_id, answer);
+        Ok(false)
+    }
+
+    /// The questions that wait, of the session and of its subchats, oldest first.
+    pub fn open_questions(&self, session_id: &str) -> Vec<OpenQuestion> {
+        let _ = session_id;
+        Vec::new()
     }
 
     /// Adds a message to the running task of the session. The AI reads it at its next step, and

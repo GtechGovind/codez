@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::{SessionDetails, ToolCall, Usage};
+use super::{OpenQuestion, Plan, SessionDetails, ToolCall, Usage};
 
 /// What the app can show while a task runs. The last event of a task is always `Done`, `Stopped` or
 /// `Failed`.
@@ -55,6 +55,19 @@ pub enum Event {
     SubchatStarted {
         details: Box<SessionDetails>,
         text: String,
+    },
+    /// The plan of the session changed: submitted, approved, a task moved, a decision recorded.
+    PlanUpdated {
+        plan: Box<Plan>,
+    },
+    /// An agent asks and waits. A subchat's question comes inside [`Event::Subchat`].
+    QuestionAsked {
+        question: Box<OpenQuestion>,
+    },
+    /// The question got its answer: from the user, the lead, or its suggested answer after the timeout.
+    QuestionAnswered {
+        id: String,
+        answer: String,
     },
     /// An event of a subchat's task. These can still come after the parent's last event.
     Subchat {

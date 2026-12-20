@@ -4,6 +4,7 @@
 
 mod event;
 mod message;
+mod plan;
 mod process;
 mod prompt;
 mod session;
@@ -12,6 +13,9 @@ mod usage;
 
 pub use event::Event;
 pub use message::{AssistantMessage, Attached, Message, ToolCall, without_notes};
+pub use plan::{
+    Check, Choice, Decision, OpenQuestion, Plan, PlanInput, PlanTask, Question, Size, Source, TaskStatus,
+};
 pub use process::{BackgroundProcess, ProcessState};
 pub use prompt::{Attachment, Picture, Prompt};
 pub use session::{SearchHit, SessionDetails, SessionInfo, TaskEnd, title_of};

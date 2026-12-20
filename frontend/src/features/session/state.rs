@@ -11,7 +11,7 @@ use std::{
 };
 
 use codez_backend::domain::{
-    Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+    Event, Message, OpenQuestion, Plan, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
 };
 
 /// After this time without new text, the chat says that we wait.
@@ -39,6 +39,11 @@ pub struct SessionState {
     read_early: Vec<u64>,
     /// Where the pictures of the user's messages are stored.
     pub attachments: PathBuf,
+    /// The plan of the session, if its agent made one. Kept up to date by [`Event::PlanUpdated`]; the app
+    /// also sets it after the user approves, because no task may run then.
+    pub plan: Option<Plan>,
+    /// Questions that wait for an answer, of this session and its subchats, oldest first.
+    pub questions: Vec<OpenQuestion>,
     /// Changes with every change of `entries` or `task`. See [`Self::revision`].
     revision: u64,
 }
@@ -204,6 +209,8 @@ impl SessionState {
             waiting: Vec::new(),
             read_early: Vec::new(),
             attachments,
+            plan: None,
+            questions: Vec::new(),
             revision: next_revision(),
         }
     }
@@ -292,6 +299,26 @@ impl SessionState {
         }
     }
 
+    /// Keeps the plan and the open questions, also those of subchats. True if the event is only that.
+    fn take_pipeline_event(&mut self, event: &Event) -> bool {
+        match event {
+            Event::PlanUpdated { plan } => self.plan = Some((**plan).clone()),
+            Event::QuestionAsked { question } => {
+                self.questions.retain(|open| open.id != question.id);
+                self.questions.push((**question).clone());
+            }
+            Event::QuestionAnswered { id, .. } => self.questions.retain(|open| open.id != *id),
+            Event::Subchat { event, .. } => match &**event {
+                Event::QuestionAsked { .. } | Event::QuestionAnswered { .. } => {
+                    return self.take_pipeline_event(event);
+                }
+                _ => return false,
+            },
+            _ => return false,
+        }
+        true
+    }
+
     /// A message the AI has read now: it goes into the chat, and the reply after it is a new one.
     fn read(&mut self, draft: &Draft) {
         self.push_message(draft);
@@ -302,6 +329,9 @@ impl SessionState {
 
     pub fn apply(&mut self, event: Event, now: Instant) {
         self.changed();
+        if self.take_pipeline_event(&event) {
+            return;
+        }
         let Some(task) = &mut self.task else { return };
         if !matches!(event, Event::Retrying { .. }) {
             task.retry = None;
@@ -365,6 +395,8 @@ impl SessionState {
             Event::Failed { message } => self.end(Ending::Failed { message }),
             // The app gives these to the subchat itself.
             Event::SubchatStarted { .. } | Event::Subchat { .. } => {}
+            // Taken by `take_pipeline_event`.
+            Event::PlanUpdated { .. } | Event::QuestionAsked { .. } | Event::QuestionAnswered { .. } => {}
         }
     }
 
