@@ -12,11 +12,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     catalog,
-    domain::{Event, Message, ToolCall},
+    domain::{Event, Message, Question, ToolCall},
     files::write,
     llm::{AiClient, ErrorKind, without_effort},
     project::map::map,
-    session::Session,
+    session::{PLAN, Session},
     tools::{
         Tools,
         bash::{Control, bash_path},
@@ -36,12 +36,16 @@ pub const FAILED: &str = "[codez] This command did not finish, because Codez hit
 const CUT_OFF: &str = "[codez] Your reply was cut off by the length limit while you wrote this call, so it \
     did not run. Write it again shorter, for example a long file in several smaller steps.";
 
+/// The output of a second question in one reply: the user's next message can only answer one.
+const ONE_QUESTION: &str =
+    "The tool could not run: one question at a time. Ask this one after the answer.\n[exit 1, 0.0s]";
+
 /// Messages that the user sent while the task runs, with their ids. Each call takes them away.
 pub type Waiting<'a> = dyn Fn() -> Vec<(u64, Message)> + Send + Sync + 'a;
 
-/// Works on the user's last message until the AI replies without a tool call. Returns that final answer, or
-/// `None` if the task was stopped. Messages from `waiting` are added at each step, so the AI reads them
-/// before it goes on; one that came with the final answer makes the task go on.
+/// Works on the user's last message until the AI replies without a tool call, or asks the user. Returns that
+/// final answer or question, or `None` if the task was stopped. Messages from `waiting` are added at each
+/// step, so the AI reads them before it goes on; one that came with the final answer makes the task go on.
 ///
 /// The caller adds the user's message first, and saves the session after it, whatever the result is.
 pub async fn run_task(
@@ -103,6 +107,14 @@ pub async fn run_task(
         if stop.is_cancelled() {
             return Ok(None);
         }
+
+        // 5. A question for the user: their answer goes on from here. A message that already waits may be it.
+        if let Some(question) = Question::open_in(session.transcript.messages()) {
+            held = waiting();
+            if held.is_empty() {
+                return Ok(Some(question.question));
+            }
+        }
     }
 }
 
@@ -149,7 +161,11 @@ async fn run_tools(
         on_event(Event::ToolStarted { call: call.clone() });
         let on_output = |text| on_event(Event::ToolOutput { call_id: call.id.clone(), text });
         let control = Control { on_output: &on_output, stop };
-        let output = tools.run(call, &files[index], &control).await;
+        let asks = |call: &ToolCall| call.tool == Question::TOOL && Question::of(call).is_ok();
+        let output = match asks(call) && calls[..index].iter().any(asks) {
+            true => ONE_QUESTION.to_owned(),
+            false => tools.run(call, &files[index], &control).await,
+        };
         on_event(Event::ToolFinished { call_id: call.id.clone(), output: output.clone() });
         (output, true)
     };
@@ -160,7 +176,7 @@ async fn run_tools(
         let group = first..first + readers.max(1);
         let outputs: Vec<_> = stream::iter(group.clone()).map(run).buffered(AT_ONCE).collect().await;
         for (call, (text, ran)) in calls[group.clone()].iter().zip(outputs) {
-            session.info.usage.commands += u64::from(ran);
+            session.info.usage.commands += u64::from(ran && call.tool != Question::TOOL);
             session.transcript.push(Message::Output { call_id: call.id.clone(), text });
         }
         first = group.end;
@@ -201,6 +217,11 @@ async fn prompt(session: &Session, tools: &Tools) -> String {
         None => String::new(),
     };
     let home = home_of(session);
+    // A subchat works by the plan of its parent.
+    let plan = match &session.info.parent {
+        Some(parent) => home.join("sessions").join(parent).join(PLAN),
+        None => session.plan_file(),
+    };
     // Without the files, the list still shows, and reading a skill fails with a clear error.
     drop(catalog::install(&home));
     let catalog = catalog::list(&home, &session.info.folder);
@@ -210,6 +231,7 @@ async fn prompt(session: &Session, tools: &Tools) -> String {
         .replace("{team}", &team)
         .replace("{folder}", &bash_path(&session.info.folder))
         .replace("{transcript}", &bash_path(session.transcript.file()))
+        .replace("{plan}", &bash_path(&plan))
         .replace("{catalog}", &catalog)
         .replace("{project}", &project_map(session, tools).await)
 }
@@ -259,7 +281,7 @@ mod tests {
         // About 4 letters a token. What only some tasks need goes into a skill of the catalog instead.
         let tokens = PROMPT.len() / 4;
         assert!(tokens < 800, "the system prompt has about {tokens} tokens: move a part into a skill");
-        for part in ["{folder}", "{team}#", "{catalog}", "{project}", "{transcript}"] {
+        for part in ["{folder}", "{team}#", "{catalog}", "{project}", "{transcript}", "{plan}"] {
             assert!(PROMPT.contains(part), "{part} is missing");
         }
     }

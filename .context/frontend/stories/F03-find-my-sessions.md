@@ -12,14 +12,14 @@
 
 - **AC1** The sidebar lists folders, each with a coloured letter and its sessions, pinned first, then newest
   first. Archived sessions are in an "Archived" fold at the end, which is only there if there are any.
-- **AC2** Each session shows a dot: working (orange, breathing), just done (green), error (red), else grey.
+- **AC2** Each session shows a dot: working (orange, breathing), waiting for an answer (blue, with the word "Question"), just done (green), error (red), else grey.
 - **AC3** Clicking a session opens it. Ctrl Up and Ctrl Down move between sessions, in the order of
   the sidebar.
 - **AC4** New session (Ctrl N, or the pen icon) starts a session in the current folder. The + on a folder starts
   one there.
 - **AC5** At the bottom are the settings, and today's tokens with a small bar for each of the last 7 days.
 - **AC6** A click on a folder folds it, and this is remembered while Codez runs. The open session stays in
-  sight. If Codez works in a hidden one, the folder has an orange dot.
+  sight. If Codez works in a hidden one, the folder has an orange dot, and a blue one if one asks.
 - **AC7** At most 6 folders and 5 sessions of each are shown. "Show all" and "more folders" bring the rest.
 - **AC8** A thin line ties the sessions to their folder. The open session is a ring on the line in the colour of
   the folder, with a bold title and no box. The way to it on the line has that colour too. What the session does

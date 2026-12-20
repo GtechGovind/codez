@@ -22,3 +22,4 @@ The Rust library in `backend/`. The words it uses are in [../domain.md](../domai
 | 13 | [Send while it works](stories/13-send-while-it-works.md) | Done, manual TCs left |
 | 14 | [Keep the prompt small with skills](stories/14-keep-the-prompt-small.md) | Done, manual TCs left |
 | 15 | [Keep the history small](stories/15-keep-the-history-small.md) | Not started; only a long subchat answer is cut (`tools/team.rs`) |
+| 16 | [Work by a plan, and ask only what matters](stories/16-work-by-a-plan.md) | Done, manual TC left |

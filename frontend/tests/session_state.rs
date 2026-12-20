@@ -13,7 +13,7 @@ use codez_app::{
     },
 };
 use codez_backend::domain::{
-    AssistantMessage, Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage,
+    AssistantMessage, Event, Message, Question, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage,
 };
 use serde_json::json;
 
@@ -187,6 +187,32 @@ fn a_busy_model_is_named() {
         assert_eq!(Failure::of(message), Failure::Busy);
     }
     assert_eq!(words::failure_title(Failure::Busy, None), "This model is busy right now");
+}
+
+#[test]
+fn a_silent_model_is_named_until_it_answers() {
+    let now = Instant::now();
+    let mut session = started(now);
+    let silent = Event::Silent { seconds: 30, limit_s: 120 };
+    apply(&mut session, [silent.clone()], now + Duration::from_secs(40));
+    let silence = session.task.as_ref().unwrap().silence.unwrap();
+    assert_eq!(silence.since, now + Duration::from_secs(10), "it counts from the last sign");
+    let line = words::silent_line(45.0, silence.limit_s);
+    assert_eq!(line, "No answer from the model yet · 0:45 · Asking again at 2:00");
+
+    for sign in [Event::Answering, text("Hi."), Event::Retrying { reason: "busy".into(), wait_s: 1 }] {
+        apply(&mut session, [silent.clone(), sign], now + Duration::from_secs(50));
+        assert_eq!(session.task.as_ref().unwrap().silence, None);
+    }
+    assert_eq!(Failure::of("no answer from the model"), Failure::Busy);
+}
+
+#[test]
+fn the_free_requests_of_a_day_are_named() {
+    let message = r#"HTTP 429 Too Many Requests: {"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits"}}"#;
+    assert_eq!(Failure::of(message), Failure::DayLimit);
+    let title = words::failure_title(Failure::DayLimit, Some("OpenRouter"));
+    assert_eq!(title, "OpenRouter allows no more free requests today");
 }
 
 #[test]
@@ -403,6 +429,76 @@ fn a_quiet_reply_shows_that_we_wait() {
     assert_eq!(session.rows(), [Row::Entry(0), Row::Entry(1), Row::Thinking], "the turn is over");
 }
 
+fn ask(id: &str) -> ToolCall {
+    let choices = json!([{ "answer": "Rupee" }, { "answer": "Dollar" }]);
+    let input = json!({ "question": "Which currency?", "choices": choices, "why": "It sells in India." });
+    ToolCall { id: id.into(), tool: Question::TOOL.into(), input, signatures: Vec::new() }
+}
+
+#[test]
+fn a_question_waits_for_the_answer() {
+    let now = Instant::now();
+    let mut session = started(now);
+    let shown = format!("{}\n[exit 0, 0.0s]", Question::SHOWN);
+    let asked =
+        [Event::ToolStarted { call: ask("a") }, Event::ToolFinished { call_id: "a".into(), output: shown }];
+    apply(&mut session, asked, now);
+    assert!(session.open_question().is_none(), "the task has not ended yet");
+    apply(&mut session, [Event::Done { text: "Which currency?".into() }], now);
+    assert_eq!(session.status(), Status::Asks);
+    assert_eq!(session.open_question().unwrap().1.question, "Which currency?");
+    assert!(session.follow_ups().is_empty(), "the choices are what comes next");
+
+    session.start(&"Rupee".into(), now);
+    assert!(session.open_question().is_none());
+    assert!(matches!(session.entries[1], Entry::Question(_)), "it stays in the chat");
+}
+
+#[test]
+fn a_question_can_be_answered_after_a_later_command_and_a_stop() {
+    let now = Instant::now();
+    for (end, status) in
+        [(Event::Done { text: "Which currency?".into() }, Status::Asks), (Event::Stopped, Status::Idle)]
+    {
+        let mut session = started(now);
+        let asked = [
+            Event::ToolStarted { call: ask("a") },
+            Event::ToolFinished { call_id: "a".into(), output: Question::SHOWN.into() },
+            Event::ToolStarted { call: ToolCall { tool: "bash".into(), ..ask("b") } },
+            Event::ToolFinished { call_id: "b".into(), output: "[exit 0, 0.0s]".into() },
+            end,
+        ];
+        apply(&mut session, asked, now);
+        assert_eq!(session.open_question().unwrap().0, 1);
+        assert_eq!(session.status(), status);
+        assert!(session.follow_ups().is_empty());
+    }
+}
+
+#[test]
+fn a_question_that_was_not_shown_is_a_step() {
+    let now = Instant::now();
+    let mut session = started(now);
+    let output = "The tool could not run: give 2 to 4 choices\n[exit 1, 0.0s]".to_owned();
+    let asked = [Event::ToolStarted { call: ask("a") }, Event::ToolFinished { call_id: "a".into(), output }];
+    apply(&mut session, asked, now);
+    assert!(matches!(session.entries[1], Entry::Command(_)));
+}
+
+#[test]
+fn a_reopened_session_still_asks() {
+    let reply = AssistantMessage { tool_calls: vec![ask("a")], ..AssistantMessage::default() };
+    let messages = vec![
+        Message::user("Add prices"),
+        Message::Assistant(reply),
+        Message::Output { call_id: "a".into(), text: Question::SHOWN.into() },
+    ];
+    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, reported_cost_usd: None, asks: true };
+    let session = reopened(messages, done);
+    assert_eq!(session.status(), Status::Asks);
+    assert!(session.follow_ups().is_empty());
+}
+
 fn reopened(messages: Vec<Message>, last_task: TaskEnd) -> SessionState {
     let mut info = opened(Vec::new()).info;
     info.last_task = Some(last_task);
@@ -416,7 +512,7 @@ fn a_reopened_session_shows_how_it_ended() {
         text: "It works now. ".repeat(20),
         ..AssistantMessage::default()
     });
-    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, reported_cost_usd: None };
+    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, reported_cost_usd: None, asks: false };
 
     let session = reopened(vec![user.clone(), reply.clone()], done.clone());
     assert_eq!(session.status(), Status::Done);

@@ -10,7 +10,10 @@ company.
   models are named `custom.<name>::<model>`.
 - **AC3** The reply appears while it is being written.
 - **AC4** Commands the AI asks for are understood, whichever provider it is.
-- **AC5** Short problems (network, rate limit, server error) are retried. A wrong key is not.
+- **AC5** Short problems (network, rate limit, server error) are retried. A wrong key is not, and neither is a
+  provider that gives no more requests today.
+- **AC13** If the AI gives no sign for 30 seconds, I hear it. After 2 minutes for a free model, or 10 for others, the
+  request is sent again. Others get more time, because they can think silently and a second request costs money.
 - **AC12** If my credit is too small for the longest reply, Codez asks for one that fits. If nothing useful fits, it
   says that the credit is too small.
 - **AC6** I see tokens. I see a cost only if the provider reports it with its reply, never an estimate.
@@ -31,6 +34,8 @@ company.
 | 4 | 5 | Server answers 529, then works | One retry, then the reply | `retries_when_the_server_is_busy` |
 | 14 | 12 | Server says what the credit pays for | The next request asks for a little less; with almost no credit, an error | `asks_for_a_reply_that_the_credit_pays_for`, `a_credit_that_is_too_small_is_an_error` |
 | 5 | 5 | Server answers 401 | Error at once, one request only | `does_not_retry_a_wrong_key` |
+| 15 | 5 | No more requests today | Error at once, one request only | `does_not_retry_when_the_requests_of_the_day_are_used_up` |
+| 16 | 13 | The AI stays silent, or is only slow | Asked again, or the slow answer is used | `asks_again_when_the_ai_stays_silent`, `a_slow_answer_is_used` |
 | 6 | 6 | A reply with and without a reported cost | That cost, or none | see `tests/llm.rs` |
 | 13 | 2, 10, 11 | Lists, custom providers and balances | Right models, names and amounts | see `tests/backend.rs`, `src/llm/models.rs` |
 | 7 | all | `cargo run --example chat` with a real key | A real answer | manual |

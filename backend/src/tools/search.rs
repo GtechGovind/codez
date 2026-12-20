@@ -15,12 +15,13 @@ const MAX_QUERIES: usize = 5;
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "search",
-        description: "Search the index of this project's files, and of its documents: PDF, Word, PowerPoint and \
-            spreadsheets are read as text, and files of library folders are named @folder/…. Give 1 to 5 short \
-            queries, one for each part of what you look for: names, words or paths. Returns path:START-END refs \
-            grouped by folder, best first, with a quote of the matching line for documents, and related code \
-            (imports, callers, documents that name the file) when there are few hits. Then read only the lines \
-            you need with bash.",
+        description: "Find the place in this project without reading it all. Searches the index of its files, and of \
+            its documents: PDF, Word, PowerPoint and spreadsheets are read as text, and files of library \
+            folders are named @folder/…. Give 1 to 5 short queries, one for each part of what you look for: \
+            names, words or paths. Returns path:START-END refs grouped by folder, best first, with a quote \
+            of the matching line for documents, and related code (imports, callers, documents that name the \
+            file) when there are few hits. Begin here when you look for something, then read the lines it \
+            points to with bash: that costs far less than whole files.",
         input: json!({
             "type": "object",
             "properties": {

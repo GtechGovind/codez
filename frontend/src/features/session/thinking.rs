@@ -57,6 +57,10 @@ pub fn thinking_row(task: &RunningTask, now: Instant, cx: &App) -> Div {
         let reason = div().min_w_0().truncate().child(reason);
         return row.child(reason).child(div().flex_none().child(retry_text(retry.at, now)));
     }
+    if let Some(silence) = &task.silence {
+        let seconds = now.saturating_duration_since(silence.since).as_secs_f64();
+        return row.child(star(cx)).child(words::silent_line(seconds, silence.limit_s));
+    }
     // It counts from the start of the task, because the AI also thinks between two commands.
     let text = match task.command_characters {
         0 if cx.reduce_motion() => WORDS[0].to_owned(),

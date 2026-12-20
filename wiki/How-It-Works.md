@@ -74,7 +74,8 @@ Every step and branch, with the function that does it, is drawn in [Task flow](T
 
 `bash` can already read, write, search, build and test, with every program you have installed. Next to it there
 are only `search` (the project index), `remember` (notes for later sessions), `process` (servers in the background)
-and `agent` (subchats). Few tools mean a short prompt: 2,102 tokens before your message. The rest of the window is
+`agent` (subchats) and `ask` (a question with choices, which ends the task until you answer). Few tools mean a
+short prompt: about 2,600 tokens before your message. The rest of the window is
 for your code.
 
 ## Skills

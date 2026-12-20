@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use super::Question;
+
 /// One entry of the transcript. This is also its format in `transcript.json`, which the AI edits, so
 /// it stays small and readable.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +107,7 @@ impl ToolCall {
                 let queries: Vec<&str> = queries.filter_map(Value::as_str).collect();
                 format!("search: {}", queries.join(" | "))
             }
+            Question::TOOL => format!("ask: {}", text("question")),
             "remember" => format!("remember: {}", text("folder")),
             "process" => {
                 let id = self.input.get("id").and_then(Value::as_u64);

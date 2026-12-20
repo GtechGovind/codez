@@ -146,6 +146,7 @@ flowchart TD
   DIS -->|search| SE["search.rs → project index:<br/>BM25, graph expansion, merge"]
   DIS -->|remember| RM["remember.rs → notes of a folder"]
   DIS -->|process| PR["background.rs: read or stop a process"]
+  DIS -->|ask| ASK["ask.rs: checks the choices;<br/>the task ends and waits for the answer"]
   DIS -->|agent| AG["team.rs: start, wait, message, list, stop;<br/>each subchat runs Backend::start;<br/>Event::SubchatStarted and Subchat"]
   DIS -->|unknown| UN["error text"]
   BA --> ERR{"result"}

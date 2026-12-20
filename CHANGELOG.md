@@ -7,6 +7,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Added
 
+- Questions of the agent show as a card with choices. The recommended one is first and says why it fits, and the user
+  can always write an own answer. The chat is marked "Question" in the sidebar until it is answered.
+- Codez says when a model gives no answer for 30 seconds, and asks a free model again after 2 minutes of silence
+  instead of waiting without end.
+- A large task is done by a plan: Codez writes it, asks once, then works to the end. Subchats get the same plan.
 - Codez loads the models of every provider by itself, such as the 300 and more of OpenRouter. Refresh in the settings
   loads them again, and Models chooses which ones show.
 - Custom providers: add any server that speaks OpenAI's chat format with its address, key and models endpoint, then
@@ -16,6 +21,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The README is shorter and to the point, and the website and the README have a 90-second video on setting Codez up
+  for free.
+- The system prompt and the skills are rewritten: each says what it is for and why, and none contradicts another.
+  Codez searches the project before it reads, and looks in the plan and the project before it asks. It always asks
+  before a critical addition or feature change.
 - The first start offers every provider, also OpenRouter, Groq, xAI, DeepSeek and your own server. The model and the
   folder can be skipped.
 - The model picker has the providers on the left and their models on the right. The search goes through all of them.
@@ -37,6 +47,11 @@ and versions follow [Semantic Versioning](https://semver.org).
 - A very tall or wide picture in a message no longer covers the chat, and photos of a phone are the right way up.
 - An error of a company behind OpenRouter shows its own words instead of "Provider returned error", and a busy model is
   called busy.
+- When the free requests of the day are used up, Codez says so at once instead of calling the model busy and trying
+  again.
+- An open command in the terminal is one box with its row, shows the command once, and its output is as small as the
+  command.
+- Reading a test file is no longer called "Ran the tests".
 - "Tokens today" no longer drops to 0 while a session of an earlier day works.
 - Find (⌘F) marks what it finds in code blocks too, opens a folded block for it and scrolls to its line.
 - No light bands above and below the chat with glass in the light theme.

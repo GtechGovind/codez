@@ -2,6 +2,7 @@
 
 use super::{
     plain_words::{LISTED, READ, SEARCHED, plain_words},
+    shell,
     state::{Command, CommandResult, Entry},
 };
 
@@ -92,22 +93,43 @@ fn went_well(command: &Command) -> bool {
 
 /// A command that reads or searches only names a test runner: `grep -rn pytest setup.cfg`.
 pub fn runs_tests(command: &str) -> bool {
-    // Such as `python3 test_parser.py` or `node tests.js`.
-    let runs_a_test_file = command.split_whitespace().skip(1).any(|word| {
-        let name = word.rsplit('/').next().unwrap_or(word);
-        let is_script = [".py", ".js", ".ts", ".rb", ".sh"].iter().any(|end| name.ends_with(end));
-        is_script && (name.starts_with("test") || name.contains("_test.") || name.contains(".test."))
-    });
-    !only_looks(command)
-        && (runs_a_test_file || TEST_RUNNERS.iter().any(|runner| contains_word(command, runner)))
+    has_step(command, |step| {
+        runs_a_test_file(step) || TEST_RUNNERS.iter().any(|runner| contains_word(step, runner))
+    })
+}
+
+/// Such as `python3 test_parser.py` or `node tests.js`. Not `git add test_parser.py`.
+fn runs_a_test_file(step: &str) -> bool {
+    const RUN_FILES: [&str; 10] =
+        ["python", "python3", "node", "ruby", "bash", "sh", "zsh", "deno", "bun", "tsx"];
+    let name_of = |word: &'_ str| word.rsplit('/').next().unwrap_or_default().to_owned();
+    let mut words = step.split_whitespace().skip_while(|word| !RUN_FILES.contains(&name_of(word).as_str()));
+    words.next();
+    let file = words.find(|word| !word.starts_with('-') && *word != "run").map(name_of).unwrap_or_default();
+    let is_script = [".py", ".js", ".ts", ".rb", ".sh"].iter().any(|end| file.ends_with(end));
+    is_script && (file.starts_with("test") || file.contains("_test.") || file.contains(".test."))
 }
 
 pub fn commits(command: &str) -> bool {
-    !only_looks(command) && contains_word(command, "git commit")
+    has_step(command, |step| contains_word(step, "git commit"))
+}
+
+/// Whether one of the steps does it, leaving out those that only look: in `cat pytest.ini; ls` no test runs.
+pub fn has_step(command: &str, does: impl Fn(&str) -> bool) -> bool {
+    const LOOK: [&str; 14] = [
+        "cat", "head", "tail", "less", "ls", "tree", "find", "grep", "rg", "wc", "stat", "diff", "echo",
+        "printf",
+    ];
+    let Some(steps) = shell::steps(command) else { return does(command) };
+    steps.iter().any(|step| {
+        let source = &command[step.source.clone()];
+        let program = step.words.first().and_then(|word| word.rsplit('/').next()).unwrap_or_default();
+        !LOOK.contains(&program) && !only_looks(source) && does(source)
+    })
 }
 
 /// It only reads, lists or searches, so the names in it are what it looks for.
-pub fn only_looks(command: &str) -> bool {
+fn only_looks(command: &str) -> bool {
     plain_words(command).is_some_and(|words| [READ, LISTED, SEARCHED].contains(&words.verb))
 }
 

@@ -2,6 +2,8 @@
 
 mod support;
 
+use std::time::Duration;
+
 use codez_backend::{
     domain::{Event, Message, Tokens},
     llm::{AiClient, AiError, ErrorKind, Reply},
@@ -137,6 +139,44 @@ async fn retries_when_the_server_is_busy() {
     assert_eq!(reply.message.text, "Hi.");
     assert!(matches!(&log.all()[0], Event::Retrying { reason, wait_s: 1 } if reason.contains("overloaded")));
     assert_eq!(ai.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn does_not_retry_when_the_requests_of_the_day_are_used_up() {
+    let ai = FakeAi::start(vec![error(429, "Rate limit exceeded: free-models-per-day.")]).await;
+    let Err(problem) = send(&ai, "open_router::z-ai/glm:free", &hello(), &EventLog::default()).await else {
+        panic!("there are no requests left");
+    };
+    assert_eq!(problem.kind, ErrorKind::Permanent);
+    assert_eq!(ai.requests().len(), 1);
+}
+
+#[tokio::test]
+async fn asks_again_when_the_ai_stays_silent() {
+    let late = anthropic("Too late.", &[]).after(Duration::from_millis(600));
+    let ai = FakeAi::start(vec![late, anthropic("Hi.", &[])]).await;
+    let client = AiClient::new(&ai.settings(ANTHROPIC), Some("test-key".into())).unwrap();
+    let client = client.with_silence(Duration::from_millis(100), Duration::from_millis(400));
+    let log = EventLog::default();
+    let reply = client.send("the prompt", &hello(), &[], &|event| log.add(event)).await.unwrap();
+
+    assert_eq!(reply.message.text, "Hi.");
+    assert!(matches!(log.all()[0], Event::Silent { .. }));
+    assert!(matches!(&log.all()[1], Event::Retrying { reason, .. } if reason == "no answer from the model"));
+    assert_eq!(ai.requests().len(), 2);
+}
+
+#[tokio::test]
+async fn a_slow_answer_is_used() {
+    let ai = FakeAi::start(vec![anthropic("Hi.", &[]).after(Duration::from_millis(300))]).await;
+    let client = AiClient::new(&ai.settings(ANTHROPIC), Some("test-key".into())).unwrap();
+    let client = client.with_silence(Duration::from_millis(50), Duration::from_secs(20));
+    let log = EventLog::default();
+    let reply = client.send("the prompt", &hello(), &[], &|event| log.add(event)).await.unwrap();
+
+    assert_eq!(reply.message.text, "Hi.");
+    assert!(matches!(log.all()[..2], [Event::Silent { .. }, Event::Answering]));
+    assert_eq!(ai.requests().len(), 1);
 }
 
 #[tokio::test]

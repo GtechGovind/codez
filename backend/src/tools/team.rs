@@ -37,31 +37,39 @@ const ANSWER_LIMIT: usize = 4000;
 pub const SUBCHAT_NOTE: &str = "\
 # You are a subchat
 
-Another agent started you for one part of its task, and other subchats may work in this folder at the same time. \
-Change only the files your task names, or new files of your own. If you need a change in another file, say so in \
-your final answer instead of making it. Your final answer goes to that agent, not to a person: what you changed, \
-where, what you checked, and what is left.";
+Another agent leads the task and gave you one part of it. The aim is a part that fits the rest without rework.
+
+- Others may work in this folder at the same time. Change only the files your task names, or new files of your own, \
+so that nobody overwrites the other. If another file needs a change, report it.
+- The plan of the whole task, if there is one, is the file named at the end of this prompt. Read it first. The lead \
+keeps it up to date, so leave it as it is.
+- When something is unclear, look in the plan, then use `search`, and decide small details yourself. You cannot \
+reach the user. A critical addition or feature change that your task does not name is their decision: leave it out, \
+finish the rest, and end with the question.
+- Your final answer goes to the lead, not to a person: what you changed, where, what you checked, and what is left.";
 
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "agent",
-        description: "Start and manage subchats: helper agents in this folder that work at the same time as \
-            you, with bash, search, remember and process. Use them when a task splits into independent parts; \
-            small or tightly linked work is faster alone.\n\
-            - `start` needs a short `name` and the `prompt`, and returns the subchat's id at once. A subchat does \
-            not see your conversation, so its prompt must say all it needs: the goal, the files, how to check.\n\
-            - Give every file to one subchat only, name in each prompt the files it may change, and do not change \
-            them yourself while it works. Files that every part touches, such as a module list or a build file, \
-            stay with you: change them after `wait`.\n\
+        description: "Start and manage subchats: helper agents that work in this folder at the same time as you, \
+            with bash, search, remember and process. They pay off when a task splits into independent parts. Small \
+            or tightly linked work is faster alone.\n\
+            - `start` needs a short `name` and the `prompt`, and returns the subchat's id at once. A subchat reads \
+            the plan but not your conversation. So name its step, its files and its check, and without a plan also \
+            the goal and all it has to know.\n\
+            - Give every file to one subchat only, so that none overwrites another, and leave it alone while that \
+            one works. Files that every part touches, such as a module list or a build file, stay with you: change \
+            them after `wait`.\n\
             - `wait` returns the final answers when the subchats in `ids` (all of this task if empty) have ended, \
-            or after `timeout_s` (1800 if not given). An answer longer than 4000 characters is cut, with the \
-            path of the subchat's transcript, whose last message has all of it: read it only if you need the \
-            rest. Subchats are stopped when your task ends, so wait for them \
-            before your final answer. Then check the whole result: build and test.\n\
-            - Keep your own context small: all of it is read again on each of your turns. Let subchats do the \
-            reading, ask each for a short answer, and do not read again what they report.\n\
-            - `message` sends a follow-up `text` to a subchat that has ended. `list` shows them all. `stop` \
-            stops one. At most 6 work at the same time.",
+            or after `timeout_s` (1800 if not given). An answer longer than 4000 characters is cut, with the path \
+            of the transcript that has the rest. Subchats are stopped when your task ends, so wait for them before \
+            your final answer. Then build and test the whole, as each checked only its part.\n\
+            - If an answer ends with a question, settle a small detail from the plan or with `search`. A critical \
+            addition or feature change is the user's decision: pass it on with `ask`.\n\
+            - Subchats save your context when they do the reading. Ask for short answers, and build on them instead \
+            of reading the same again.\n\
+            - `message` sends a follow-up `text` to a subchat that has ended. `list` shows them all. `stop` stops \
+            one. At most 6 work at the same time.",
         input: json!({
             "type": "object",
             "properties": {
@@ -281,6 +289,13 @@ impl Team {
             working < MAX_WORKING,
             "{MAX_WORKING} subchats are working already. Wait for one of them to end first."
         );
+        Ok(())
+    }
+
+    /// A question ends the task, and that would stop the subchats in the middle of their work.
+    pub fn check_all_ended(&self) -> Result<()> {
+        let is_one_working = self.state.lock().values().any(|subchat| subchat.end.is_none());
+        ensure!(!is_one_working, "subchats are still working, and a question stops them. Call wait first.");
         Ok(())
     }
 

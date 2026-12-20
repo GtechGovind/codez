@@ -76,6 +76,9 @@ pub enum TaskEnd {
         /// What the provider said it cost, if it said it.
         #[serde(default)]
         reported_cost_usd: Option<f64>,
+        /// It ended with a [`Question`](super::Question) that waits for the user.
+        #[serde(default)]
+        asks: bool,
     },
     Stopped {
         seconds: f64,

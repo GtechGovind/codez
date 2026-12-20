@@ -18,6 +18,8 @@ use crate::{
 
 /// The folder in a session's folder for the pictures and PDFs that the user sent.
 const ATTACHMENTS: &str = "attachments";
+/// The file in a session's folder for the plan of a large task.
+pub const PLAN: &str = "plan.md";
 
 /// The folder that holds all sessions.
 ///
@@ -229,6 +231,11 @@ impl Session {
         self.folder.join("project-map.md")
     }
 
+    /// Where the AI keeps the plan of a large task. Its subchats read it too.
+    pub fn plan_file(&self) -> PathBuf {
+        self.folder.join(PLAN)
+    }
+
     /// Where the full outputs of the `count` tool calls of this turn go: `outputs/<turn>-<number>.txt`,
     /// numbered from 1. A copied session starts counting its turns again, so a number that is taken is
     /// passed over. Calls that run at the same time never share a file.
@@ -249,6 +256,9 @@ impl Session {
         for file in fs::read_dir(original.folder.join("outputs"))? {
             let file = file?;
             fs::copy(file.path(), self.folder.join("outputs").join(file.file_name()))?;
+        }
+        if original.plan_file().exists() {
+            fs::copy(original.plan_file(), self.plan_file())?;
         }
         if let Ok(files) = fs::read_dir(original.attachments_folder()) {
             fs::create_dir_all(self.attachments_folder())?;

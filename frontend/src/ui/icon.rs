@@ -40,6 +40,7 @@ icons! {
     Chip, 2.4, r#"<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M10 3v3M14 3v3M10 18v3M14 18v3M3 10h3M3 14h3M18 10h3M18 14h3"/>"#;
     CircleAlert, 1.8, r#"<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5M12 16h.01"/>"#;
     CircleCheck, 2.0, r#"<circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.8-5"/>"#;
+    CircleHelp, 1.8, r#"<circle cx="12" cy="12" r="9"/><path d="M9.4 9.3a2.7 2.7 0 0 1 5.2 1c0 1.8-2.6 2.2-2.6 3.7M12 17h.01"/>"#;
     CirclePlus, 1.8, r#"<circle cx="12" cy="12" r="9"/><path d="M8 12h8M12 8v8"/>"#;
     Close, 1.8, r#"<path d="M6 6l12 12M18 6 6 18"/>"#;
     Contrast, 2.4, r#"<circle cx="12" cy="12" r="8"/><path d="M12 4a8 8 0 0 1 0 16z" fill="black"/>"#;

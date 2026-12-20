@@ -629,6 +629,8 @@ fn rows_of(card: usize, command: &Command, source: &Source) -> Vec<Row> {
     let has_body = source.has_cursor || !output.is_empty() || shows_command;
     let is_open = has_body.then_some(source.is_open);
     let title = step_title(command).into();
+    // An open box has the whole command in that place.
+    let line = if is_open == Some(true) && shows_command { String::new() } else { line };
     let mut rows = vec![Row::Head { card, title, command: line.into(), is_open }];
     if is_open != Some(true) {
         return rows;

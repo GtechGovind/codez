@@ -25,12 +25,10 @@ pub fn ending_row(
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
-    // Its ways out go once a retry runs.
-    let is_last = page
-        .app
-        .read(cx)
-        .session()
-        .is_some_and(|session| entry + 1 == session.entries.len() && !session.is_working());
+    // Its ways out go once a retry runs. With an open question, the answer is the way on.
+    let is_last = page.app.read(cx).session().is_some_and(|session| {
+        entry + 1 == session.entries.len() && !session.is_working() && session.open_question().is_none()
+    });
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
             done_line(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
@@ -107,7 +105,7 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
     let button = |id: &'static str, label: &'static str, style| Button::new(id, label, style).small();
     let row = div().flex().flex_wrap().items_center().gap(px(8.0)).pt(px(8.0));
     // Trying again makes sense only with another model.
-    if failure == Failure::NoSuchModel {
+    if matches!(failure, Failure::NoSuchModel | Failure::DayLimit) {
         let change = button("switch-model", "Change model", ButtonStyle::Primary).on_click(switch_model);
         return row.child(change).child(retry_button("Try again", ButtonStyle::Secondary, cx));
     }
@@ -131,6 +129,8 @@ fn provider_name(app: &AppState, failure: Failure) -> Option<&'static str> {
     let has_problem = match failure {
         // Every provider can run out of credit, so it is the one in use.
         Failure::NoCredit => true,
+        // Only the words of OpenRouter are known for this.
+        Failure::DayLimit => provider.id == "open_router",
         Failure::KeyRejected => app.rejected.contains(provider.id),
         _ => !app.is_connected(provider),
     };

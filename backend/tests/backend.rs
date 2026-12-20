@@ -215,12 +215,12 @@ async fn the_end_of_the_last_task_is_kept() {
 
     // Only what the second task took.
     let after = setup.info(&id);
-    let Some(TaskEnd::Done { seconds, commands, tokens, reported_cost_usd }) = after.last_task else {
+    let Some(TaskEnd::Done { seconds, commands, tokens, reported_cost_usd, asks }) = after.last_task else {
         panic!("{:?}", after.last_task)
     };
     assert!((1.0..5.0).contains(&seconds), "{seconds}");
     assert_eq!((commands, tokens), (2, 2 * 1350));
-    assert_eq!(reported_cost_usd, None);
+    assert_eq!((reported_cost_usd, asks), (None, false));
 
     setup.run(&id, "Three").await;
     let Some(TaskEnd::Failed { message }) = setup.info(&id).last_task else { panic!("not failed") };

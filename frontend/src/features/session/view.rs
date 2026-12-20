@@ -24,6 +24,7 @@ use super::{
     find::{Find, FindBar},
     message::{self, reply, user_bubble},
     pictures,
+    question::question_card,
     state::{Ending, Entry, Row},
     thinking::thinking_row,
     tiles::sent_row,
@@ -69,7 +70,7 @@ const THINKING_DELAY: Duration = Duration::from_millis(150);
 
 pub struct SessionPage {
     pub app: Entity<AppState>,
-    composer: Entity<Composer>,
+    pub(super) composer: Entity<Composer>,
     /// The session on screen.
     pub(super) session: Option<String>,
     /// Another page was on screen since this one was drawn, so what came meanwhile is not shown as new.
@@ -541,6 +542,11 @@ impl SessionPage {
                 reply(&chat.text(index)?, folder, is_finished, cx).into_any_element()
             }
             Entry::Command(_) => command_row(self, entry, window, cx)?.into_any_element(),
+            Entry::Question(question) => {
+                let is_open = session.open_question().is_some_and(|(open, _)| open == entry);
+                let question = question.clone();
+                question_card(&question, entry, is_open, cx).into_any_element()
+            }
             Entry::Ending(ending) => {
                 let ending = ending.clone();
                 ending_row(self, entry, &ending, window, cx).into_any_element()

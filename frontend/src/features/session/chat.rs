@@ -21,7 +21,7 @@ use gpui_kit::{
 
 use super::{
     message, pictures,
-    state::{Ending, Entry, Row, SessionState},
+    state::{Ending, Entry, Row, SessionState, last_question},
     view::SessionPage,
 };
 
@@ -117,11 +117,11 @@ impl Progress {
     /// What the user has missed since then, in two words. `now` is the progress of `entries`.
     pub fn news(self, now: Self, entries: &[Entry]) -> Option<&'static str> {
         if now.endings > self.endings {
-            let last = entries.iter().rev().find_map(|entry| match entry {
-                Entry::Ending(ending) => Some(ending),
-                _ => None,
-            })?;
+            let place = entries.iter().rposition(|entry| matches!(entry, Entry::Ending(_)))?;
+            let Entry::Ending(last) = &entries[place] else { return None };
+            let asks = last_question(&entries[..place]).is_some();
             return Some(match last {
+                Ending::Done { .. } if asks => "Question for you",
                 Ending::Done { .. } => "Answer ready",
                 Ending::Stopped { .. } => "Stopped",
                 Ending::Failed { .. } => "Something went wrong",

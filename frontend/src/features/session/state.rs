@@ -11,7 +11,7 @@ use std::{
 };
 
 use codez_backend::domain::{
-    Event, Message, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+    Event, Message, Question, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
 };
 
 /// After this time without new text, the chat says that we wait.
@@ -71,6 +71,8 @@ pub enum Entry {
     /// Markdown from the AI.
     Reply(String),
     Command(Command),
+    /// The AI asks the user. The next message is the answer.
+    Question(Box<Question>),
     Ending(Ending),
 }
 
@@ -97,6 +99,8 @@ pub struct Command {
     /// A `search` or `remember` call of the project index, not a shell command. `text` is its label, so the
     /// guesses about shell commands skip it.
     pub is_lookup: bool,
+    /// What an `ask` call asks. Once the user sees it, the command becomes an [`Entry::Question`].
+    pub question: Option<Box<Question>>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,13 +130,21 @@ pub enum Ending {
 impl From<TaskEnd> for Ending {
     fn from(end: TaskEnd) -> Self {
         match end {
-            TaskEnd::Done { seconds, commands, tokens, reported_cost_usd } => {
+            TaskEnd::Done { seconds, commands, tokens, reported_cost_usd, .. } => {
                 Self::Done { seconds, commands, tokens, cost_usd: reported_cost_usd }
             }
             TaskEnd::Stopped { seconds } => Self::Stopped { seconds },
             TaskEnd::Failed { message } => Self::Failed { message },
         }
     }
+}
+
+/// The AI gives no sign.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Silence {
+    pub since: Instant,
+    /// After this much silence the request is sent again.
+    pub limit_s: u64,
 }
 
 pub struct RunningTask {
@@ -145,6 +157,8 @@ pub struct RunningTask {
     turn_start: usize,
     /// Set while the provider is not answering and the request will be sent again.
     pub retry: Option<Retry>,
+    /// Set while there is no sign of the AI for a while.
+    pub silence: Option<Silence>,
     /// Since when we wait for the AI, if nothing else is going on.
     pub waiting_since: Instant,
     /// How many characters of the next command the AI has written. 0 if it is not writing one.
@@ -166,7 +180,11 @@ pub struct Retry {
 /// What the sidebar dot shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Status {
-    Working { since: Instant },
+    Working {
+        since: Instant,
+    },
+    /// The AI waits for an answer of the user.
+    Asks,
     Done,
     Failed,
     Idle,
@@ -188,7 +206,7 @@ impl SessionState {
         let mut entries = entries_of(&details.messages, &attachments);
         let ending = last_ending(&details.info, &entries);
         let follow_ups = match ending {
-            Some(Ending::Done { .. }) => {
+            Some(Ending::Done { .. }) if last_question(&entries).is_none() => {
                 // A last message of only pictures counts too.
                 let question =
                     entries.iter().rposition(|entry| matches!(entry, Entry::User(_) | Entry::Attached(_)));
@@ -242,6 +260,7 @@ impl SessionState {
             first_entry: self.entries.len(),
             turn_start: self.entries.len(),
             retry: None,
+            silence: None,
             waiting_since: now,
             command_characters: 0,
             is_stopping: false,
@@ -308,6 +327,7 @@ impl SessionState {
         if !matches!(event, Event::Retrying { .. }) {
             task.retry = None;
         }
+        task.silence = None;
         if !matches!(event, Event::WritingCommand { .. }) {
             task.command_characters = 0;
         }
@@ -325,6 +345,11 @@ impl SessionState {
                 task.waiting_since = now;
                 self.entries.truncate(task.turn_start);
             }
+            Event::Silent { seconds, limit_s } => {
+                let since = now.checked_sub(Duration::from_secs(seconds)).unwrap_or(now);
+                task.silence = Some(Silence { since, limit_s });
+            }
+            Event::Answering => {}
             Event::WritingCommand { characters } => task.command_characters = characters,
             Event::ToolOutput { call_id, text } => {
                 if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
@@ -334,9 +359,7 @@ impl SessionState {
             Event::ToolStarted { call } => self.entries.push(Entry::Command(Command::started(&call, now))),
             Event::ToolFinished { call_id, output } => {
                 task.waiting_since = now;
-                if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
-                    command.finish(&output);
-                }
+                finish_command(&mut self.entries, &call_id, &output);
             }
             Event::UsageUpdated { usage } => {
                 self.info.usage = usage;
@@ -359,7 +382,9 @@ impl SessionState {
             Event::Done { .. } => {
                 let ending = self.done(now);
                 let first = self.task.as_ref().map_or(0, |task| task.first_entry);
-                self.follow_ups = follow_ups(&self.entries[first..], is_in_git(&self.info.folder));
+                if last_question(&self.entries).is_none() {
+                    self.follow_ups = follow_ups(&self.entries[first..], is_in_git(&self.info.folder));
+                }
                 self.end(ending);
             }
             Event::Stopped => {
@@ -412,10 +437,16 @@ impl SessionState {
             return Status::Working { since: task.started };
         }
         match self.entries.last() {
+            Some(Entry::Ending(Ending::Done { .. })) if self.open_question().is_some() => Status::Asks,
             Some(Entry::Ending(Ending::Done { .. })) => Status::Done,
             Some(Entry::Ending(Ending::Failed { .. })) => Status::Failed,
             _ => Status::Idle,
         }
+    }
+
+    /// The question that waits for the user's answer, and its entry. Also after the user stopped the task.
+    pub fn open_question(&self) -> Option<(usize, &Question)> {
+        last_question(&self.entries).filter(|_| !self.is_working())
     }
 
     pub fn commands(&self) -> impl DoubleEndedIterator<Item = &Command> {
@@ -529,6 +560,7 @@ impl Command {
             call_id: call.id.clone(),
             text: call.label(),
             is_lookup: call.tool != "bash",
+            question: (call.tool == Question::TOOL).then(|| Question::of(call).ok().map(Box::new)).flatten(),
             ..Self::default()
         }
     }
@@ -669,9 +701,7 @@ fn entries_of(messages: &[Message], attachments: &Path) -> Vec<Entry> {
                 entries.extend(reply.tool_calls.iter().map(|call| Entry::Command(Command::of(call))));
             }
             Message::Output { call_id, text } => {
-                if let Some(command) = unfinished_command(&mut entries, call_id) {
-                    command.finish(text);
-                }
+                finish_command(&mut entries, call_id, text);
             }
         }
     }
@@ -686,6 +716,25 @@ fn unfinished_command<'a>(entries: &'a mut [Entry], call_id: &str) -> Option<&'a
         Entry::Command(command) if command.call_id == call_id && command.result.is_none() => Some(command),
         _ => None,
     })
+}
+
+/// The question that nobody has answered, and its entry. The AI can run commands in the same reply, after it.
+pub fn last_question(entries: &[Entry]) -> Option<(usize, &Question)> {
+    let is_after = |entry: &Entry| matches!(entry, Entry::Command(_) | Entry::Ending(_));
+    let place = entries.iter().rposition(|entry| !is_after(entry))?;
+    let Entry::Question(question) = &entries[place] else { return None };
+    Some((place, question))
+}
+
+/// Takes the output of a command. A question that the user sees now is no command any more.
+fn finish_command(entries: &mut [Entry], call_id: &str, output: &str) {
+    let is_it = |entry: &&mut Entry| matches!(entry, Entry::Command(command) if command.call_id == call_id && command.result.is_none());
+    let Some(entry) = entries.iter_mut().find(is_it) else { return };
+    let Entry::Command(command) = entry else { return };
+    match command.question.take().filter(|_| output.starts_with(Question::SHOWN)) {
+        Some(question) => *entry = Entry::Question(question),
+        None => command.finish(output),
+    }
 }
 
 /// A command without an output did not finish.
@@ -708,6 +757,8 @@ pub enum Failure {
     /// The account at the provider has too little money.
     NoCredit,
     NoSuchModel,
+    /// The provider gives no more requests today, as for free models.
+    DayLimit,
     /// Too many requests, or the model has no room, as free ones often have not.
     Busy,
     /// The provider, or Ollama, does not answer.
@@ -725,7 +776,9 @@ impl Failure {
             Self::KeyRejected
         } else if starts(&["HTTP 402"]) {
             Self::NoCredit
-        } else if starts(&["HTTP 429", "HTTP 503", "HTTP 529"]) {
+        } else if starts(&["HTTP 429"]) && message.contains("per-day") {
+            Self::DayLimit
+        } else if starts(&["HTTP 429", "HTTP 503", "HTTP 529", "no answer from the model"]) {
             Self::Busy
         } else if message.starts_with("The model ") && message.contains(" does not exist") {
             // The backend writes this only when the provider names the model. Any other 404, such as a
