@@ -1,0 +1,3 @@
+# Cargo clears its own download cache (~/.cargo) of old files once a day.
+[cache]
+auto-clean-frequency = "1 day"

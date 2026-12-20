@@ -2,6 +2,11 @@
 members = ["backend", "frontend"]
 resolver = "3"
 
+# Debug info only for line numbers: full debug info made every test program
+# about 1.4 GB, and the build folder over 50 GB. Backtraces still show file:line.
+[profile.dev]
+debug = "line-tables-only"
+
 # Drawing a window is slow without these being optimized, also while developing.
 [profile.dev.package]
 gpui = { opt-level = 3 }
@@ -13,3 +18,5 @@ gpui_platform_windows = { opt-level = 3 }
 gpui_renderer_d3d11 = { opt-level = 3 }
 resvg = { opt-level = 3 }
 taffy = { opt-level = 3 }
+# Libraries we don't debug: no debug info at all.
+"*" = { debug = false }
