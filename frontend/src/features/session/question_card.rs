@@ -22,8 +22,10 @@ use crate::{
 
 /// What the user does on a waiting card, kept while the app runs.
 pub struct QuestionUi {
-    /// The option under the cursor. Without `multi`, it is the picked one.
+    /// The option under the cursor. Without `multi`, it is the picked one, once `has_pick`.
     pub cursor: usize,
+    /// Without `multi`: an option is picked. False on a risky question until the user picks.
+    pub has_pick: bool,
     /// The ticked options, with `multi`.
     pub ticked: Vec<usize>,
     pub own_answer: Entity<InputState>,
@@ -43,6 +45,7 @@ impl QuestionUi {
         .detach();
         Self {
             cursor: first.unwrap_or(0),
+            has_pick: first.is_some(),
             ticked: first.filter(|_| card.question.multi).into_iter().collect(),
             own_answer,
             focus: cx.focus_handle(),
@@ -57,9 +60,10 @@ impl QuestionUi {
                 ticked.sort_unstable();
                 ticked
             }
-            false => {
-                vec![self.cursor].into_iter().filter(|index| *index < card.question.options.len()).collect()
-            }
+            false => vec![self.cursor]
+                .into_iter()
+                .filter(|index| self.has_pick && *index < card.question.options.len())
+                .collect(),
         }
     }
 }
@@ -118,6 +122,7 @@ impl SessionPage {
         let Some(card) = self.waiting_question(call_id, cx) else { return };
         let Some(ui) = self.question_ui_mut(call_id) else { return };
         ui.cursor = index;
+        ui.has_pick = true;
         if card.question.multi {
             match ui.ticked.iter().position(|ticked| *ticked == index) {
                 Some(place) => _ = ui.ticked.remove(place),
@@ -145,10 +150,15 @@ impl SessionPage {
             }
             QuestionKey::Up | QuestionKey::Down => {
                 let Some(ui) = self.question_ui_mut(call_id) else { return };
-                ui.cursor = match key {
-                    QuestionKey::Up => (ui.cursor + count - 1) % count,
-                    _ => (ui.cursor + 1) % count,
+                // The first arrow on a card with nothing picked picks the first or the last option.
+                let is_placed = ui.has_pick || card.question.multi;
+                ui.cursor = match (is_placed, key) {
+                    (true, QuestionKey::Up) => (ui.cursor + count - 1) % count,
+                    (true, _) => (ui.cursor + 1) % count,
+                    (false, QuestionKey::Up) => count - 1,
+                    (false, _) => 0,
                 };
+                ui.has_pick = true;
                 cx.notify();
             }
             QuestionKey::Toggle => {
@@ -290,12 +300,7 @@ pub fn question_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPa
         .gap(px(12.0))
         .mt(px(10.0))
         .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(scaled(12.0))
-                .text_color(colors.faint)
-                .child("↑↓ move · Enter answers · Esc skips (the suggested answer is used)"),
+            div().flex_1().min_w_0().text_size(scaled(12.0)).text_color(colors.faint).child(card.key_hint()),
         )
         .child(answer);
     let edge = if card.question.risky { colors.stop } else { colors.accent };

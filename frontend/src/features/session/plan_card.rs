@@ -138,9 +138,9 @@ fn waiting(
             };
             div()
                 .flex_none()
-                .w(px(12.0))
+                .w(px(14.0))
                 .font_family(CODE_FONT)
-                .text_size(scaled(13.0))
+                .text_size(scaled(15.0))
                 .font_weight(FontWeight::BOLD)
                 .text_color(color)
                 .child(change.mark())

@@ -428,3 +428,41 @@ fn a_plan_fix_shows_its_changes_against_the_approved_plan(cx: &mut TestAppContex
     assert!(chat.cx.debug_bounds("plan-card").is_some(), "v2 waits on its card");
     assert!(chat.cx.debug_bounds("plan-fix-summary").is_some(), "with what it changes");
 }
+
+#[test]
+fn a_risky_question_without_a_suggestion_starts_with_nothing_picked() {
+    let mut risky = question("Delete the price table?", 0);
+    risky["risky"] = json!(true);
+    risky.as_object_mut().unwrap().remove("suggested");
+    let session = opened(vec![Message::user("Prices"), reply(vec![call("r1", "ask", risky.clone())])]);
+    let Some(Entry::Question(card)) = session.entries.last() else { panic!("a card") };
+    assert_eq!(card.first_pick(), None, "one Enter must not choose for the user");
+    assert_eq!(card.key_hint(), "↑↓ move · Enter answers", "Esc has no suggested answer to use");
+
+    risky["suggested"] = json!(1);
+    let session = opened(vec![Message::user("Prices"), reply(vec![call("r1", "ask", risky)])]);
+    let Some(Entry::Question(card)) = session.entries.last() else { panic!("a card") };
+    assert_eq!(card.first_pick(), Some(1), "a risky question may still suggest");
+
+    let session = opened(transcript());
+    let Some(Entry::Question(safe)) = session.entries.last() else { panic!("a card") };
+    assert!(safe.key_hint().contains("Esc skips"));
+}
+
+#[gpui_kit::test]
+fn a_risky_question_is_answered_only_after_a_pick(cx: &mut TestAppContext) {
+    let mut risky = question("Delete the price table?", 0);
+    risky["risky"] = json!(true);
+    risky.as_object_mut().unwrap().remove("suggested");
+    let messages = vec![Message::user("Prices"), reply(vec![call("r1", "ask", risky)])];
+    let mut chat = open(messages, None, cx);
+    chat.cx.executor().allow_parking();
+    assert!(chat.cx.debug_bounds("question-option-0-picked").is_none(), "nothing picked");
+    chat.click("question-option-1");
+    assert!(chat.cx.debug_bounds("question-option-1-picked").is_some(), "a click picks");
+    chat.cx.simulate_keystrokes("enter");
+    let message = "Answer to “Delete the price table?”: Only OpenRouter";
+    let is_sent =
+        chat.wait_for(|session| session.entries.iter().any(|entry| *entry == Entry::User(message.into())));
+    assert!(is_sent, "Enter answers with the picked option");
+}

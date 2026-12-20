@@ -28,10 +28,23 @@ impl QuestionCard {
         self.answer.is_none()
     }
 
-    /// The option picked when the card shows: the suggested one, or else the first.
+    /// The option picked when the card shows: the suggested one, or else the first. A risky question
+    /// without a suggestion starts with nothing picked, so that one Enter cannot choose for the user.
     pub fn first_pick(&self) -> Option<usize> {
         let count = self.question.options.len();
-        self.question.suggested.filter(|index| *index < count).or((count > 0).then_some(0))
+        let suggested = self.question.suggested.filter(|index| *index < count);
+        match self.question.risky {
+            true => suggested,
+            false => suggested.or((count > 0).then_some(0)),
+        }
+    }
+
+    /// The keys under the card. Esc skips only where a suggested answer can be used.
+    pub fn key_hint(&self) -> &'static str {
+        match self.suggested_answer() {
+            Some(_) => "↑↓ move · Enter answers · Esc skips (the suggested answer is used)",
+            None => "↑↓ move · Enter answers",
+        }
     }
 
     /// The text of the answer when these options are picked.

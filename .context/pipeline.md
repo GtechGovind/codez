@@ -16,6 +16,10 @@ are "Pipeline v16" below, kept as approved. What is built so far is in "Phase 1"
 | Backend API | `backend.rs` | `plan`, `approve_plan`, `answer_question`, `open_questions` |
 | Cards | `frontend/src/features/session/` | Question card and plan card in the chat, drawn from the `ask` and `plan` calls |
 | Progress tab | `frontend/src/features/output/progress.rs` | Plan tasks, open questions, subchats |
+| Settings | `frontend/src/features/settings/agent.rs` | "Plan before changing files" switch for `plan_first` |
+| Plan fix marks | `session/pipeline.rs`, `plan_card.rs` | A fix lists each task `+` new, `~` changed, `=` the same, `−` removed, against the approved plan |
+| Question numbers | `session/pipeline.rs` | `Question N of M` per turn and asker; the newest of several shows `Question N`, as the asker does not say how many follow |
+| Composer | `session/composer.rs` | Placeholder "Reply, or pick an answer above…" while a question waits |
 | Prompts | `backend/prompts/` | `system_prompt.md`, `subchat_note.md`, `plan_tool.md`, `ask_tool.md`, `agent_tool.md`, skill `team-lead` |
 
 Tool inputs (the app parses the same calls to draw the cards):
