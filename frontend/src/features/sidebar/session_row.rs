@@ -83,12 +83,12 @@ impl Sidebar {
         }
         let title = title_of(&session.title);
         // Only a chat at work shows a time: how long it has worked. The age of the others said little, and
-        // the same on most rows. The empty place keeps room for the menu button that shows on hover.
+        // the same on most rows.
         let time = match status {
             Status::Working { since } => {
-                quiet_text(timer(since.elapsed()), cx).text_color(colors.working_text)
+                Some(quiet_text(timer(since.elapsed()), cx).text_color(colors.working_text).flex_none())
             }
-            _ => div().w(px(17.0)),
+            _ => None,
         };
 
         let (hovered, faint) = (colors.ink, colors.on_shell.opacity(0.6));
@@ -100,10 +100,6 @@ impl Sidebar {
             let popup = SessionPopup::Menu { id: menu_id.clone(), place };
             menu_app.update(cx, |app, cx| app.open_popup(popup, cx));
         };
-        let menu_button = ui::menu_button("menu", colors.ink, None, cx, {
-            let open_menu = open_menu.clone();
-            move |place, _, cx| open_menu(place, cx)
-        });
         let pin = session.is_pinned.then(|| ui::icon(IconName::Pin, 12.0, colors.secondary));
         let fold = (!is_subchat && branch.count > 0).then(|| self.fold_button(session, branch, cx));
         let row = div()
@@ -149,8 +145,9 @@ impl Sidebar {
             .child(dot)
             .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
             .children(pin)
-            .children(fold)
-            .child(row_end(time, menu_button.size(px(22.0))));
+            .children(time)
+            // The menu opens with a right click, so the end of the row holds the subchats' count and chevron.
+            .children(fold);
         // A new session arrives with a short blue tint.
         let tint = self.is_arriving(&session.id).then(|| {
             let tint = colors.accent.opacity(0.3 * (1.0 - shown));
@@ -253,21 +250,6 @@ impl RenderOnce for StatusDot {
 }
 
 /// The end of a row: a text, and a button in its place while the mouse is on the row.
-fn row_end(text: Div, button: Stateful<Div>) -> Div {
-    let button = div()
-        .absolute()
-        .top_0()
-        .bottom_0()
-        .right(px(-5.0))
-        .flex()
-        .items_center()
-        .invisible()
-        .group_hover("row", |button| button.visible())
-        .child(button);
-    let text = text.group_hover("row", |text| text.invisible());
-    div().relative().flex_none().child(text).child(button)
-}
-
 /// The place of a row that comes or goes: the list opens a gap of `height`, and the row fades in it. The
 /// row stays in the middle of the gap, so that the line through the dots gets shorter with it.
 pub(super) fn slot(row: impl IntoElement, height: f32, shown: f32) -> AnyElement {
