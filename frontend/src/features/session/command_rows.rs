@@ -311,8 +311,11 @@ struct Look {
 /// it fades in when one takes longer.
 fn glow(command: &Command, window: &Window, cx: &App) -> f32 {
     let Some(started) = command.started else { return 1.0 };
-    // The time goes on, also when the words do not shimmer.
-    window.request_animation_frame();
+    // The shimmer and the fade need every frame. Without motion the time only moves by seconds, and the app
+    // already draws once a second while something runs.
+    if !cx.reduce_motion() {
+        window.request_animation_frame();
+    }
     let noticed = started.elapsed().saturating_sub(NOTICE_TIME);
     match cx.reduce_motion() {
         true => f32::from(u8::from(!noticed.is_zero())),

@@ -13,5 +13,6 @@
 
 **Develop**
 - [How it works](How-It-Works)
+- [Task flow](Task-Flow)
 - [Build from source](Build-From-Source)
 - [Contributing](Contributing)

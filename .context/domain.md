@@ -46,3 +46,5 @@ Session
 However the task ends, the session is saved with its task end. If the user stops it, the running commands
 are killed and keep what they printed, the commands that did not start get a note, and the background
 processes of the session are killed too. A waiting message that was not read yet goes back into the message box.
+
+Every step and branch, with the function that does it, is drawn in [flow.md](flow.md).

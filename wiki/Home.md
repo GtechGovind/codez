@@ -18,6 +18,7 @@ Your keys, your models, your machine: there is no account and no server in betwe
 | **[Settings](Settings)** | Every setting and what it does |
 | **[Your data](Your-Data)** | Where Codez keeps sessions, settings and keys |
 | **[How it works](How-It-Works)** | The loop, the tools, skills and the context |
+| **[Task flow](Task-Flow)** | Every step of one task, drawn with the functions that do it |
 | **[Build from source](Build-From-Source)** | Build the app and the installers yourself |
 | **[Contributing](Contributing)** | Help make Codez better |
 | **[FAQ](FAQ)** | Answers to common questions |

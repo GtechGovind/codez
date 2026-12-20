@@ -3,6 +3,7 @@
 Start here to understand the project.
 
 - [domain.md](domain.md): the words we use and the flow of one task
+- [flow.md](flow.md): every step and branch of one task, from the composer to the last event
 - [backend/](backend/README.md): backend stories 1 to 15, one file per story
 - [frontend/](frontend/README.md): the window: architecture, GPUI fit and frontend stories F1 to F20
 
