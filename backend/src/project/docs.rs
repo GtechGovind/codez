@@ -123,7 +123,12 @@ impl Reader {
             drop(reading);
             let _ = sent.send(());
         });
-        match ended.recv_timeout(until.saturating_duration_since(Instant::now())) {
+        // With no time left, a quick reader would still win the race now and then. Its text comes at a later refresh.
+        let wait = until.saturating_duration_since(Instant::now());
+        if wait.is_zero() {
+            return Found::Later;
+        }
+        match ended.recv_timeout(wait) {
             Ok(()) => match self.lock().done.remove(&full) {
                 Some((_, _, text)) => text.map_or(Found::Nothing, Found::Text),
                 None => Found::Later,
