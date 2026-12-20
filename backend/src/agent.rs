@@ -258,7 +258,8 @@ mod tests {
     #[test]
     fn the_system_prompt_stays_small() {
         // About 4 letters a token. What only some tasks need goes into a skill of the catalog instead.
-        let tokens = PROMPT.len() / 4;
+        // Counted without \r, so that a Windows checkout (CRLF) measures the same text.
+        let tokens = PROMPT.replace('\r', "").len() / 4;
         assert!(tokens < 800, "the system prompt has about {tokens} tokens: move a part into a skill");
         for part in ["{folder}", "{team}#", "{catalog}", "{project}", "{transcript}"] {
             assert!(PROMPT.contains(part), "{part} is missing");
