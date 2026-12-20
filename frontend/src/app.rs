@@ -716,6 +716,8 @@ impl AppState {
     /// The events of a task of session `id`, which also carry those of its subchats. Public for tests.
     pub fn take_events(&mut self, id: &str, events: Vec<Event>, cx: &mut Context<Self>) {
         let mut changed: Vec<String> = Vec::new();
+        // A new plan: the folder may have changed since the card's last look at it.
+        let new_plan = events.iter().any(|event| matches!(event, Event::PlanUpdated { .. }));
         for event in events {
             let (id, event) = match event {
                 Event::SubchatStarted { details, text } => (self.start_subchat(*details, &text), None),
@@ -741,6 +743,9 @@ impl AppState {
                     self.changed_list();
                 }
             }
+        }
+        if new_plan {
+            self.load_run(id, cx);
         }
         for id in &changed {
             self.after_task(id, cx);

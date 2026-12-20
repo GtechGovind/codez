@@ -14,10 +14,14 @@ Read the code first (let subchats read if there is a lot). Ask at most 3 questio
 Wait for Approve. On a change request, fix and `submit` again.
 
 ## 2. Waves
+Once approved, the work is on the run branch (`run` `status`); the user's folder never changes.
 - No two tasks in a wave share a file. Files every task touches (a module list, Cargo.toml) stay with you: edit them after the wave.
-- A task starts only when every task it `needs` is done.
+- A task starts only when every task it `needs` is merged into the run branch.
+- Start each helper with `agent` `start` and its `task`: it gets a worktree of its own. When it passes review, `run` `merge` it; a conflict is yours to resolve in the run worktree.
 - At most 6 subchats at once, reviewers included.
-- Move each task with `plan task`: building (with `owner`) when it starts, review when its subchat reports, done after the review.
+- Move each task with `plan task`: building (with `owner`) when it starts, review when its subchat reports, done after the merge.
+- A tiny change that grows past 1 file or 10 lines is no longer tiny: submit a plan.
+- After 2 new ideas beyond the plan, stop adding: list the rest as "next" in the report.
 
 ## 3. Task card (the subchat's prompt)
 ```

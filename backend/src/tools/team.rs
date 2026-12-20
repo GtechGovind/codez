@@ -46,6 +46,7 @@ pub fn spec() -> ToolSpec {
                 "action": { "type": "string", "enum": ["start", "wait", "message", "list", "stop", "answer"] },
                 "name": { "type": "string" },
                 "prompt": { "type": "string" },
+                "task": { "type": "string" },
                 "id": { "type": "string" },
                 "text": { "type": "string" },
                 "ids": { "type": "array", "items": { "type": "string" } },
@@ -64,6 +65,8 @@ enum Input {
     Start {
         name: String,
         prompt: String,
+        /// A plan task: the helper works in a worktree of its own for it.
+        task: Option<String>,
     },
     Wait {
         #[serde(default)]
@@ -134,7 +137,7 @@ impl Team {
 
     pub async fn call(&self, input: &Value) -> Result<String> {
         match serde_json::from_value(input.clone())? {
-            Input::Start { name, prompt } => self.start(&name, &prompt),
+            Input::Start { name, prompt, task } => self.start(&name, &prompt, task.as_deref()).await,
             Input::Wait { ids, timeout_s } => self.wait(ids, timeout_s).await,
             Input::Message { id, text } => {
                 self.check_is_mine(&id)?;
@@ -157,18 +160,41 @@ impl Team {
         }
     }
 
-    fn start(&self, name: &str, prompt: &str) -> Result<String> {
+    async fn start(&self, name: &str, prompt: &str, task: Option<&str>) -> Result<String> {
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
         ensure!(!name.is_empty(), "give the subchat a short name");
         ensure!(!prompt.trim().is_empty(), "write the prompt of the subchat");
         self.check_room()?;
         let info = self.backend.create_subchat(&self.parent, &self.folder, &name, &self.model)?;
+        let worktree = match task {
+            Some(task) => match self.task_worktree(task, &info.id).await {
+                Ok(worktree) => Some(worktree),
+                Err(error) => {
+                    let _ = self.backend.delete_session(&info.id);
+                    return Err(error);
+                }
+            },
+            None => None,
+        };
         if let Err(error) = self.send(&info.id, prompt) {
             // An empty subchat would only clutter the list. Its own error matters less than this one.
             let _ = self.backend.delete_session(&info.id);
             return Err(error);
         }
-        Ok(format!("Started subchat {} ({name}). Call wait for its answer.", info.id))
+        let place = worktree.map(|path| format!(" It works in {}.", path.display())).unwrap_or_default();
+        Ok(format!("Started subchat {} ({name}).{place} Call wait for its answer.", info.id))
+    }
+
+    /// A worktree of its own for the plan task `task`, which the helper `owner` works in.
+    async fn task_worktree(&self, task: &str, owner: &str) -> Result<PathBuf> {
+        let runs = self.backend.runs_of(&self.parent)?;
+        ensure!(
+            runs.load()?.is_some(),
+            "no run has started: give a task its own worktree once the user approves the plan"
+        );
+        let (task, owner) = (task.to_owned(), owner.to_owned());
+        let work = tokio::task::spawn_blocking(move || runs.task_worktree(&task, Some(&owner))).await??;
+        Ok(work.worktree)
     }
 
     /// Starts a task in the subchat, and passes its events on to the app.

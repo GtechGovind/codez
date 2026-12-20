@@ -12,8 +12,8 @@ use codez_app::{
     features::session::{
         SessionView, hints,
         pipeline::{
-            ANSWER_PLACEHOLDER, PlanLook, TaskChange, change_summary, number_label, plan_chip, plan_look,
-            question_number, removed_tasks, task_change,
+            ANSWER_PLACEHOLDER, PlanLook, TaskChange, agent_label, change_summary, number_label, plan_chip,
+            plan_look, question_number, removed_tasks, run_label, start_choices, task_change,
         },
         state::{Entry, Row, SessionState},
     },
@@ -22,6 +22,7 @@ use codez_app::{
 use codez_backend::{
     Backend,
     domain::{AssistantMessage, Event, Message, PlanTask, SessionDetails, SessionInfo, ToolCall, Usage},
+    run::{BeforeRun, Preflight},
     session::SessionStore,
 };
 use gpui_kit::{
@@ -465,4 +466,59 @@ fn a_risky_question_is_answered_only_after_a_pick(cx: &mut TestAppContext) {
     let is_sent =
         chat.wait_for(|session| session.entries.iter().any(|entry| *entry == Entry::User(message.into())));
     assert!(is_sent, "Enter answers with the picked option");
+}
+
+#[test]
+fn the_plan_card_says_where_the_work_happens() {
+    let ready = start_choices(Some(&Preflight::Ready), false, false, 1);
+    assert_eq!(ready.approve, ("Approve and start".into(), BeforeRun::Nothing));
+    assert_eq!((ready.notice, ready.other), (None, None));
+    assert!(ready.note.contains("your folder stays as it is"));
+
+    let files = vec!["a.rs".to_owned(), "b.rs".into(), "c.rs".into()];
+    let dirty = start_choices(Some(&Preflight::Uncommitted { files }), false, false, 1);
+    assert_eq!(
+        dirty.notice.as_deref(),
+        Some("You have changes in 3 files (a.rs, b.rs, …) that are not committed.")
+    );
+    assert_eq!(dirty.approve.1, BeforeRun::CommitChanges);
+    assert_eq!(dirty.other.map(|other| other.1), Some(BeforeRun::Nothing));
+
+    let no_git = start_choices(Some(&Preflight::NotGit), false, false, 1);
+    assert_eq!(no_git.approve.1, BeforeRun::InitGit);
+    assert_eq!(no_git.other.map(|other| other.1), Some(BeforeRun::NoRun));
+
+    let fix = start_choices(Some(&Preflight::NotGit), true, true, 2);
+    assert_eq!(fix.approve, ("Approve v2".into(), BeforeRun::Nothing), "the run has started: only approve");
+}
+
+#[gpui_kit::test]
+fn without_git_the_user_chooses_how_to_start(cx: &mut TestAppContext) {
+    let messages = vec![Message::user("Load OpenRouter models"), reply(vec![call("p1", "plan", submit())])];
+    let mut plan = submit();
+    plan["version"] = json!(1);
+    plan.as_object_mut().unwrap().remove("action");
+    let mut chat = open(messages, Some(plan), cx);
+    let loaded = chat.wait_for(|session| session.preflight == Some(Preflight::NotGit));
+    assert!(loaded, "the card knows the folder has no git");
+    chat.cx.executor().allow_parking();
+    assert!(chat.cx.debug_bounds("plan-folder-notice").is_some(), "and says so");
+    chat.click("plan-approve-other");
+    let approved =
+        chat.wait_for(|session| session.plan.as_ref().is_some_and(|plan| plan.approved == Some(1)));
+    assert!(approved, "Start without git approves");
+    assert!(chat.wait_for(|session| session.run.is_none()), "with no run");
+}
+
+#[test]
+fn run_and_agent_calls_say_what_they_did() {
+    assert_eq!(run_label(&json!({"action": "merge", "task": "T1"})), "Merged T1");
+    assert_eq!(run_label(&json!({"action": "worktree", "task": "T2"})), "Made a worktree for T2");
+    assert_eq!(run_label(&json!({"action": "status"})), "Checked the run");
+    assert_eq!(
+        agent_label(&json!({"action": "start", "name": "Cache", "task": "T2"})),
+        "Started helper Cache for T2"
+    );
+    assert_eq!(agent_label(&json!({"action": "start", "name": "Reviewer"})), "Started helper Reviewer");
+    assert_eq!(agent_label(&json!({"action": "wait"})), "Waited for helpers");
 }

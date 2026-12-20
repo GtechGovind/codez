@@ -29,6 +29,7 @@ use crate::{
     llm::{AiClient, check_model, key_variable, provider_of, reads_pdf},
     project::Projects,
     questions::{Questions, Reply},
+    run::{BeforeRun, Preflight, RUN_FILE, Run, Runs, Workdir},
     session::{Session, SessionStore, to_markdown},
     tools::{
         Pipeline, Tools,
@@ -44,6 +45,8 @@ use crate::{
 #[derive(Clone)]
 pub struct Backend {
     settings_file: PathBuf,
+    /// `<home>/runs`: the worktrees of the runs, out of the user's folder.
+    runs_folder: PathBuf,
     sessions: SessionStore,
     projects: Arc<Projects>,
     keys: Keys,
@@ -59,6 +62,7 @@ impl Backend {
     pub fn new(home: &Path, keys: Keys) -> Self {
         Self {
             settings_file: home.join("settings.json"),
+            runs_folder: home.join("runs"),
             sessions: SessionStore::new(home.join("sessions")),
             projects: Arc::default(),
             keys,
@@ -224,11 +228,14 @@ impl Backend {
             None => None,
         };
         let project = self.projects.get(&session.info.folder);
-        let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
+        // A subchat follows its parent's plan, and works in its parent's run.
+        let plan_owner = session.info.parent.as_deref().unwrap_or(session_id);
+        let runs = self.runs_of(plan_owner)?;
+        let helper = session.info.parent.is_some().then(|| session_id.to_owned());
+        let workdir = Workdir::fixed(&session.info.folder).in_run(runs.clone(), helper);
+        let mut tools = Tools::new(workdir, &settings, project, self.background_of(session_id))?;
 
         let (sender, receiver) = unbounded_channel();
-        // A subchat follows its parent's plan.
-        let plan_owner = session.info.parent.as_deref().unwrap_or(session_id);
         tools = tools.with_pipeline(Pipeline {
             session_id: session_id.into(),
             plan_file: self.plan_file(plan_owner)?,
@@ -236,6 +243,8 @@ impl Backend {
             questions: self.questions.clone(),
             events: sender.clone(),
             fallback_after: FALLBACK_AFTER,
+            runs,
+            folder: session.info.folder.clone(),
         });
         // Only the parent manages subchats.
         if session.info.parent.is_none() {
@@ -299,6 +308,35 @@ impl Backend {
     /// answer and goes on; false if none waits, and the app then sends "Approved plan vN." as a message.
     /// Refused if the plan has a newer version: the user has not seen it.
     pub fn approve_plan(&self, session_id: &str, version: u32) -> Result<bool> {
+        self.approve_plan_with(session_id, version, BeforeRun::Nothing)
+    }
+
+    /// Whether a run can start in the session's folder: a git repository, and changes not committed yet.
+    pub fn run_preflight(&self, session_id: &str) -> Result<Preflight> {
+        let info = self.sessions.open(session_id)?.info;
+        Runs::preflight(&info.folder)
+    }
+
+    /// The run of the session, once the user approved its plan.
+    pub fn run(&self, session_id: &str) -> Result<Option<Run>> {
+        self.runs_of(session_id)?.load()
+    }
+
+    /// Approves the plan, and starts its run on a branch of its own, after `before` if the user chose it on
+    /// the card. Without git, and with [`BeforeRun::NoRun`], the agents work in the user's folder.
+    pub fn approve_plan_with(&self, session_id: &str, version: u32, before: BeforeRun) -> Result<bool> {
+        let runs = self.runs_of(session_id)?;
+        let folder = self.sessions.open(session_id)?.info.folder;
+        match before {
+            BeforeRun::Nothing | BeforeRun::NoRun => {}
+            BeforeRun::CommitChanges => {
+                runs.commit_user_changes(&folder, "Work in progress, before a Codez run")?;
+            }
+            BeforeRun::InitGit => runs.init_repo(&folder)?,
+        }
+        if before != BeforeRun::NoRun && Runs::preflight(&folder)? != Preflight::NotGit {
+            runs.start(&folder)?;
+        }
         plan::approve(&self.plan_file(session_id)?, version)?;
         // The waiting `plan submit` tells the app that the plan changed.
         Ok(self.questions.approve_plan(session_id))
@@ -329,6 +367,12 @@ impl Backend {
     fn with_subchats(&self, session_id: &str) -> Vec<String> {
         let subchats = self.subchats_of(session_id).unwrap_or_default();
         subchats.into_iter().map(|info| info.id).chain([session_id.to_owned()]).collect()
+    }
+
+    /// The run of a session: `run.json` next to its plan, and its worktrees in `<home>/runs/<session>`.
+    pub(crate) fn runs_of(&self, session_id: &str) -> Result<Runs> {
+        let file = self.sessions.attachments_folder(session_id)?.with_file_name(RUN_FILE);
+        Ok(Runs::new(file, self.runs_folder.join(session_id)))
     }
 
     /// Where the plan of a session is kept.
@@ -651,6 +695,8 @@ mod tests {
             questions: backend.questions.clone(),
             events,
             fallback_after: FALLBACK_AFTER,
+            runs: backend.runs_of(owner).unwrap(),
+            folder: info.folder.clone(),
         });
         (Arc::new(tools), receiver)
     }

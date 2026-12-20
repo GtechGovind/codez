@@ -1,11 +1,14 @@
 //! The card of a plan the lead submits: what the user will see change, the risks, the tasks, and Approve.
 //! An approved or older plan folds into one line; the approved one shows how far its tasks are.
 
-use codez_backend::domain::{Check, PlanTask};
+use codez_backend::{
+    domain::{Check, PlanTask},
+    run::BeforeRun,
+};
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Hsla, Stateful, div, prelude::*, px, relative};
 
 use super::{
-    pipeline::{self, PlanCard, PlanLook, TaskChange},
+    pipeline::{self, PlanCard, PlanLook, StartChoices, TaskChange},
     state::Entry,
     view::SessionPage,
 };
@@ -32,14 +35,23 @@ pub fn plan_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPage>)
             .map(|approved| approved.plan.tasks.clone()),
         _ => None,
     };
+    let choices = match look {
+        PlanLook::Waiting { is_fix } => {
+            pipeline::start_choices(session.preflight.as_ref(), session.run.is_some(), is_fix, card.version())
+        }
+        _ => pipeline::start_choices(None, true, true, card.version()),
+    };
     let card = card.clone();
     let colors = colors(cx).clone();
     let session_id = page.session.clone()?;
     Some(match look {
         PlanLook::Waiting { is_fix } => {
-            waiting(&card, is_fix, approved.as_deref(), entry, session_id, &colors, cx).into_any_element()
+            waiting(&card, is_fix, approved.as_deref(), &choices, entry, session_id, cx).into_any_element()
         }
-        look => folded(&card, &look, &colors).into_any_element(),
+        look => {
+            let branch = session.run.as_ref().map(|run| run.branch.clone());
+            folded(&card, &look, branch.as_deref(), &colors).into_any_element()
+        }
     })
 }
 
@@ -47,11 +59,12 @@ fn waiting(
     card: &PlanCard,
     is_fix: bool,
     approved: Option<&[PlanTask]>,
+    choices: &StartChoices,
     entry: usize,
     session_id: String,
-    colors: &Colors,
     cx: &mut Context<SessionPage>,
 ) -> Stateful<Div> {
+    let colors = &colors(cx).clone();
     let plan = &card.plan;
     let version = card.version();
     let chip = div()
@@ -202,15 +215,35 @@ fn waiting(
             .text_color(colors.secondary)
             .child(format!("Before starting: {}", plan.baseline))
     });
-    let approve_label = if is_fix { format!("Approve v{version}") } else { "Approve and start".into() };
-    let approve = Button::new(("plan-approve", entry), approve_label, ButtonStyle::Primary).on_click({
+    let approve_button = |id: &'static str, (label, before): (String, BeforeRun), style| {
         let page = cx.entity();
-        move |_, _, cx| {
+        let session_id = session_id.clone();
+        Button::new((id, entry), label, style).on_click(move |_, _, cx| {
             let session_id = session_id.clone();
             page.update(cx, |page, cx| {
-                page.app.update(cx, |app, cx| app.approve_plan(&session_id, version, cx))
+                page.app.update(cx, |app, cx| app.approve_plan(&session_id, version, before, cx))
             });
-        }
+        })
+    };
+    let approve = approve_button("plan-approve", choices.approve.clone(), ButtonStyle::Primary);
+    let other = choices.other.clone().map(|other| {
+        div().debug_selector(|| "plan-approve-other".into()).child(approve_button(
+            "plan-approve-other",
+            other,
+            ButtonStyle::Secondary,
+        ))
+    });
+    let notice = choices.notice.clone().map(|notice| {
+        div()
+            .debug_selector(|| "plan-folder-notice".into())
+            .mt(px(12.0))
+            .px(px(12.0))
+            .py(px(8.0))
+            .rounded(px(8.0))
+            .bg(colors.accent.opacity(0.08))
+            .text_size(scaled(13.0))
+            .text_color(colors.ink)
+            .child(notice)
     });
     let change = Button::new(("plan-change", entry), "Change…", ButtonStyle::Secondary).on_click({
         let page = cx.entity();
@@ -222,14 +255,17 @@ fn waiting(
         .gap(px(8.0))
         .mt(px(14.0))
         .child(div().debug_selector(|| "plan-approve".into()).child(approve))
+        .children(other)
         .child(div().debug_selector(|| "plan-change".into()).child(change))
-        .child(div().flex_1())
+        // Wraps on a narrow card, rather than run past its edge.
         .child(
             div()
-                .flex_none()
+                .flex_1()
+                .min_w_0()
+                .text_right()
                 .text_size(scaled(12.0))
                 .text_color(colors.faint)
-                .child("nothing changes in your folder until you approve"),
+                .child(choices.note),
         );
     div()
         .id(("plan", entry))
@@ -255,15 +291,17 @@ fn waiting(
         .child(div().flex().justify_between().child(section("Tasks", colors)).child(section("check", colors)))
         .child(div().flex().flex_col().children(tasks))
         .children(baseline)
+        .children(notice)
         .child(footer)
 }
 
 /// One line: approved with its progress, replaced, or answered.
-fn folded(card: &PlanCard, look: &PlanLook, colors: &Colors) -> Div {
+fn folded(card: &PlanCard, look: &PlanLook, branch: Option<&str>, colors: &Colors) -> Div {
     let version = card.version();
     let (words, progress) = match look {
         PlanLook::Approved { done, total } => {
-            (format!("approved · {done} of {total} done"), Some(*done as f32 / (*total).max(1) as f32))
+            let on = branch.map(|branch| format!(" · on {branch}")).unwrap_or_default();
+            (format!("approved · {done} of {total} done{on}"), Some(*done as f32 / (*total).max(1) as f32))
         }
         PlanLook::Replaced { by } => (format!("replaced by v{by}"), None),
         PlanLook::Answered if card.answer.as_deref().is_some_and(|answer| !answer.is_empty()) => {

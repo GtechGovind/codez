@@ -16,6 +16,7 @@ pub mod keys;
 pub mod llm;
 pub mod project;
 pub mod questions;
+pub mod run;
 pub mod session;
 pub mod tools;
 

@@ -27,7 +27,10 @@ use super::{
     background::{Background, watch},
     output::{LiveOutput, read_trimmed},
 };
-use crate::domain::{ProcessState, Settings};
+use crate::{
+    domain::{ProcessState, Settings},
+    run::Workdir,
+};
 
 /// How often the app gets new output of a running command.
 const LIVE_PERIOD: Duration = Duration::from_millis(250);
@@ -65,7 +68,7 @@ struct Input {
 
 pub struct Bash {
     program: PathBuf,
-    folder: PathBuf,
+    folder: Workdir,
     default_timeout: Duration,
     output_limit: usize,
     background: Arc<Background>,
@@ -92,7 +95,7 @@ pub struct BashResult {
 }
 
 impl Bash {
-    pub fn new(folder: &Path, settings: &Settings, background: Arc<Background>) -> Result<Self> {
+    pub fn new(folder: impl Into<Workdir>, settings: &Settings, background: Arc<Background>) -> Result<Self> {
         let program = match &settings.bash_path {
             Some(path) => path.clone(),
             None => find_bash()?,
@@ -193,11 +196,12 @@ impl Bash {
             .with_context(|| format!("could not create {}", output_file.display()))?;
         let stderr = file.try_clone()?;
 
+        let folder = self.folder.now();
         // `-c`, not `-lc`: loading the login profile adds about half a second on Windows.
         let mut process = CommandWrap::with_new(&self.program, |process| {
             process
                 .args(["-c", command])
-                .current_dir(&self.folder)
+                .current_dir(&folder)
                 .stdin(Stdio::null())
                 .stdout(file)
                 .stderr(stderr);

@@ -288,7 +288,11 @@ impl ProgressView {
                 _ => false,
             })
         };
-        Some(Self::new(plan, &session.questions, &session.info.id, now_ms, entry_of))
+        let mut view = Self::new(plan, &session.questions, &session.info.id, now_ms, entry_of);
+        if let Some(run) = &session.run {
+            view.state = format!("{} · on {}", view.state, run.branch).into();
+        }
+        Some(view)
     }
 }
 

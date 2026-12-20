@@ -93,7 +93,8 @@ pub fn deed(command: &Command) -> Option<PlainWords> {
 /// What a `plan` or `ask` call without a card did, in plain words: `Moved T3 to review`.
 pub fn pipeline_label(command: &Command) -> Option<&str> {
     let text = command.text.as_str();
-    command.is_lookup.then(|| text.strip_prefix("plan: ").or_else(|| text.strip_prefix("ask: ")))?
+    let label = ["plan: ", "ask: ", "run: ", "agent: "].iter().find_map(|prefix| text.strip_prefix(prefix));
+    command.is_lookup.then_some(label)?
 }
 
 /// The line about one command.

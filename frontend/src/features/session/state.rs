@@ -10,8 +10,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use codez_backend::domain::{
-    Event, Message, OpenQuestion, Plan, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+use codez_backend::{
+    domain::{
+        Event, Message, OpenQuestion, Plan, SessionDetails, SessionInfo, TaskEnd, ToolCall, Usage, title_of,
+    },
+    run::{Preflight, Run},
 };
 
 /// After this time without new text, the chat says that we wait.
@@ -45,6 +48,10 @@ pub struct SessionState {
     pub plan: Option<Plan>,
     /// Questions that wait for an answer, of this session and its subchats, oldest first.
     pub questions: Vec<OpenQuestion>,
+    /// The run of the approved plan, on its own branch. `None` before approval, and without git.
+    pub run: Option<Run>,
+    /// Whether a run can start in the folder, as of the last plan or approval.
+    pub preflight: Option<Preflight>,
     /// Changes with every change of `entries` or `task`. See [`Self::revision`].
     revision: u64,
 }
@@ -216,6 +223,8 @@ impl SessionState {
             attachments,
             plan: None,
             questions: Vec::new(),
+            run: None,
+            preflight: None,
             revision: next_revision(),
         }
     }
@@ -607,6 +616,13 @@ impl SessionState {
         if let Some(questions) = questions {
             self.questions = questions;
         }
+    }
+
+    /// The run of the session and whether one can start, as the backend has them now.
+    pub fn set_run(&mut self, run: Option<Run>, preflight: Option<Preflight>) {
+        self.changed();
+        self.run = run;
+        self.preflight = preflight;
     }
 
     /// The newest version among the plan cards.

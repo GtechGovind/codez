@@ -2,7 +2,10 @@
 //! `plan submit`. The other `plan` actions stay lines about commands, with words of their own.
 //! See `.context/pipeline.md`, "Phase 1".
 
-use codez_backend::domain::{Check, Plan, PlanInput, PlanTask, Question, Size, TaskStatus, ToolCall};
+use codez_backend::{
+    domain::{Check, Plan, PlanInput, PlanTask, Question, Size, TaskStatus, ToolCall},
+    run::{BeforeRun, Preflight},
+};
 use serde_json::Value;
 
 use super::state::{Command, CommandResult, Entry};
@@ -196,7 +199,35 @@ pub fn lookup_text(call: &ToolCall) -> Option<String> {
     match call.tool.as_str() {
         "plan" => Some(format!("plan: {}", plan_label(&call.input))),
         "ask" => Some("ask: Asked a question".into()),
+        "run" => Some(format!("run: {}", run_label(&call.input))),
+        "agent" => Some(format!("agent: {}", agent_label(&call.input))),
         _ => None,
+    }
+}
+
+/// A `run` action in plain words: `Merged T1`.
+pub fn run_label(input: &Value) -> String {
+    let task = input.get("task").and_then(Value::as_str).unwrap_or("a task");
+    match input.get("action").and_then(Value::as_str) {
+        Some("merge") => format!("Merged {task}"),
+        Some("worktree") => format!("Made a worktree for {task}"),
+        _ => "Checked the run".into(),
+    }
+}
+
+/// An `agent` action in plain words: `Started helper Cache for T2`.
+pub fn agent_label(input: &Value) -> String {
+    let text = |key| input.get(key).and_then(Value::as_str).unwrap_or_default().trim();
+    match input.get("action").and_then(Value::as_str) {
+        Some("start") => match text("task") {
+            "" => format!("Started helper {}", text("name")),
+            task => format!("Started helper {} for {task}", text("name")),
+        },
+        Some("wait") => "Waited for helpers".into(),
+        Some("message") => "Sent a helper a message".into(),
+        Some("answer") => "Answered a helper".into(),
+        Some("stop") => "Stopped a helper".into(),
+        _ => "Listed the helpers".into(),
     }
 }
 
@@ -495,4 +526,59 @@ pub fn change_summary(approved: &[PlanTask], fix: &[PlanTask]) -> String {
         .map(|(count, words)| format!("{count} {words}"))
         .collect();
     parts.join(" · ")
+}
+
+/// The buttons of a waiting plan card, and what it says about where the work happens.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StartChoices {
+    /// Above the buttons: what the user has to choose about the folder.
+    pub notice: Option<String>,
+    /// The main button.
+    pub approve: (String, BeforeRun),
+    /// The other way to start, if there is a choice.
+    pub other: Option<(String, BeforeRun)>,
+    /// At the right of the buttons.
+    pub note: &'static str,
+}
+
+/// What a waiting plan card offers. A fix, or a plan whose run started, is only approved. The first plan
+/// starts a run: without git, or with changes not committed, the user chooses how.
+pub fn start_choices(
+    preflight: Option<&Preflight>,
+    has_run: bool,
+    is_fix: bool,
+    version: u32,
+) -> StartChoices {
+    let plain = |label: String| StartChoices {
+        notice: None,
+        approve: (label, BeforeRun::Nothing),
+        other: None,
+        note: "the work happens on a branch of its own · your folder stays as it is",
+    };
+    if is_fix || has_run {
+        return plain(format!("Approve v{version}"));
+    }
+    match preflight {
+        Some(Preflight::NotGit) => StartChoices {
+            notice: Some("This folder has no git, so the agents would change your files directly.".into()),
+            approve: ("Set up git, then start".into(), BeforeRun::InitGit),
+            other: Some(("Start without git".into(), BeforeRun::NoRun)),
+            note: "git keeps your folder as it is until you accept",
+        },
+        Some(Preflight::Uncommitted { files }) => {
+            let count = match files.len() {
+                1 => format!("1 file ({})", files[0]),
+                count => {
+                    format!("{count} files ({}{})", files[..2].join(", "), if count > 2 { ", …" } else { "" })
+                }
+            };
+            StartChoices {
+                notice: Some(format!("You have changes in {count} that are not committed.")),
+                approve: ("Commit them, then start".into(), BeforeRun::CommitChanges),
+                other: Some(("Start without them".into(), BeforeRun::Nothing)),
+                note: "your changes stay in your folder either way",
+            }
+        }
+        Some(Preflight::Ready) | None => plain("Approve and start".into()),
+    }
 }

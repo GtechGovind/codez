@@ -1,6 +1,6 @@
 //! What the menu of a session does: rename, pin, duplicate, copy, archive and delete.
 
-use codez_backend::domain::SessionInfo;
+use codez_backend::{domain::SessionInfo, run::BeforeRun};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
@@ -433,6 +433,7 @@ impl AppState {
     /// Reads the plan and the open questions of a session, which events keep up to date after that.
     pub(super) fn load_pipeline(&mut self, id: &str, cx: &mut Context<Self>) {
         let id = id.to_owned();
+        self.load_run(&id, cx);
         let loaded = self.bridge.run(cx, {
             let id = id.clone();
             move |backend| (backend.plan(&id), backend.open_questions(&id))
@@ -442,6 +443,25 @@ impl AppState {
             let _ = app.update(cx, |app, cx| {
                 if let Some(session) = app.open.get_mut(&id) {
                     session.set_pipeline(plan.ok().flatten(), Some(questions));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the run of a session, and whether one can start in its folder: for the plan card.
+    pub(super) fn load_run(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        let loaded = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| (backend.run(&id), backend.run_preflight(&id))
+        });
+        cx.spawn(async move |app, cx| {
+            let (run, preflight) = loaded.await;
+            let _ = app.update(cx, |app, cx| {
+                if let Some(session) = app.open.get_mut(&id) {
+                    session.set_run(run.ok().flatten(), preflight.ok());
                     cx.notify();
                 }
             });
@@ -478,22 +498,26 @@ impl AppState {
 
     /// The user approved a version of the plan on its card. If no task waits for it, the approval goes as a
     /// message, which starts one. Then the plan is read again, as no event says that it changed.
-    pub fn approve_plan(&mut self, id: &str, version: u32, cx: &mut Context<Self>) {
+    pub fn approve_plan(&mut self, id: &str, version: u32, before: BeforeRun, cx: &mut Context<Self>) {
         let Some(session) = self.open.get_mut(id) else { return };
         let Some(message) = session.plan_card(version).map(|card| card.approve_message()) else { return };
         let id = id.to_owned();
         let approved = self.bridge.run(cx, {
             let id = id.clone();
-            move |backend| (backend.approve_plan(&id, version), backend.plan(&id))
+            move |backend| {
+                let approved = backend.approve_plan_with(&id, version, before);
+                (approved, backend.plan(&id), backend.run(&id), backend.run_preflight(&id))
+            }
         });
         cx.spawn(async move |app, cx| {
-            let (approved, plan) = approved.await;
+            let (approved, plan, run, preflight) = approved.await;
             let _ = app.update(cx, |app, cx| {
                 let Some(session) = app.open.get_mut(&id) else { return };
                 match approved {
                     Ok(has_waited) => {
                         session.approve_card(version);
                         session.set_pipeline(plan.ok().flatten(), None);
+                        session.set_run(run.ok().flatten(), preflight.ok());
                         if !has_waited {
                             app.send_to(&id, message.as_str().into(), cx);
                         }

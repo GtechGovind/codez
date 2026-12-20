@@ -9,6 +9,7 @@ pub mod output;
 pub mod plan;
 pub mod read_only;
 pub mod remember;
+pub mod run;
 pub mod search;
 pub mod team;
 
@@ -26,6 +27,7 @@ use crate::{
     domain::{Event, Settings, ToolCall},
     project::Project,
     questions::Questions,
+    run::{Runs, Workdir},
 };
 use background::Background;
 use bash::{Bash, Control};
@@ -66,6 +68,10 @@ pub struct Pipeline {
     pub events: UnboundedSender<Event>,
     /// How long a safe question waits before it takes its suggested answer.
     pub fallback_after: Duration,
+    /// The run of the plan's session: the parent's in a subchat.
+    pub runs: Runs,
+    /// The user's folder, where a run starts from.
+    pub folder: PathBuf,
 }
 
 impl Pipeline {
@@ -78,7 +84,7 @@ impl Pipeline {
 impl Tools {
     /// `background` holds the background processes of the session, which outlive this task.
     pub fn new(
-        folder: &Path,
+        folder: impl Into<Workdir>,
         settings: &Settings,
         project: Arc<Project>,
         background: Arc<Background>,
@@ -118,6 +124,7 @@ impl Tools {
         let mut specs = vec![bash::spec(), search::spec(), remember::spec(), background::spec()];
         specs.extend(self.pipeline.is_some().then(ask::spec));
         specs.extend(self.top_level().is_some().then(plan::spec));
+        specs.extend(self.top_level().is_some().then(run::spec));
         specs.extend(self.team.is_some().then(team::spec));
         specs
     }
@@ -148,6 +155,7 @@ impl Tools {
             "plan" if let Some(pipeline) = self.top_level() => {
                 plan::call(pipeline, &call.id, &call.input, control.stop).await
             }
+            "run" if let Some(pipeline) = self.top_level() => run::call(&pipeline.runs, &call.input).await,
             other => {
                 let names: Vec<&str> = self.specs().iter().map(|spec| spec.name).collect();
                 return format!("There is no tool named {other:?}. Use {}.", names.join(", "));
@@ -216,6 +224,8 @@ pub(crate) mod tests {
             questions: Questions::default(),
             events,
             fallback_after,
+            runs: Runs::new(folder.path().join(crate::run::RUN_FILE), folder.path().join("runs")),
+            folder: folder.path().join("project"),
         };
         (pipeline, receiver, folder)
     }

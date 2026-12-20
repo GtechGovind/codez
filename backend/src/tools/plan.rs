@@ -20,6 +20,7 @@ use crate::{
     },
     files::{read_json, write_json},
     questions::{Reply, now_ms},
+    run::{Preflight, Runs},
 };
 
 /// The name of the plan's file in the session's folder.
@@ -135,7 +136,10 @@ pub async fn call(
             pipeline.send(Event::PlanUpdated { plan: Box::new(plan.clone()) });
             return wait_for_approval(pipeline, call_id, &plan, stop).await;
         }
-        PlanInput::Tiny { reason, files } => change(file, |plan| tiny(plan, reason, files))?,
+        PlanInput::Tiny { reason, files } => {
+            let (plan, text) = change(file, |plan| tiny(plan, reason, files))?;
+            (plan, format!("{text}{}", start_run(pipeline)?))
+        }
         PlanInput::Task { id, status, note, owner } => {
             change(file, |plan| move_task(have(plan)?, &id, status, note, owner))?
         }
@@ -157,6 +161,22 @@ pub async fn call(
     };
     pipeline.send(Event::PlanUpdated { plan: Box::new(plan) });
     Ok(text)
+}
+
+/// A tiny change is approved by itself: its run starts at once, so that it too leaves the user's folder as
+/// it is. What the agent should know about it.
+fn start_run(pipeline: &Pipeline) -> Result<String> {
+    let folder = &pipeline.folder;
+    let note = match Runs::preflight(folder)? {
+        Preflight::NotGit => return Ok(" No git here: you work in the user's folder.".into()),
+        Preflight::Uncommitted { files } => format!(
+            " The user's uncommitted changes ({}) are not in the run.",
+            files.iter().take(5).cloned().collect::<Vec<_>>().join(", ")
+        ),
+        Preflight::Ready => String::new(),
+    };
+    let run = pipeline.runs.start(folder)?;
+    Ok(format!(" You work on {} in {}.{note}", run.branch, run.worktree.display()))
 }
 
 fn have(plan: &mut Option<Plan>) -> Result<&mut Plan> {
@@ -489,7 +509,10 @@ mod tests {
         let (pipeline, mut events, _folder) = pipeline("s1", Duration::from_secs(60));
         let text =
             run(&pipeline, json!({"action": "tiny", "reason": "typo", "files": ["a.rs"]})).await.unwrap();
-        assert_eq!(text, "Tiny change approved: change only a.rs.");
+        assert_eq!(
+            text,
+            "Tiny change approved: change only a.rs. No git here: you work in the user's folder."
+        );
         let plan = read(&pipeline.plan_file).unwrap().unwrap();
         assert!(plan.allows_changes());
         assert_eq!((plan.size, plan.tasks.len()), (Size::Tiny, 1));
