@@ -8,7 +8,7 @@ the steps myself.
 - **AC1** The agent keeps working, command after command, until the AI gives a final answer.
 - **AC2** I see the text, each command, its output and the usage as they happen.
 - **AC3** A failing command does not end the task. The AI sees the error and decides.
-- **AC4** After each turn the AI sees its context size, tokens, cost and time.
+- **AC4** After each turn the AI sees its context size, tokens and time, and the cost if the provider reports it.
 - **AC5** If the AI cannot be reached, I get a clear error, and I can send a message again.
 - **AC6** The AI knows that it is Codez, how it should work, what the app shows, and how the app is used.
 

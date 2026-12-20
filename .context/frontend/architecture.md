@@ -66,7 +66,7 @@ Codez/
    │  │  ├─ segmented.rs
    │  │  ├─ skeleton.rs
    │  │  ├─ slider.rs         the effort slider
-   │  │  ├─ table.rs          rows with columns, for usage and prices
+   │  │  ├─ table.rs          rows with columns, for usage
    │  │  ├─ thread.rs         the line of a folder, and the ring around the open session
    │  │  ├─ title.rs          large titles, whose letters stand closer
    │  │  ├─ toast.rs
@@ -129,7 +129,7 @@ this tree.
 2. `AppState` asks `bridge` to call `Backend::send`. The tokio receiver comes back.
 3. `bridge` reads each `Event` on tokio and hands it to GPUI (`cx.spawn` + `update`).
 4. `SessionState::apply(event)` changes plain data and calls `cx.notify()`.
-5. The view redraws from that state. The sidebar dot and cost card read the same state.
+5. The view redraws from that state. The sidebar dot and usage card read the same state.
 
 `Backend` is a tokio library and GPUI has its own executor, so `bridge.rs` is the only place that
 knows about both. Nothing else touches tokio.

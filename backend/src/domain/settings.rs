@@ -1,18 +1,27 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+use super::CustomProvider;
 
 /// What the user can change. A field missing from the file gets its default.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     /// Selects the provider too: `claude-opus-5-5`, `gpt-6-sol`, `gemini-4-carbon`, `groq::<model>`,
-    /// `ollama::<model>`. An ending such as `-high` sets how much the AI thinks, but not for Ollama.
+    /// `open_router::<model>`, `ollama::<model>`, or `<id>::<model>` for a [`CustomProvider`]. An ending
+    /// such as `-high` sets how much the AI thinks, for Anthropic, OpenAI and Gemini.
     pub model: String,
-    /// Replaces the provider's own address, for a gateway or a local server. Includes the version, such
-    /// as `http://localhost:8000/v1`.
+    /// From before there were custom providers, and no longer offered. Replaces the address of every other
+    /// provider, such as with `http://localhost:8000/v1`.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub endpoint: Option<String>,
+    /// The providers that the user added.
+    pub custom_providers: Vec<CustomProvider>,
+    /// The models that the user chose from a provider that Codez knows, by its id. Without an entry, all of
+    /// its models can be picked.
+    pub chosen_models: BTreeMap<String, Vec<String>>,
     /// The bash program. Found automatically if not set.
     pub bash_path: Option<PathBuf>,
     /// For commands where the AI does not set a time limit.
@@ -26,6 +35,8 @@ impl Default for Settings {
         Self {
             model: "claude-opus-5-5".into(),
             endpoint: None,
+            custom_providers: Vec::new(),
+            chosen_models: BTreeMap::new(),
             bash_path: None,
             command_timeout_s: 120,
             output_limit: 16_000,
@@ -41,7 +52,16 @@ impl Settings {
         if let Some(endpoint) = &self.endpoint {
             ensure!(is_web_address(endpoint), "the endpoint must start with http:// or https://");
         }
+        for (index, provider) in self.custom_providers.iter().enumerate() {
+            provider.check()?;
+            let is_twice = self.custom_providers[..index].iter().any(|other| other.id == provider.id);
+            ensure!(!is_twice, "two providers have the id {}", provider.id);
+        }
         Ok(())
+    }
+
+    pub fn custom_provider(&self, id: &str) -> Option<&CustomProvider> {
+        self.custom_providers.iter().find(|provider| provider.id == id)
     }
 
     /// The same settings, with the default for each value that [`Settings::check`] refuses, such as one
@@ -53,6 +73,8 @@ impl Settings {
         Self {
             model: if is_model(&self.model) { self.model } else { default.model },
             endpoint: self.endpoint,
+            custom_providers: self.custom_providers,
+            chosen_models: self.chosen_models,
             bash_path: self.bash_path,
             command_timeout_s: match self.command_timeout_s {
                 0 => default.command_timeout_s,
@@ -70,7 +92,7 @@ fn is_model(model: &str) -> bool {
     !model.trim().is_empty()
 }
 
-fn is_web_address(endpoint: &str) -> bool {
+pub(super) fn is_web_address(endpoint: &str) -> bool {
     endpoint.starts_with("http://") || endpoint.starts_with("https://")
 }
 
@@ -83,6 +105,8 @@ mod tests {
         let wrong = Settings {
             model: " ".into(),
             endpoint: None,
+            custom_providers: Vec::new(),
+            chosen_models: BTreeMap::new(),
             bash_path: None,
             command_timeout_s: 0,
             output_limit: 0,

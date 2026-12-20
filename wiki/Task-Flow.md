@@ -44,7 +44,7 @@ flowchart TD
   RETRY["Backend::retry<br/>refused: empty transcript,<br/>or it ends with a final answer"] --> START
   START["start"] --> RT["running.start(id)<br/>refused if the session already works<br/>new CancellationToken"]
   RT --> OPEN["sessions.open(id)"]
-  OPEN --> SET["settings_of(session) → settings.check()<br/>a wrong endpoint is refused"]
+  OPEN --> SET["settings_of(session) → settings.check()<br/>a wrong address is refused"]
   SET --> KEY["api_key(model)"]
   KEY --> AI["AiClient::new(settings, key)<br/>.with_attachments(folder)"]
   AI --> UM{"a new message?"}
@@ -89,7 +89,7 @@ flowchart TD
   A4 -->|Refused, and the transcript has a hand edit on trial| REST["transcript.restore: back to the last good one"] --> T0
   A4 -->|other error| RE["Err: Failed"]
   A4 -->|reply| B1["transcript.accept: the hand edit is kept"]
-  B1 --> B2["cost_usd(model, tokens) → usage.add_turn"]
+  B1 --> B2["usage.add_turn(tokens, reported cost)"]
   B2 --> B3["push Message::Assistant"]
   B3 --> B4["run_tools(calls, cut_off), see 5"]
   B4 --> B5["usage.seconds += time of the turn<br/>Event::UsageUpdated"]

@@ -99,7 +99,7 @@
     <article><h3>Real parallel work</h3><p>Reads run up to 4 at a time, dev servers keep running in the background, and a big task can split over up to 6 subchats, each with its own loop.</p></article>
     <article><h3>Knows your project, with no AI</h3><p>A SQLite index of symbols, imports and documents, ranked with BM25 and followed along the code graph. Every session starts with a map.</p></article>
     <article><h3>A featherweight context</h3><p>A short prompt and five small tools: 2,102 tokens before your message. The rest of the window is yours.</p></article>
-    <article><h3>Engineered for low cost</h3><p>Prompt caching on every turn makes the same task about 85% cheaper, and the cost of each session is always on screen.</p></article>
+    <article><h3>Engineered for low cost</h3><p>Prompt caching on every turn makes the same task about 85% cheaper, and the tokens of each session are always on screen.</p></article>
     <article><h3>A context that edits itself</h3><p>The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself.</p></article>
     <article><h3>Output that never floods</h3><p>A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away.</p></article>
     <article><h3>Leaves nothing behind</h3><p>Every command runs in its own process group, a Job Object on Windows. Stop it, and everything it started stops too.</p></article>
@@ -154,7 +154,7 @@
     <article><h3>Skills</h3><p>Know-how for one kind of work, read only when a task needs it. Add your own, for you or for one project.</p></article>
     <article><h3>Sessions by folder</h3><p>Rename, pin, duplicate, archive, search, and copy as Markdown. Select many to archive or delete them. Several can work at once.</p></article>
     <article><h3>Context you can see</h3><p>A ring shows how full it is. The transcript page shows exactly what the model gets.</p></article>
-    <article><h3>Usage</h3><p>Cost, tokens, cache share and commands, by day and by model.</p></article>
+    <article><h3>Usage</h3><p>Tokens, cache share and commands, by day and by model.</p></article>
     <article><h3>Keyboard first</h3><p><kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd> reaches everything. Light and dark themes.</p></article>
   </div>
   <picture class="wide">
@@ -164,7 +164,7 @@
   </picture>
   <div class="pair">
     <figure><img src="images/home.png" width="1920" height="1200" loading="lazy" alt="The start page, with folders as tabs and a box for the task"><figcaption>Start</figcaption></figure>
-    <figure><img src="images/usage.png" width="1920" height="1200" loading="lazy" alt="The usage page, with cost per day and per model"><figcaption>Usage</figcaption></figure>
+    <figure><img src="images/usage.png" width="1920" height="1200" loading="lazy" alt="The usage page, with tokens per day and per model"><figcaption>Usage</figcaption></figure>
   </div>
 </section>
 
@@ -194,7 +194,7 @@
   <ol class="steps">
     <li><b>Send.</b> The session is saved, edits to the transcript and messages you sent meanwhile are taken in, and the transcript goes to the model. The reply streams in.</li>
     <li><b>Run.</b> If the reply asks for commands, Codez runs them in your folder: reads 4 at a time, everything else one by one, each in its own process group. Output streams into the terminal.</li>
-    <li><b>Answer.</b> A reply without commands is the answer, and the task ends with its time and cost.</li>
+    <li><b>Answer.</b> A reply without commands is the answer, and the task ends with its time.</li>
   </ol>
   <div class="grid">
     <article><h3>Output to a file, never a pipe</h3><p>A command that leaves a process behind cannot hang the agent, and the full log is always kept.</p></article>

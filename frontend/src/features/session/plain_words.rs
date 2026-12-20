@@ -44,17 +44,7 @@ const SHELL_WORDS: [&str; 25] = [
 
 /// `None` if it is not sure.
 pub fn plain_words(command: &str) -> Option<PlainWords> {
-    let steps = shell::steps(command)?;
-    if steps.iter().any(|step| step.words.first().is_none_or(|word| SHELL_WORDS.contains(&word.as_str()))) {
-        return None;
-    }
-    let mut lines: Vec<&[Step]> = steps.chunk_by(|_, next| next.is_piped).collect();
-    let mut folder = None;
-    if lines.len() > 1 && is_change_of_folder(lines[0]) {
-        folder = Some(lines.remove(0)[0].words[1].clone());
-    }
-    lines.retain(|line| !does_nothing(line));
-    let mut deeds = lines.into_iter().map(|line| deed_of(line, command)).collect::<Option<Vec<_>>>()?;
+    let (folder, mut deeds) = deeds_of(command)?;
     // A folder made for a new file is not worth a word.
     if deeds.iter().any(|deed| deed.verb == WROTE) {
         deeds.retain(|deed| deed.verb != CREATED);
@@ -70,6 +60,48 @@ pub fn plain_words(command: &str) -> Option<PlainWords> {
         }
     }
     is_one_thing.then_some(PlainWords { verb, what, content, folder })
+}
+
+/// The files that a command wrote or changed, also if it did more: `cat > a.py <<'EOF' ...` and then the tests.
+/// In the order of the command, up to a later `cd`, which is not followed. Empty if it is not sure.
+pub fn written_in(command: &str) -> Vec<PlainWords> {
+    let (folder, deeds) = deeds_of(command).unwrap_or_default();
+    let is_file = |deed: &Deed| [WROTE, ADDED, EDITED].contains(&deed.verb);
+    let words = |Deed { verb, what, content }| PlainWords { verb, what, content, folder: folder.clone() };
+    let changes_folder =
+        |deed: &Deed| deed.verb == RAN && deed.what.iter().any(|what| what.starts_with("cd "));
+    deeds.into_iter().take_while(|deed| !changes_folder(deed)).filter(is_file).map(words).collect()
+}
+
+/// Like [`written_in`], for a command that failed: only what stands before its first other step, which is what
+/// failed. Empty if it did nothing else.
+pub fn written_first(command: &str) -> Vec<PlainWords> {
+    let (folder, deeds) = deeds_of(command).unwrap_or_default();
+    let is_file = |deed: &Deed| [WROTE, ADDED, EDITED, CREATED].contains(&deed.verb);
+    if deeds.iter().all(is_file) {
+        return Vec::new();
+    }
+    let written = deeds.into_iter().take_while(is_file).filter(|deed| deed.verb != CREATED);
+    written
+        .map(|Deed { verb, what, content }| PlainWords { verb, what, content, folder: folder.clone() })
+        .collect()
+}
+
+/// The folder of a `cd folder &&` at the start, and what each line of the command did. `None` if it is not
+/// sure.
+fn deeds_of(command: &str) -> Option<(Option<String>, Vec<Deed>)> {
+    let steps = shell::steps(command)?;
+    if steps.iter().any(|step| step.words.first().is_none_or(|word| SHELL_WORDS.contains(&word.as_str()))) {
+        return None;
+    }
+    let mut lines: Vec<&[Step]> = steps.chunk_by(|_, next| next.is_piped).collect();
+    let mut folder = None;
+    if lines.len() > 1 && is_change_of_folder(lines[0]) {
+        folder = Some(lines.remove(0)[0].words[1].clone());
+    }
+    lines.retain(|line| !does_nothing(line));
+    let deeds = lines.into_iter().map(|line| deed_of(line, command)).collect::<Option<Vec<_>>>()?;
+    Some((folder, deeds))
 }
 
 /// A program can fail although the whole command went well, as in `cat missing; ls`. Then it says so.
@@ -384,6 +416,26 @@ mod tests {
         assert_eq!(words.what, ["\"foo\" in src"]);
         assert_eq!(plain_words("rg -n -efoo -e bar src").unwrap().verb, RAN);
         assert_eq!(option("-A3", "n", "A"), Some(Value::Attached('A', "3")));
+    }
+
+    #[test]
+    fn files_written_among_other_steps_are_known() {
+        let names = |command: &str| -> Vec<(&str, String)> {
+            let written = written_in(command);
+            written
+                .into_iter()
+                .flat_map(|words| words.what.into_iter().map(move |what| (words.verb, what)))
+                .collect()
+        };
+        let command = "mkdir -p a && cat > a/b.py <<'EOF'\nx = 1\nEOF\nsed -i 's/a/b/' c.py\npython3 -m unittest 2>&1 | tail -8";
+        assert_eq!(names(command), [(WROTE, "a/b.py".to_owned()), (EDITED, "c.py".to_owned())]);
+        let content = written_in(command)[0].content.clone().unwrap();
+        assert_eq!(command[content].trim_end(), "x = 1");
+        assert_eq!(written_first(command), written_in(command), "the tests failed, not the writing");
+        assert!(written_first("cargo test && echo a > b.rs").is_empty());
+        assert!(written_first("echo a > b.rs").is_empty(), "the writing failed");
+        assert!(names("cargo test && ls").is_empty());
+        assert!(names("cargo test; cd src; echo a > b.rs").is_empty(), "the folder is not known");
     }
 
     #[test]

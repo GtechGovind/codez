@@ -51,4 +51,4 @@ Nothing else is sent.
 
 ## Usage
 
-The **Usage** page shows cost, tokens, cache share and commands, by day and by model.
+The **Usage** page shows tokens, cache share and commands, by day and by model, and what is left to use at providers that tell it.

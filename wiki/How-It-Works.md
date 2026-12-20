@@ -35,7 +35,7 @@ sequenceDiagram
         Tools-->>Agent: output, start and end within 16 KB
         You-)Agent: a message sent while it works waits for the next step
     end
-    Agent-->>App: Done, with the answer and its cost
+    Agent-->>App: Done, with the answer and its usage
 ```
 
 ## One task, step by step
@@ -65,7 +65,7 @@ Every step and branch, with the function that does it, is drawn in [Task flow](T
 | Output | `backend/src/tools/output.rs` | The model reads the start and the end within 16 KB. The middle is never loaded, so gigabytes are safe |
 | `process` | `backend/src/tools/background.rs` | Up to 8 servers or watchers per session, which outlive the task |
 | `agent` | `backend/src/tools/team.rs` | Up to 6 subchats at once, each a session with its own loop. Only the parent leads them |
-| LLM layer | `backend/src/llm/` | One client for every provider through genai. Streams, retries from 1 to 16 seconds and honours `retry-after`, plans the prompt cache, and prices every turn |
+| LLM layer | `backend/src/llm/` | One client for every provider through genai. Streams, retries from 1 to 16 seconds and honours `retry-after`, plans the prompt cache, loads the models of each provider, and counts every turn |
 | Project index | `backend/src/project/` | Symbol chunks without a parser, imports and links, document text, in one SQLite file. BM25 search that follows the code graph |
 | Sessions | `backend/src/session/` | Plain JSON. A transcript edit is on trial until the provider accepts it, and rolls back if refused |
 | Bridge | `frontend/src/bridge.rs` | Between GPUI and tokio. Events arrive in batches: one redraw per batch |

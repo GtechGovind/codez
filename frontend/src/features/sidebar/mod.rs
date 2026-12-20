@@ -1,13 +1,13 @@
 //! Story F3: find my sessions. Their menu is in `session_menu`.
 
 pub mod clock;
-pub mod cost_card;
 pub mod folders;
 mod rename;
 mod selecting;
 pub mod selection;
 pub mod session_row;
 pub mod subchats;
+pub mod usage_card;
 
 use std::{
     collections::{HashMap, HashSet},
@@ -394,7 +394,7 @@ impl Sidebar {
         rows
     }
 
-    /// Settings, and what today cost.
+    /// Settings, and what today used.
     fn bottom(&self, clock: Clock, cx: &Context<Self>) -> Div {
         let settings = ui::round_button("settings", IconName::Tune, cx)
             .tooltip(ui::tooltip("Settings"))
@@ -407,7 +407,7 @@ impl Sidebar {
             .pt(px(16.0))
             .pb(px(2.0))
             .child(settings)
-            .child(self.costs(clock, cx))
+            .child(self.usage_card(clock, cx))
     }
 
     /// A click does the same as the shortcut of `action`.

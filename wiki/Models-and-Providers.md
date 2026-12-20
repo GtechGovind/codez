@@ -1,12 +1,17 @@
 # Models and providers
 
 Codez works with Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, local models with Ollama, and any
-endpoint that speaks one of their APIs.
+server that speaks OpenAI's chat format.
 
 ## Choosing a model
 
 Press <kbd>⌘</kbd> <kbd>M</kbd> (<kbd>Ctrl</kbd> <kbd>M</kbd>) to switch the model. The new model takes over from
-the next task, with the whole transcript. The default for new sessions is in **Settings → Models and prices**.
+the next task, with the whole transcript. The default for new sessions is in **Settings → Models**.
+
+The providers are on the left and their models on the right. The search goes through all of them. Codez loads the
+models from each provider when you save its key, and again after a day. **Refresh** in **Settings → Providers and
+keys** does it now, and **Models** there chooses which ones show.
+Models that cost nothing at OpenRouter say **Free**; type "free" to see them all.
 
 ## Model names
 
@@ -39,12 +44,23 @@ of the provider. If none is saved, Codez uses a variable such as `OPENAI_API_KEY
 
 A local model costs nothing and your code never leaves your computer.
 
-## Gateways and your own endpoint
+## Your own provider
 
-Set **Custom address** in **Settings → Models and prices** to use a gateway or a local server, with the version in the
-address, such as `http://localhost:8000/v1`.
+Use this for a gateway or a server of your own that speaks OpenAI's chat format:
 
-## Prices
+1. In **Settings → Providers and keys**, choose **Add**, then **Custom**.
+2. Type a name, the address with its version, such as `http://localhost:8000/v1`, and the key if it needs one.
+3. The models endpoint is filled in from the address. Change it if yours is different.
+4. Choose **Load models** and tick the ones to use. If the server has no list, choose **Type names**.
 
-Codez shows the cost of every session from the list prices of the providers, in dollars per million tokens. The
-price table is in **Settings → Models and prices**.
+**Edit** changes any of this later, or removes the provider. Pick models that can use tools, because Codez works with
+them.
+
+A **Custom address** from an older version keeps working. It shows in **Settings → Models** until you clear it. While
+it is set, the models of the known providers are not loaded.
+
+## Cost and what is left
+
+Codez counts tokens and never estimates money. A cost shows only where the provider reports it with each reply, such as
+OpenRouter. The usage page shows what is left to use at OpenRouter and DeepSeek. The other providers do not tell it
+to a normal key.

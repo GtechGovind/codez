@@ -106,6 +106,8 @@ pub fn failure_title(failure: Failure, provider: Option<&str>) -> String {
     match failure {
         Failure::NoKey => format!("{provider} has no API key"),
         Failure::KeyRejected => format!("{provider} rejected the API key"),
+        Failure::NoCredit => format!("{provider} has too little credit"),
+        Failure::Busy => "This model is busy right now".into(),
         Failure::NoSuchModel => "This model does not exist".into(),
         Failure::Unreachable => format!("{provider} does not answer"),
         Failure::Other => "Something went wrong".into(),

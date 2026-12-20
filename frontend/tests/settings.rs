@@ -3,7 +3,9 @@
 mod support;
 
 use codez_app::{
-    features::settings::state::{Field, KeyStatus, Page, SHELL, Search, Storage, key_status},
+    features::settings::state::{
+        Field, KeyStatus, Page, SHELL, Search, Storage, ago, key_status, models_url_of, without_scheme,
+    },
     models::{ANTHROPIC, OPENAI},
     preferences::Preferences,
 };
@@ -140,4 +142,16 @@ fn storage_counts_all_files() {
     assert_eq!(storage, Storage { files: 2, bytes: 3000 });
     assert_eq!(storage.size(), "3 KB");
     assert_eq!(Storage { files: 1, bytes: 38 * 1024 * 1024 }.size(), "38 MB");
+}
+
+#[test]
+fn the_models_endpoint_follows_from_the_address() {
+    assert_eq!(models_url_of(" https://llm.example.com/v1/ "), "https://llm.example.com/v1/models");
+    assert_eq!(models_url_of(""), "");
+    assert_eq!(without_scheme("http://localhost:11434/"), "localhost:11434");
+}
+
+#[test]
+fn the_age_of_the_models_is_short() {
+    assert_eq!([5, 60, 7_300, 200_000].map(ago), ["just now", "1 minute ago", "2 hours ago", "2 days ago"]);
 }

@@ -4,7 +4,8 @@ Everything is in `.codez` in your home folder, except the API keys and the index
 
 | File | Content |
 |---|---|
-| `settings.json` | Model, endpoint and limits |
+| `settings.json` | Model, custom providers, chosen models and limits |
+| `models.json` | The models that each provider offered last |
 | `window.json` | Theme, text size and panes |
 | `sessions/<id>/session.json` | Title, folder, dates and usage |
 | `sessions/<id>/transcript.json` | The messages |

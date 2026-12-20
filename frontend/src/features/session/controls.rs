@@ -72,7 +72,8 @@ impl Composer {
 
     fn model_pill(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let app = self.app.read(cx);
-        let label = models::label(app.model()).to_owned();
+        let label = models::short_label(app.model()).to_owned();
+        let is_free = models::find(app.model()).is_some_and(|model| model.is_free);
         let is_open = app.overlay == Some(Overlay::ModelPicker);
         let ink = if is_home { colors(cx).quiet } else { colors(cx).composer_text };
         let open = motion::presence("model-menu", is_open, motion::STANDARD, window, cx);
@@ -81,6 +82,7 @@ impl Composer {
             .when(!is_home, |pill| pill.pl_0())
             .font_weight(FontWeight::MEDIUM)
             .child(div().min_w_0().max_w(px(220.0)).truncate().child(label))
+            .children(is_free.then(|| ui::free_badge(cx)))
             .child(chevron(11.0, ink, open))
             // Not over its own open menu.
             .when(!is_open, |pill| pill.tooltip(ui::tooltip(format!("Switch model ({MAIN_KEY}{KEY_GAP}M)"))));

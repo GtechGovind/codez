@@ -11,7 +11,14 @@ use gpui_kit::{
 };
 
 use super::CodeBlocks;
-use crate::{features::session::links::FilePaths, preferences::Preferences, theme};
+use crate::{
+    features::session::{
+        find::{in_code, state::ranges_of},
+        links::FilePaths,
+    },
+    preferences::Preferences,
+    theme,
+};
 
 struct Reply {
     text: Entity<TextViewState>,
@@ -116,4 +123,34 @@ fn a_long_patch_shows_its_first_rows_until_shown_whole(cx: &mut TestAppContext) 
     let shown = height(cx);
     click("diff-show-all", cx);
     assert!(height(cx) > shown * 4.0, "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_match_in_folded_lines_opens_the_block(cx: &mut TestAppContext) {
+    let code: Vec<String> = (1..=240).map(|line| format!("let a{line} = {line};")).collect();
+    let reply = format!("```rust\n{}\n```", code.join("\n"));
+    let cx = show(&reply, PathBuf::new(), cx);
+    let folded = height(cx);
+    let find = |query: &'static str, cx: &mut VisualTestContext| {
+        let text = cx.new(|cx| TextViewState::markdown(&reply, cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let text = text.read(cx).rendered_text();
+            let range = ranges_of(query, text.as_str()).first().cloned().expect("it is there");
+            in_code::set(query.into(), Some((text, range)), cx);
+            in_code::reveal(cx);
+            window.refresh();
+        });
+        cx.run_until_parked();
+    };
+    find("let a3 ", cx);
+    assert_eq!(height(cx), folded, "the line shows already");
+    find("let a200 ", cx);
+    assert!(height(cx) > folded * 10.0);
+    assert!(!cx.update(|_, cx| in_code::take_reveal(cx)), "the line asked to be scrolled to");
+    cx.update(|window, cx| {
+        in_code::clear(cx);
+        window.refresh();
+    });
+    assert_eq!(height(cx), folded, "it folds again");
 }

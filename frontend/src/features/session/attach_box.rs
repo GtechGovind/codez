@@ -505,17 +505,24 @@ impl Composer {
     fn context_line(&self, cx: &App) -> Option<Div> {
         let model = self.app.read(cx).model();
         let has_pictures = self.items.iter().any(|item| item.kind == Kind::Picture);
-        // The models in the list all see pictures. A local one may not.
-        let pictures = (has_pictures && models::find(model).is_none()).then(|| {
-            let text = format!(
-                "{} may not see pictures. Its answer will say so if it cannot.",
-                models::label(model)
-            );
-            div().text_caption().text_color(colors(cx).secondary).child(text)
+        let sees_pictures = if has_pictures { models::sees_pictures(model) } else { Some(true) };
+        let pictures = (sees_pictures != Some(true)).then(|| {
+            let name = models::short_label(model);
+            let (text, color) = match sees_pictures {
+                Some(_) => (
+                    format!("{name} cannot see pictures. Switch the model to send them."),
+                    colors(cx).stop_text,
+                ),
+                None => (
+                    format!("{name} may not see pictures. Its answer will say so if it cannot."),
+                    colors(cx).secondary,
+                ),
+            };
+            div().text_caption().text_color(color).child(text)
         });
         let tokens: u64 = self.items.iter().map(|item| item.tokens).sum();
         let size = (tokens >= 1000).then(|| {
-            let window = models::find(model).map(|model| model.context_window);
+            let window = models::find(model).and_then(|model| model.context_window);
             let share = window.map_or(0.0, |window| tokens as f64 / window as f64);
             let (text, color) = match share > WARN_SHARE {
                 true => (
@@ -729,7 +736,8 @@ pub(super) fn append_within(draft: &mut Draft, other: Draft) -> bool {
 
 fn is_picture_name(path: &Path) -> bool {
     let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
-    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"))
+    let known = ["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "bmp"];
+    extension.is_some_and(|extension| known.contains(&extension.as_str()))
 }
 
 /// Over a page that has the composer, while something is dragged: files dropped anywhere on it are added,

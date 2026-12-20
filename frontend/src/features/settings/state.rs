@@ -49,7 +49,7 @@ impl Page {
         match self {
             Page::Providers => "Providers and keys",
             Page::Agent => "Agent and commands",
-            Page::Models => "Models and prices",
+            Page::Models => "Models",
             Page::Appearance => "Appearance",
             Page::Shortcuts => "Keyboard shortcuts",
             Page::Data => "Data and storage",
@@ -63,7 +63,7 @@ impl Page {
                 MAIN_PROVIDERS.map(provider_row).into_iter().chain([OTHER_PROVIDER, OLLAMA]).collect()
             }
             Page::Agent => vec![RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT],
-            Page::Models => vec![DEFAULT_MODEL, ENDPOINT, PRICES],
+            Page::Models => vec![DEFAULT_MODEL],
             Page::Appearance if crate::platform::glass::IS_AVAILABLE => {
                 vec![THEME, GLASS, TRANSPARENCY, GLASS_BLUR, GLASS_TINT, TEXT_SIZE, ANIMATIONS]
             }
@@ -90,7 +90,8 @@ pub fn provider_row(provider: Provider) -> Row {
     row(provider.name, "api key provider")
 }
 
-pub const OTHER_PROVIDER: Row = row("Add another provider", "api key groq xai deepseek openrouter");
+pub const OTHER_PROVIDER: Row =
+    row("Add a provider", "api key groq xai deepseek openrouter custom address endpoint url gateway server");
 pub const OLLAMA: Row = row("Ollama, local", "provider address url offline");
 
 pub const RUN_WITHOUT_ASKING: Row = row("Codez runs commands without asking", "permission approve");
@@ -100,7 +101,6 @@ pub const OUTPUT_LIMIT: Row = row("Output the AI sees per command", "limit bytes
 
 pub const DEFAULT_MODEL: Row = row("Default model", "ai");
 pub const ENDPOINT: Row = row("Custom address", "endpoint url gateway server");
-pub const PRICES: Row = row("Price table", "cost dollars tokens money estimate");
 
 pub const THEME: Row = row("Theme", "dark light system colour color");
 pub const GLASS: Row = row("Glass", "transparent transparency blur translucent window");
@@ -171,6 +171,33 @@ pub fn key_status(
     }
 }
 
+/// Where a server with this address usually lists its models.
+pub fn models_url_of(address: &str) -> String {
+    match address.trim().trim_end_matches('/') {
+        "" => String::new(),
+        address => format!("{address}/models"),
+    }
+}
+
+/// `https://llm.example.com/v1` -> `llm.example.com/v1`
+pub fn without_scheme(address: &str) -> &str {
+    let address = address.split_once("://").map_or(address, |(_, address)| address);
+    address.trim_end_matches('/')
+}
+
+/// `just now`, `2 hours ago`.
+pub fn ago(seconds: u64) -> String {
+    const MINUTE: u64 = 60;
+    const HOUR: u64 = 60 * MINUTE;
+    const DAY: u64 = 24 * HOUR;
+    match seconds {
+        0..MINUTE => "just now".into(),
+        MINUTE..HOUR => format!("{} ago", count(seconds / MINUTE, "minute")),
+        HOUR..DAY => format!("{} ago", count(seconds / HOUR, "hour")),
+        _ => format!("{} ago", count(seconds / DAY, "day")),
+    }
+}
+
 // ---- Values the user types ----
 
 /// A setting with a text field.
@@ -231,7 +258,9 @@ impl Field {
                 )
             }
             Field::Endpoint => {
-                "For a gateway or your own server. Replaces the address of the provider.".into()
+                "From an older version. Replaces the address of every provider. Clear it, and add your server \
+                 as a custom provider instead."
+                    .into()
             }
             Field::TextSize => return None,
         })

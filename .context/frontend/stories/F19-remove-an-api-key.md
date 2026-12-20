@@ -6,13 +6,13 @@ leaked, without opening the system's key store.
 **Today:** Settings has Add key, Replace and Cancel only. `Backend::delete_api_key` exists but nothing calls it,
 while `wiki/Settings.md` says the key can be removed.
 
-**Design:** the provider row of Settings › Providers (F11), with a Remove button next to Replace.
+**Design:** the provider row of Settings › Providers (F11), with "Remove key" after Edit.
 
 **Backend:** `delete_api_key` (story 2).
 
 ## Acceptance criteria
 
-- **AC1** A provider with a saved key shows Remove next to Replace.
+- **AC1** A provider with a saved key shows "Remove key" after Edit.
 - **AC2** Remove asks first, names the provider, and starts at Cancel.
 - **AC3** After removing, the key is gone from the key store, the row shows Add key, and the model picker marks
   the provider as not connected, unless an environment variable still gives a key; then the row says so.

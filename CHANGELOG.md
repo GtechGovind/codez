@@ -5,6 +5,42 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Codez loads the models of every provider by itself, such as the 300 and more of OpenRouter. Refresh in the settings
+  loads them again, and Models chooses which ones show.
+- Custom providers: add any server that speaks OpenAI's chat format with its address, key and models endpoint, then
+  tick the models to use. They can be changed later.
+- HEIC, TIFF and BMP pictures can be added on a Mac. Codez says when the chosen model cannot see pictures.
+- Usage shows what is left to use at OpenRouter and DeepSeek, as they tell it.
+
+### Changed
+
+- The first start offers every provider, also OpenRouter, Groq, xAI, DeepSeek and your own server. The model and the
+  folder can be skipped.
+- The model picker has the providers on the left and their models on the right. The search goes through all of them.
+  Free models of OpenRouter say Free, and a search for "free" lists them.
+- The message box shows the model without its maker, and a Free mark, so that the name is not cut off.
+- Usage and the sidebar show tokens. A cost shows only where the provider reports it.
+
+### Removed
+
+- The price table and the costs estimated from it, also for older sessions.
+- The Custom address setting. One that is set keeps working until it is cleared; custom providers take its place.
+
+### Fixed
+
+- A small credit at OpenRouter no longer stops every message with error 402: Codez asks for a reply that fits it.
+- Pictures that Codez draws were cut halfway: it now shows the SVG itself instead of a square thumbnail of it.
+- Scrolling up into a long reply no longer leaves the messages and pictures below it as empty space.
+- The Files tab misses no file that a command writes among other steps, such as before running the tests.
+- A very tall or wide picture in a message no longer covers the chat, and photos of a phone are the right way up.
+- An error of a company behind OpenRouter shows its own words instead of "Provider returned error", and a busy model is
+  called busy.
+- "Tokens today" no longer drops to 0 while a session of an earlier day works.
+- Find (⌘F) marks what it finds in code blocks too, opens a folded block for it and scrolls to its line.
+- No light bands above and below the chat with glass in the light theme.
+
 ## [0.4.0] - 2026-12-20
 
 ### Added

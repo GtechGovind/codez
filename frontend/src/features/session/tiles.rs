@@ -229,7 +229,17 @@ impl RenderOnce for SentPicture {
             .border_1()
             .border_color(colors(cx).line)
             .bg(colors(cx).fill)
-            .child(img(source(&self.picture)).size_full().rounded(px(11.0)).object_fit(ObjectFit::Contain))
+            .relative()
+            // Out of the layout: in it, a very tall picture would be as high as its file, over the chat below.
+            .child(
+                img(source(&self.picture))
+                    .absolute()
+                    .inset_0()
+                    .size_full()
+                    .rounded(px(11.0))
+                    .object_fit(ObjectFit::Contain)
+                    .debug_selector(|| "sent-picture".into()),
+            )
             .cursor_pointer()
             .hover(move |frame| frame.border_color(hovered))
             .tooltip(ui::tooltip("Open large"))

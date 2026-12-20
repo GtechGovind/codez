@@ -19,12 +19,12 @@ use gpui_kit::{
 
 use super::{
     OutputPane,
-    state::{WrittenFile, written_files},
+    state::{WrittenFile, paths_of, written_files},
     text::LongText,
 };
 use crate::{
     app::SessionState,
-    features::session::{hints::deed, plain_words::ADDED},
+    features::session::{hints::written, plain_words::ADDED},
     theme::{Colors, TextStyles, Theme, code, colors, radius, tokens::scaled},
     ui,
 };
@@ -150,16 +150,16 @@ fn content_of(file: &WrittenFile) -> Option<(String, Option<&'static str>)> {
     file.content.clone().map(|content| (content, Some(note)))
 }
 
-/// The text of a file before the session changed it: none for a file that Codez wrote in full, the last
-/// commit for a changed file in git, or the text without what `>>` added at its end.
+/// The text of a file before the session changed it: the last commit for a file in git, also if Codez wrote
+/// all of it again, none for a new file, or the text without what `>>` added at its end.
 fn old_text(source: &Source, now: &str) -> Option<String> {
     if Files::is_linked(&source.file) {
         return None;
     }
-    if source.file.is_new {
-        return Some(String::new());
-    }
     committed(&source.file.path).or_else(|| {
+        if source.file.is_new {
+            return Some(String::new());
+        }
         let appended = source.appended.as_deref()?;
         now.strip_suffix(appended).map(str::to_owned)
     })
@@ -190,7 +190,10 @@ fn read(source: &Source) -> Option<Read> {
 /// What the last command of a file added at its end, if it only added.
 fn appended_of(session: &SessionState, file: &WrittenFile) -> Option<String> {
     let command = session.commands().nth(file.command)?;
-    deed(command).filter(|words| words.verb == ADDED).and(file.content.clone())
+    let start = &session.info.folder;
+    let written = written(command);
+    let words = written.iter().rfind(|words| paths_of(start, words).contains(&file.path))?;
+    (words.verb == ADDED).then(|| file.content.clone()).flatten()
 }
 
 /// Whether the command that wrote a file ended, so that the file is as it left it. A file from a link has

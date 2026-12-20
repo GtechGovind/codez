@@ -3,6 +3,7 @@
 //! Every feature reads this and calls its methods. Features never call each other.
 
 mod background;
+mod providers;
 mod session_actions;
 
 use std::{
@@ -14,7 +15,9 @@ use std::{
 };
 
 use anyhow::Result;
-use codez_backend::domain::{Event, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd};
+use codez_backend::domain::{
+    Balance, Event, ModelList, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd,
+};
 use gpui_kit::{
     App, Context, Entity, EventEmitter, Global, PathPromptOptions, SharedString, Task, prelude::*,
 };
@@ -131,6 +134,14 @@ pub struct AppState {
     pub ollama_models: Option<Vec<String>>,
     /// Where Ollama answered the last time, such as a custom address.
     pub ollama_address: Option<String>,
+    /// The models of each provider, by its id, as they were last loaded.
+    pub loaded_models: HashMap<String, ModelList>,
+    /// The providers whose models are being loaded.
+    pub loading_models: HashSet<&'static str>,
+    /// Why the models of a provider could not be loaded.
+    pub model_problems: HashMap<&'static str, String>,
+    /// What is left to use, for the providers that tell it.
+    pub balances: HashMap<&'static str, Balance>,
     /// Goes up when a key is saved or removed, so that an older check of the keys does not undo it.
     key_generation: u64,
     /// The provider whose key field the settings open when they show next.
@@ -163,6 +174,8 @@ impl AppState {
         // A damaged file must not stop the app: it then starts with the defaults.
         let settings = backend.settings().unwrap_or_default();
         let sessions = backend.list_sessions().unwrap_or_default();
+        let loaded_models = backend.models();
+        models::set_groups(&settings, &loaded_models, None);
         Self {
             route: if preferences.onboarded { Route::Session } else { Route::Onboarding },
             home,
@@ -179,6 +192,10 @@ impl AppState {
             loading_since: None,
             connected: None,
             rejected: HashSet::new(),
+            loaded_models,
+            loading_models: HashSet::new(),
+            model_problems: HashMap::new(),
+            balances: HashMap::new(),
             key_generation: 0,
             checks_done: 0,
             key_wanted: None,
@@ -924,6 +941,7 @@ impl AppState {
         edit(&mut settings);
         self.bridge.backend().save_settings(&settings)?;
         self.settings = settings;
+        self.update_groups();
         cx.notify();
         Ok(())
     }
@@ -1015,6 +1033,8 @@ impl AppState {
         self.rejected.remove(provider.id);
         self.connected.get_or_insert_default().insert(provider.id);
         self.key_generation += 1;
+        self.balances.remove(provider.id);
+        self.load_models(provider, cx);
         cx.notify();
         Ok(())
     }
@@ -1034,6 +1054,7 @@ impl AppState {
         if let Some(connected) = self.connected.as_mut() {
             connected.remove(provider.id);
         }
+        self.balances.remove(provider.id);
         self.key_generation += 1;
         self.check_providers(cx);
         match env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty()) {
@@ -1050,6 +1071,7 @@ impl AppState {
     pub fn is_connected(&self, provider: Provider) -> bool {
         match provider.id {
             id if id == models::OLLAMA.id => self.ollama_models.is_some(),
+            _ if provider.is_custom() => true,
             id => self.connected.as_ref().is_some_and(|connected| connected.contains(id)),
         }
     }
@@ -1067,7 +1089,8 @@ impl AppState {
                 let saved = backend.has_api_key(provider.key_model).unwrap_or(false);
                 saved || env::var_os(provider.key_variable).is_some_and(|key| !key.is_empty())
             };
-            let with_key = models::providers().filter(|provider| *provider != models::OLLAMA).filter(has_key);
+            let with_key =
+                models::known_providers().filter(|provider| *provider != models::OLLAMA).filter(has_key);
             let ollama = ollama::installed_models(endpoint.as_deref()).ok();
             (with_key.map(|provider| provider.id).collect(), ollama)
         });
@@ -1084,6 +1107,7 @@ impl AppState {
                 app.checks_done += 1;
                 let (address, models) = ollama.unzip();
                 app.ollama_models = models;
+                app.update_groups();
                 app.ollama_address = address.or(app.ollama_address.take());
                 cx.notify();
             });

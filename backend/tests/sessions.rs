@@ -92,6 +92,7 @@ fn a_session_of_an_older_version_opens() {
     let opened = store.open(&session.info.id).unwrap();
     assert_eq!(opened.info.model.as_deref(), Some("gpt-6-sol"), "the model of the last reply");
     assert_eq!(opened.info.usage.seconds, 2.0);
+    assert_eq!(opened.info.usage.reported_cost_usd, None, "the old cost was worked out, not reported");
 }
 
 #[test]
@@ -102,11 +103,11 @@ fn each_model_has_its_own_usage() {
     usage.add_turn("a", tokens, Some(0.5));
     usage.add_turn("b", tokens, None);
 
-    let a = ModelUsage { input_tokens: 20, cached_tokens: 8, output_tokens: 10, cost_usd: Some(1.0) };
-    let b = ModelUsage { input_tokens: 10, cached_tokens: 4, output_tokens: 5, cost_usd: None };
+    let a =
+        ModelUsage { input_tokens: 20, cached_tokens: 8, output_tokens: 10, reported_cost_usd: Some(1.0) };
+    let b = ModelUsage { input_tokens: 10, cached_tokens: 4, output_tokens: 5, reported_cost_usd: None };
     assert_eq!(usage.by_model, [("a".into(), a), ("b".into(), b)].into());
-    // A turn of a model with no price is counted apart, and the known cost goes on adding up.
-    assert_eq!((usage.input_tokens, usage.cost_usd, usage.unpriced_turns), (30, Some(1.0), 1));
+    assert_eq!((usage.input_tokens, usage.reported_cost_usd), (30, Some(1.0)));
 }
 
 #[test]

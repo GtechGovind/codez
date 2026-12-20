@@ -10,8 +10,8 @@ use gpui_kit::{
 };
 
 use crate::{
-    app::AppState,
-    models::{label, provider_of},
+    app::{AppState, Route},
+    models::{known_providers, label, provider_of},
     numbers::thousands,
     platform::utc_offset_s,
     theme::{
@@ -20,7 +20,7 @@ use crate::{
     },
     ui,
 };
-use state::{Day, Range, Summary, dollars, tokens};
+use state::{Day, Range, Summary, about_balance, money, tokens};
 
 const WIDTH: f32 = 920.0;
 const BAR_HEIGHT: f32 = 112.0;
@@ -31,16 +31,26 @@ pub struct UsageView {
     range: Range,
     /// The user chose another range. Until then nothing has to fade in.
     has_changed: bool,
+    is_shown: bool,
 }
 
 impl UsageView {
     pub fn new(app: Entity<AppState>, _: &mut Window, cx: &mut Context<Self>) -> Self {
-        cx.observe(&app, |_, _, cx| cx.notify()).detach();
-        Self { app, range: Range::Week, has_changed: false }
+        cx.observe(&app, |view: &mut Self, app, cx| {
+            let was_shown = view.is_shown;
+            view.is_shown = app.read(cx).route == Route::Usage;
+            if view.is_shown && !was_shown {
+                app.update(cx, |app, cx| app.load_balances(cx));
+            }
+            cx.notify();
+        })
+        .detach();
+        let is_shown = app.read(cx).route == Route::Usage;
+        Self { app, range: Range::Week, has_changed: false, is_shown }
     }
 
     fn header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let note = "Estimated from token counts and the price table. Local models are free.";
+        let note = "Tokens are counted by Codez. Money comes from the provider.";
         let title = div()
             .flex()
             .flex_col()
@@ -74,28 +84,51 @@ impl UsageView {
 }
 
 fn tiles(summary: &Summary, cx: &App) -> impl IntoElement {
-    let output = div()
-        .text_size(scaled(text_size::HEADING))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(colors(cx).secondary)
-        .child(format!("/ {}", tokens(summary.output_tokens)));
     let mut tiles = vec![
-        tile("Cost", if summary.is_free() { "Free".into() } else { dollars(summary.cost_usd) }, None, cx),
-        tile("Tokens in / out", tokens(summary.input_tokens), Some(output), cx),
+        tile("Tokens in", tokens(summary.input_tokens), None, cx),
+        tile("Tokens out", tokens(summary.output_tokens), None, cx),
         tile("From cache", summary.cached_share(), None, cx),
     ];
     if !summary.models.is_empty() {
         tiles.push(tile("Commands run", thousands(summary.commands), None, cx));
     }
-    let tiles = tiles.into_iter().map(|tile| div().flex_1().min_w(px(170.0)).child(tile));
-    div().flex().flex_wrap().gap(px(12.0)).children(tiles)
+    in_a_row(tiles)
+}
+
+/// What is left to use, for the providers that tell it. Nothing for the others.
+fn left_to_use(app: &AppState, cx: &App) -> Option<Div> {
+    let told = known_providers().filter_map(|provider| Some((provider, app.balances.get(provider.id)?)));
+    let tiles = told.map(|(provider, balance)| {
+        let about = div().text_caption().text_color(colors(cx).secondary).child(about_balance(balance));
+        tile(provider.name, money(balance), Some(about), cx)
+    });
+    let tiles: Vec<_> = tiles.collect();
+    let row = (!tiles.is_empty()).then(|| in_a_row(tiles))?;
+    Some(div().flex().flex_col().gap(px(14.0)).child(section_title("Left to use")).child(row))
+}
+
+fn in_a_row(tiles: Vec<Div>) -> Div {
+    const LEAST_WIDTH: f32 = 170.0;
+    const GAP: f32 = 12.0;
+    let mut tiles =
+        tiles.into_iter().map(|tile| div().flex_1().min_w(px(LEAST_WIDTH)).child(tile)).peekable();
+    // In pairs, so that four of them become two rows of two in a narrow window, not three and one.
+    let mut pairs = Vec::new();
+    while tiles.peek().is_some() {
+        let pair: Vec<_> = tiles.by_ref().take(2).collect();
+        let count = pair.len() as f32;
+        let width = LEAST_WIDTH * count + GAP * (count - 1.0);
+        pairs.push(
+            div().flex().flex_grow(count).flex_basis(px(width)).min_w(px(width)).gap(px(GAP)).children(pair),
+        );
+    }
+    div().flex().flex_wrap().gap(px(GAP)).children(pairs)
 }
 
 /// A label with a large value below it.
-fn tile(label: &'static str, value: impl Into<SharedString>, beside: Option<Div>, cx: &App) -> Div {
+fn tile(label: &'static str, value: impl Into<SharedString>, below: Option<Div>, cx: &App) -> Div {
     let label = div().text_size(scaled(13.0)).text_color(colors(cx).secondary).child(label);
     let value = ui::title(value, 26.0, FontWeight::SEMIBOLD, -0.01);
-    let value = div().flex().items_end().gap(px(7.0)).child(value).children(beside);
     div()
         .flex()
         .flex_col()
@@ -107,17 +140,18 @@ fn tile(label: &'static str, value: impl Into<SharedString>, beside: Option<Div>
         .bg(colors(cx).group)
         .child(label)
         .child(value)
+        .children(below)
 }
 
 fn chart(summary: &Summary, range: Range, window: &mut Window, cx: &mut App) -> impl IntoElement {
     let title = match range {
-        Range::All => "Cost per day, last 30 days",
-        _ => "Cost per day",
+        Range::All => "Tokens per day, last 30 days",
+        _ => "Tokens per day",
     };
     let is_dense = summary.days.len() > 7;
     // Thin bars have room for one label per week. The tooltips have the others.
     let has_label = |day: &Day| !is_dense || day.days_ago % 7 == 0;
-    let highest = summary.highest_day_usd();
+    let highest = summary.highest_day();
     let bars = summary.days.iter().map(|day| bar(day, highest, has_label(day), window, cx));
     let bars: Vec<_> = bars.collect();
     let dates = summary.days.iter().map(|day| date(day, has_label(day), cx));
@@ -133,14 +167,14 @@ fn chart(summary: &Summary, range: Range, window: &mut Window, cx: &mut App) -> 
 /// It grows from the line when its day comes into view, and then glides when the highest day changes.
 fn bar(
     day: &Day,
-    highest_usd: f64,
+    highest: u64,
     has_label: bool,
     window: &mut Window,
     cx: &mut App,
 ) -> impl IntoElement + use<> {
-    let height = match day.cost_usd {
-        0.0 => 0.0,
-        cost => (BAR_HEIGHT * (cost / highest_usd) as f32).max(2.0),
+    let height = match day.tokens {
+        0 => 0.0,
+        tokens => (BAR_HEIGHT * (tokens as f64 / highest as f64) as f32).max(2.0),
     };
     let place = day.days_ago as usize;
     let (growth, size) = (ElementId::from(("bar-growth", place)), ElementId::from(("bar-height", place)));
@@ -150,14 +184,14 @@ fn bar(
     let color = if day.days_ago == 0 { colors.ink } else { colors.off };
     let hovered = mix(color, colors.secondary, 0.35);
     let group = SharedString::from(format!("usage-day-{place}"));
-    let detail = SharedString::from(format!("{} · {}", day.label, dollars(day.cost_usd)));
+    let detail = SharedString::from(format!("{} · {}", day.label, tokens(day.tokens)));
     cell(day, cx)
         .id(("usage-day", place))
         .group(group.clone())
         .justify_end()
         .h(px(BAR_HEIGHT + 30.0))
         .gap(px(8.0))
-        .when(has_label, |cell| cell.child(dollars(day.cost_usd)))
+        .when(has_label, |cell| cell.child(tokens(day.tokens)))
         .child(
             div()
                 .flex_none()
@@ -205,16 +239,17 @@ fn models(summary: &Summary, cx: &App) -> Option<impl IntoElement + use<>> {
         let numbers = [tokens(used.input_tokens), tokens(used.output_tokens), row.cached_share()];
         let [input, output, cached] = numbers.map(|number| div().child(number));
         let cost = match cost.as_str() {
-            "Free" | "–" => div().text_color(secondary).child(cost),
+            "–" => div().text_color(secondary).child(cost),
             _ => div().font_weight(FontWeight::MEDIUM).child(cost),
         };
         let name = div().font_weight(FontWeight::MEDIUM).child(label(&row.name).to_owned());
         model_row(name, provider, [input, output, cached, cost])
     });
     let table = ui::table(head, rows, cx);
-    let note = summary.not_counted_note();
-    let note = note.map(|note| div().text_caption().text_color(secondary).child(note));
-    Some(div().flex().flex_col().gap(px(14.0)).child(section_title("By model")).child(table).children(note))
+    let about_cost = "Cost shows only where the provider reports it with each reply.".into();
+    let notes = [Some(about_cost), summary.not_counted_note()].into_iter().flatten();
+    let notes = notes.map(|note: String| div().text_caption().text_color(secondary).child(note));
+    Some(div().flex().flex_col().gap(px(14.0)).child(section_title("By model")).child(table).children(notes))
 }
 
 fn model_row(name: Div, provider: &'static str, numbers: [Div; 4]) -> Vec<Div> {
@@ -234,7 +269,9 @@ fn now_ms() -> u64 {
 impl Render for UsageView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let summary = Summary::new(&self.app.read(cx).sessions, self.range, now_ms(), utc_offset_s());
-        let note = div().text_size(scaled(13.0)).text_color(colors(cx).secondary).child(summary.note());
+        let note = "Each session counts on the day it was last used.";
+        let note = div().text_size(scaled(13.0)).text_color(colors(cx).secondary).child(note);
+        let left = left_to_use(self.app.read(cx), cx);
         let table = models(&summary, cx);
         let page = div()
             .flex()
@@ -243,11 +280,10 @@ impl Render for UsageView {
             .max_w(px(WIDTH))
             .mx_auto()
             .child(self.header(cx))
+            .children(left.map(|left| div().mt(px(24.0)).child(left)))
             .child(div().mt(px(24.0)).mb(px(14.0)).child(self.fade_in("tiles", tiles(&summary, cx))))
             .child(note)
-            .when(!summary.is_free(), |page| {
-                page.child(div().mt(px(28.0)).child(chart(&summary, self.range, window, cx)))
-            })
+            .child(div().mt(px(28.0)).child(chart(&summary, self.range, window, cx)))
             .children(table.map(|table| div().mt(px(34.0)).child(self.fade_in("models", table))));
         let screen = div().id("usage").size_full().overflow_y_scroll();
         screen.px(px(24.0)).pt(px(36.0)).pb(px(32.0)).child(page)

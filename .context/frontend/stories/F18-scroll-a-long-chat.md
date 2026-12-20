@@ -35,6 +35,7 @@ because the search is O(rows²) and runs again nearly every frame.
 | 6 | 5 | Stream 1000 tokens into the last row | Only the last row is laid out again | to write |
 | 7 | 7 | Wheel down over a wide diagram | The chat scrolls | manual |
 | 8 | 1, 2 | 3000-row session with the FPS monitor: scroll, resize, toggle sidebar, drag output pane, find open | ≤ 8 ms scroll, ≤ 16 ms resize | manual |
+| 9 | 8 | Scroll up into a reply taller than three screens | What follows it stays on the screen | `what_follows_a_very_long_reply_stays_on_the_screen` |
 
 **Code:** `frontend/src/features/session/chat.rs`, `frontend/src/features/session/view.rs`,
 `frontend/src/features/session/find/page.rs`, `frontend/src/features/session/message.rs`,

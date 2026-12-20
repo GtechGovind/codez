@@ -97,8 +97,12 @@ async fn read_request(stream: &mut TcpStream) -> Value {
         assert!(stream.read_buf(&mut request).await.unwrap() > 0, "incomplete request");
     };
     let headers = String::from_utf8_lossy(&request[..body_start]).to_lowercase();
-    let length = headers.lines().find_map(|line| line.strip_prefix("content-length:")).unwrap();
-    let length: usize = length.trim().parse().unwrap();
+    let header = |name: &str| headers.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+    if headers.starts_with("get ") {
+        let path = headers.split(' ').nth(1);
+        return json!({ "get": path, "authorization": header("authorization:") });
+    }
+    let length: usize = header("content-length:").unwrap().parse().unwrap();
     while request.len() < body_start + length {
         assert!(stream.read_buf(&mut request).await.unwrap() > 0, "incomplete request");
     }
@@ -120,6 +124,12 @@ async fn answer(mut stream: TcpStream, reply: FakeReply) {
 
 pub fn error(status: u16, message: &str) -> FakeReply {
     error_body(status, json!({ "error": { "message": message } }))
+}
+
+/// The answer of a models endpoint.
+pub fn model_list(ids: &[&str]) -> FakeReply {
+    let data: Vec<Value> = ids.iter().map(|id| json!({ "id": id })).collect();
+    error_body(200, json!({ "data": data }))
 }
 
 pub fn error_body(status: u16, body: Value) -> FakeReply {
@@ -196,20 +206,30 @@ fn anthropic_reply(text: &str, calls: &[(&str, String)], stop_reason: &str) -> F
 
 /// A reply in OpenAI's chat format: text, then one call of the given tool.
 pub fn openai(text: &str, tool: &str, input: &str) -> FakeReply {
+    openai_with_cost(text, Some((tool, input)), None)
+}
+
+/// Like [`openai`], with no call if `call` is `None`, and with the cost that OpenRouter adds to the usage.
+pub fn openai_with_cost(text: &str, call: Option<(&str, &str)>, cost: Option<f64>) -> FakeReply {
     let chunk = |delta: Value, finish: Option<&str>| {
         json!({ "id": "1", "object": "chat.completion.chunk", "model": "test",
             "choices": [{ "index": 0, "delta": delta, "finish_reason": finish }] })
     };
-    let call = json!({ "index": 0, "id": new_call_id(), "type": "function",
-        "function": { "name": tool, "arguments": input } });
-    let events = [
-        chunk(json!({ "role": "assistant", "content": text }), None),
-        chunk(json!({ "tool_calls": [call] }), None),
-        chunk(json!({}), Some("tool_calls")),
-        json!({ "id": "1", "object": "chat.completion.chunk", "model": "test", "choices": [], "usage": {
-            "prompt_tokens": 1300, "completion_tokens": 50, "total_tokens": 1350,
-            "prompt_tokens_details": { "cached_tokens": 1000 } } }),
-    ];
+    let mut events = vec![chunk(json!({ "role": "assistant", "content": text }), None)];
+    if let Some((tool, input)) = call {
+        let call = json!({ "index": 0, "id": new_call_id(), "type": "function",
+            "function": { "name": tool, "arguments": input } });
+        events.push(chunk(json!({ "tool_calls": [call] }), None));
+    }
+    events.push(chunk(json!({}), Some(if call.is_some() { "tool_calls" } else { "stop" })));
+    let mut usage = json!({ "prompt_tokens": 1300, "completion_tokens": 50, "total_tokens": 1350,
+        "prompt_tokens_details": { "cached_tokens": 1000 } });
+    if let Some(cost) = cost {
+        usage["cost"] = json!(cost);
+    }
+    events.push(
+        json!({ "id": "1", "object": "chat.completion.chunk", "model": "test", "choices": [], "usage": usage }),
+    );
     let mut body: String = events.iter().map(|event| format!("data: {event}\n\n")).collect();
     body.push_str("data: [DONE]\n\n");
     FakeReply { status: 200, body, headers: String::new(), delay: Duration::ZERO }

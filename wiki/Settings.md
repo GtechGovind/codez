@@ -7,13 +7,11 @@ Open the settings with <kbd>⌘</kbd> <kbd>,</kbd> (<kbd>Ctrl</kbd> <kbd>,</kbd>
 Add, replace or remove the API key of each provider, add another provider such as Groq, xAI, DeepSeek or
 OpenRouter, and see whether Ollama is running and how many models it has.
 
-## Models and prices
+## Models
 
 | Setting | What it does |
 |---|---|
 | Default model | The model for new sessions |
-| Custom address | Another address for the provider, for a gateway or a local server |
-| Price table | Dollars per million tokens, used for the cost you see |
 
 ## Agent and commands
 

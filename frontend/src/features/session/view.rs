@@ -358,14 +358,17 @@ impl SessionPage {
         let messages = div().id(id).size_full().child(rows);
         // Another chat fades in, as soon as it is read from disk.
         let is_read = self.app.read(cx).session().is_some();
+        let has_more_above = -chat.list.scroll_px_offset_for_scrollbar().y > px(0.0);
+        let has_more_below = !chat.is_at_end();
         let messages = motion::fade_in(messages, ("messages", usize::from(is_read)), motion::QUICK);
         div()
             .relative()
             .flex_1()
             .min_h_0()
             .child(messages)
-            .child(fade(180.0, cx).top_0())
-            .child(fade(0.0, cx).bottom_0())
+            // Only over text: on a translucent sheet, the strip alone is a lighter band.
+            .when(has_more_above, |messages| messages.child(fade(180.0, cx).top_0()))
+            .when(has_more_below, |messages| messages.child(fade(0.0, cx).bottom_0()))
             .children(self.jump_button(chat, window, cx))
             .vertical_scrollbar(&chat.list)
     }

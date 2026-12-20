@@ -28,8 +28,8 @@ Keys are with Cmd on a Mac and Ctrl elsewhere:
 - Pictures, PDFs, files, folders and web pages can be added to a message: drop or paste them, or type `@` to pick a project file.
 - A message sent while the agent works waits, and the agent reads it at its next step. The user can change or remove it until then.
 - The ring by the message box shows how full the context is. When it fills up, start a new session or shorten the transcript.
-- Settings hold the keys of the providers (Remove takes a key away; a key in an environment variable such as `ANTHROPIC_API_KEY` is still used), local models with Ollama, prices, the shell, the time limit and the output limit of commands, the theme and the text size.
-- The cost in the sidebar opens the usage: costs and tokens by day and by model.
+- Settings hold the keys of the providers (Edit, then Remove key, takes a key away; a key in an environment variable such as `ANTHROPIC_API_KEY` is still used), custom providers (Add, then Custom: name, address, key and models endpoint), which models show in the picker (Models), local models with Ollama, the shell, the time limit and the output limit of commands, the theme and the text size.
+- The tokens in the sidebar open the usage: tokens by day and by model, and what is left at OpenRouter and DeepSeek. A cost shows only where the provider reports it.
 - Replies can hold diagrams (Mermaid, SVG), formulas, diffs, tables with Copy, callouts, task lists and folded `<details>`. A diagram opens large with its button: there + − 0 zoom and fit, the arrows move it, pinch or ⌘ scroll zooms, and Esc closes it. It can be copied as SVG or PNG, or saved.
 - A shell block in a reply has ▶ Run in terminal: after the user confirms, it runs in the session's folder, shown above the terminal with Stop, and is not part of the conversation.
 - A `path:line` in a reply opens that file at that line in the Files tab; ⌘-click opens it in its own app.

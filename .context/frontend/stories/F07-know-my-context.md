@@ -13,10 +13,10 @@ say so.
 
 ## Acceptance criteria
 
-- **AC1** A ring by the composer is a full circle with the used part filled, beside the % and the cost of the session.
+- **AC1** A ring by the composer is a full circle with the used part filled, beside the % and, if the provider reports it, the cost of the session.
   It turns amber past 80%. In a narrow session only the ring shows.
 - **AC2** The details show the tokens used and the window, with a bar split by kind: system, my messages, replies, command output.
-- **AC3** Clicking the ring opens the details: tokens per kind, tokens in, out and cached, and cost.
+- **AC3** Clicking the ring opens the details: tokens per kind, tokens in, out and cached, and the cost if the provider reports it.
 - **AC4** Details offer "Edit transcript".
 - **AC5** Past 85% a calm warning above the composer offers a new session.
 

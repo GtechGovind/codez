@@ -3,13 +3,14 @@
 use std::{
     collections::HashMap,
     env,
+    ffi::OsString,
     panic::AssertUnwindSafe,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -21,12 +22,12 @@ use crate::{
     agent::{FAILED, answer_open_calls, run_task},
     attachments::{self, MAX_PICTURES, Opened, attach},
     domain::{
-        Attachment, BackgroundProcess, Event, Message, Picture, Prompt, SearchHit, SessionDetails,
-        SessionInfo, Settings, TaskEnd, Usage,
+        Attachment, BackgroundProcess, Balance, CustomProvider, Event, Message, ModelInfo, ModelList,
+        Picture, Prompt, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage,
     },
     files::{read_json, write_json},
     keys::Keys,
-    llm::{AiClient, check_model, key_variable, provider_of, reads_pdf},
+    llm::{self, AiClient, check_model, full_name, key_variable, provider_of, reads_pdf},
     project::Projects,
     session::{Session, SessionStore, to_markdown},
     tools::{Tools, background::Background, output::read_full, team::Team},
@@ -36,6 +37,10 @@ use crate::{
 #[derive(Clone)]
 pub struct Backend {
     settings_file: PathBuf,
+    /// The models of each provider, as they were last loaded.
+    models_file: PathBuf,
+    /// Held while `models_file` is changed.
+    changing_models: Arc<Mutex<()>>,
     sessions: SessionStore,
     projects: Arc<Projects>,
     keys: Keys,
@@ -49,6 +54,8 @@ impl Backend {
     pub fn new(home: &Path, keys: Keys) -> Self {
         Self {
             settings_file: home.join("settings.json"),
+            models_file: home.join("models.json"),
+            changing_models: Arc::default(),
             sessions: SessionStore::new(home.join("sessions")),
             projects: Arc::default(),
             keys,
@@ -381,18 +388,18 @@ impl Backend {
     /// Saves the key for the provider of this model, so one `gpt-...` model sets it for all of them.
     pub fn set_api_key(&self, model: &str, key: &str) -> Result<()> {
         ensure!(!key.trim().is_empty(), "the API key is empty");
-        self.keys.set(provider_of(model)?, key.trim())
+        self.keys.set(&provider_of(model)?, key.trim())
     }
 
     pub fn has_api_key(&self, model: &str) -> Result<bool> {
-        self.keys.has(provider_of(model)?)
+        self.keys.has(&provider_of(model)?)
     }
 
     /// The saved key of the model's provider, or `None` to use the provider's variable. If the credential
     /// store cannot be read, such as when the user denied the access, that error is given unless the
     /// variable is set: the key may well be saved, so "no API key" would mislead.
     fn api_key(&self, model: &str) -> Result<Option<String>> {
-        let error = match self.keys.get(provider_of(model)?) {
+        let error = match self.keys.get(&provider_of(model)?) {
             Ok(key) => return Ok(key),
             Err(error) => error,
         };
@@ -400,12 +407,115 @@ impl Backend {
             Some(variable) if std::env::var_os(variable).is_none() => Err(error.context(format!(
                 "the saved API key could not be read. Allow Codez to read it, or set {variable}"
             ))),
+            None if CustomProvider::is_custom(&provider_of(model)?) => Err(error),
             _ => Ok(None),
         }
     }
 
     pub fn delete_api_key(&self, model: &str) -> Result<()> {
-        self.keys.delete(provider_of(model)?)
+        self.keys.delete(&provider_of(model)?)
+    }
+
+    // ---- Providers and their models ----
+
+    /// The models of each provider, by its id, as they were last loaded. Empty if none were, also when the
+    /// file is damaged: they can be loaded again.
+    pub fn models(&self) -> HashMap<String, ModelList> {
+        read_json(&self.models_file).unwrap_or_default()
+    }
+
+    /// Asks a provider for its models, and keeps them for [`Backend::models`].
+    pub async fn load_models(&self, provider: &str) -> Result<ModelList> {
+        let settings = self.settings()?;
+        let url = match settings.custom_provider(provider) {
+            Some(custom) => custom.models_url.clone(),
+            None => {
+                // The key is for the user's own address then, and must not go to the provider's.
+                ensure!(settings.endpoint.is_none(), "models cannot be loaded while a custom address is set");
+                llm::models_url(provider).context("this provider has no list of models")?.into()
+            }
+        };
+        let models = llm::list_models(provider, &url, self.key_of(provider)?.as_deref()).await?;
+        self.keep_models(provider, models)
+    }
+
+    /// The models at the endpoint of a custom provider that is not saved yet. Without a `key`, the one that
+    /// was saved for it before is used.
+    pub async fn find_models(&self, provider: &CustomProvider, key: Option<&str>) -> Result<Vec<ModelInfo>> {
+        provider.check()?;
+        let key = match key.map(str::trim).filter(|key| !key.is_empty()) {
+            Some(key) => Some(key.to_owned()),
+            None => self.key_of(&provider.id)?,
+        };
+        llm::list_models(&provider.id, &provider.models_url, key.as_deref()).await
+    }
+
+    /// Adds a custom provider, or changes the one with its id. `found` are the models that it offers, if
+    /// they were loaded. Without a `key`, the saved one stays.
+    pub fn save_provider(
+        &self,
+        provider: CustomProvider,
+        key: Option<&str>,
+        found: Option<Vec<ModelInfo>>,
+    ) -> Result<()> {
+        provider.check()?;
+        if let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) {
+            self.keys.set(&provider.id, key)?;
+        }
+        if let Some(found) = found {
+            self.keep_models(&provider.id, found)?;
+        }
+        let mut settings = self.settings()?;
+        match settings.custom_providers.iter_mut().find(|saved| saved.id == provider.id) {
+            Some(saved) => *saved = provider,
+            None => settings.custom_providers.push(provider),
+        }
+        self.save_settings(&settings)
+    }
+
+    /// Removes a custom provider with its key. A session that uses it says so at its next message.
+    pub fn remove_provider(&self, id: &str) -> Result<()> {
+        let mut settings = self.settings()?;
+        settings.custom_providers.retain(|provider| provider.id != id);
+        if provider_of(&settings.model).is_ok_and(|provider| provider == id) {
+            settings.model = Settings::default().model;
+        }
+        self.save_settings(&settings)?;
+        self.keys.delete(id)
+    }
+
+    /// What is left to use at a provider. `None` if it does not tell.
+    pub async fn balance(&self, provider: &str) -> Result<Option<Balance>> {
+        if self.settings()?.endpoint.is_some() {
+            return Ok(None);
+        }
+        match self.key_of(provider)? {
+            Some(key) => llm::balance(provider, &key).await,
+            None => Ok(None),
+        }
+    }
+
+    fn keep_models(&self, provider: &str, models: Vec<ModelInfo>) -> Result<ModelList> {
+        let since_1970 = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+        let list = ModelList { models, loaded_at: since_1970.as_secs() };
+        let _held = self.changing_models.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut all = self.models();
+        all.insert(provider.into(), list.clone());
+        if let Some(home) = self.models_file.parent() {
+            std::fs::create_dir_all(home)?;
+        }
+        write_json(&self.models_file, &all)?;
+        Ok(list)
+    }
+
+    /// The saved key of a provider, or the one in its variable.
+    fn key_of(&self, provider: &str) -> Result<Option<String>> {
+        let model = full_name(provider, "any");
+        if let Some(key) = self.api_key(&model)? {
+            return Ok(Some(key));
+        }
+        let from_variable = key_variable(&model).and_then(env::var_os).map(OsString::into_string);
+        Ok(from_variable.and_then(Result::ok).filter(|key| !key.trim().is_empty()))
     }
 }
 
@@ -440,12 +550,10 @@ fn done(before: &Usage, after: &Usage) -> TaskEnd {
         seconds: after.seconds - before.seconds,
         commands: (after.commands - before.commands) as usize,
         tokens: tokens(after) - tokens(before),
-        // Unknown if a turn of this task had no price.
-        cost_usd: after
-            .cost_usd
-            .zip(before.cost_usd)
-            .filter(|_| after.unpriced_turns == before.unpriced_turns)
-            .map(|(after, before)| after - before),
+        reported_cost_usd: after
+            .reported_cost_usd
+            .map(|after| after - before.reported_cost_usd.unwrap_or(0.0))
+            .filter(|cost| *cost > 0.0),
     }
 }
 

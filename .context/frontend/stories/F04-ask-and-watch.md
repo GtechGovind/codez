@@ -33,7 +33,8 @@
 - **AC13** Each session keeps my place. A session I open for the first time starts at the bottom.
 - **AC14** Code has colours, its language and a copy button. Diffs have red and green lines.
 - **AC15** A selection can go over several messages, mine included.
-- **AC16** ⌘ F or Ctrl F finds text in my messages and the replies.
+- **AC16** ⌘ F or Ctrl F finds text in my messages and the replies, also in code. A match in folded lines opens the
+  block while it is the current one.
 - **AC17** A Mermaid block is drawn as a diagram in the colours of the theme, with a button that copies its code.
   It stays code while it is being written, and if it has a mistake. A wide one scrolls sideways.
 - **AC18** A picture in a reply shows: a file of the project (path from the project folder, or a full one), a picture
@@ -61,7 +62,7 @@
 | 15 | 14 | Code in 17 languages, and a patch | Colours in light and dark | `common_languages_have_colours`, `a_diff_has_red_and_green_lines` |
 | 16 | 14 | Click the copy button of a code block | The code is copied | manual |
 | 17 | 15 | Drag from my message into the reply and back | Both are selected, in order | manual |
-| 18 | 16 | Find text, then Enter, Shift+Enter, Esc | Goes to each match, then closes | `finding_goes_to_messages` |
+| 18 | 16 | Find text, then Enter, Shift+Enter, Esc | Goes to each match, then closes | `finding_goes_to_messages`, `a_match_in_folded_lines_opens_the_block` |
 | 19 | 3 | Common commands, running, done and failed | The right line, never the command | `the_chat_names_the_deed_and_not_the_command`, `a_running_command`, `a_group_counts_files_once` |
 | 20 | 17 | A finished block, an open one, one with a mistake | A diagram, code, code | `only_a_finished_mermaid_block_is_a_diagram`, `a_block_that_is_still_written_is_not_closed`, `a_mistake_leaves_the_code` |
 | 21 | 17 | Flow, sequence, class, entity, state, git, Gantt, pie and mind map diagrams | Readable in light and dark | `text_on_an_own_fill_can_be_read`, checked in pictures |

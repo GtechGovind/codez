@@ -7,14 +7,19 @@ mod support;
 
 use std::{fs, time::Instant};
 
-use codez_backend::{
-    Backend,
-    domain::{Event, Tokens},
-    llm::cost_usd,
-};
+use codez_backend::{Backend, domain::Event};
 use support::{FakeAi, anthropic, test_keys};
 
 const MODEL: &str = "claude-opus-5-5";
+/// List prices of December 2026, for the README only: dollars per million tokens of input, read from the
+/// cache, written to the cache, and output.
+const PRICES: [(&str, [f64; 4]); 5] = [
+    (MODEL, [4.0, 0.20, 5.0, 20.0]),
+    ("claude-sonnet-5-5", [2.0, 0.10, 2.50, 10.0]),
+    ("claude-haiku-5-5", [0.10, 0.01, 0.125, 0.50]),
+    ("gpt-6.2-sol", [2.0, 0.10, 2.50, 10.0]),
+    ("deepseek-v4.1-flash", [0.15, 0.003, 0.15, 0.60]),
+];
 const TURNS: usize = 200;
 /// Prints 100 MB.
 const LONG_OUTPUT: &str = "head -c 100000000 /dev/zero | tr '\\0' 'x'";
@@ -34,9 +39,9 @@ async fn main() {
     let per_turn = seconds * 1000.0 / TURNS as f64;
     println!("One turn costs {per_turn:.1} ms besides the AI, with {} requests and bash", requests.len());
 
-    for model in [MODEL, "claude-sonnet-5-5", "claude-haiku-5-5", "gpt-6.2-sol", "deepseek-v4.1-flash"] {
-        let cached = task_cost(model, true);
-        let full = task_cost(model, false);
+    for (model, prices) in PRICES {
+        let cached = task_cost(prices, true);
+        let full = task_cost(prices, false);
         println!("{model}: ${cached:.3} with the cache, ${full:.3} without");
     }
 }
@@ -65,13 +70,15 @@ async fn requests_of(commands: &[&str]) -> (Vec<serde_json::Value>, f64) {
 
 /// List price of a task with 30 turns: it starts with 10,000 tokens, and each turn reads 2,000 new ones
 /// and writes 300.
-fn task_cost(model: &str, with_cache: bool) -> f64 {
+fn task_cost([input_price, read, write, output_price]: [f64; 4], with_cache: bool) -> f64 {
     let (start, new, output) = (10_000, 2_000, 300);
     let turn = |number: u64| {
         let input = start + number * (new + output);
         let cached = if with_cache && number > 0 { input - new - output } else { 0 };
         let cache_write = if with_cache { input - cached } else { 0 };
-        cost_usd(model, Tokens { input, cached, cache_write, output, ..Tokens::default() }).unwrap()
+        let new_input = input - cached - cache_write;
+        let tokens = [(new_input, input_price), (cached, read), (cache_write, write), (output, output_price)];
+        tokens.iter().map(|(count, price)| *count as f64 * price / 1_000_000.0).sum::<f64>()
     };
     (0..30).map(turn).sum()
 }

@@ -16,7 +16,7 @@ mod title;
 mod toast;
 mod tooltip;
 
-pub use badge::{dot, working_dot};
+pub use badge::{dot, free_badge, without_free, working_dot};
 pub use button::{Button, ButtonStyle, icon_button, round_button, take_press};
 pub use context_ring::{Part, context_bar, context_meter};
 pub use grouped_list::{ROW_PADDING, group, row, row_text};

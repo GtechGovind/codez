@@ -69,9 +69,20 @@ fn without_markdown(line: &str) -> &str {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum TaskEnd {
-    Done { seconds: f64, commands: usize, tokens: u64, cost_usd: Option<f64> },
-    Stopped { seconds: f64 },
-    Failed { message: String },
+    Done {
+        seconds: f64,
+        commands: usize,
+        tokens: u64,
+        /// What the provider said it cost, if it said it.
+        #[serde(default)]
+        reported_cost_usd: Option<f64>,
+    },
+    Stopped {
+        seconds: f64,
+    },
+    Failed {
+        message: String,
+    },
 }
 
 /// A session that has the text the user searched for.
