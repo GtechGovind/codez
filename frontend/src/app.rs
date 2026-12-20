@@ -80,6 +80,8 @@ pub enum AppEvent {
     ShowFileAt(PathBuf, Option<usize>),
     /// Run this command in the terminal of the side panel. The user said yes to it.
     RunInTerminal(String),
+    /// Scroll the chat to this entry of the session on screen, from the side panel.
+    ShowInChat(usize),
     /// Open the find bar over the chat.
     FindInSession,
 }
@@ -859,6 +861,11 @@ impl AppState {
         cx.emit(AppEvent::ShowFileAt(path, line));
     }
 
+    /// Scrolls the chat to an entry of the session on screen, such as the message that started a turn.
+    pub fn show_in_chat(&mut self, entry: usize, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::ShowInChat(entry));
+    }
+
     /// For the ▶ of a shell block in a reply, after the user said yes.
     pub fn run_in_terminal(&mut self, command: String, cx: &mut Context<Self>) {
         self.open_side_panel(cx);
@@ -978,12 +985,21 @@ impl AppState {
     }
 
     pub fn save_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
-        let look = (self.preferences.theme, self.preferences.text_size);
-        edit(&mut self.preferences);
+        self.preview_preferences(edit, cx);
         if let Err(error) = self.preferences.save(&self.home) {
             self.toast(format!("The change could not be saved: {error:#}"), cx);
         }
-        if look != (self.preferences.theme, self.preferences.text_size) {
+    }
+
+    /// Shows a change at once without saving it, as while a slider is dragged. Saving later keeps it.
+    pub fn preview_preferences(&mut self, edit: impl FnOnce(&mut Preferences), cx: &mut Context<Self>) {
+        let look = |p: &Preferences| {
+            let glass = (p.glass, p.glass_transparency, p.glass_blur, p.glass_tint);
+            (p.theme, p.text_size, glass, p.animations)
+        };
+        let before = look(&self.preferences);
+        edit(&mut self.preferences);
+        if before != look(&self.preferences) {
             let preferences = self.preferences.clone();
             cx.defer(move |cx| theme::apply(&preferences, cx));
         }

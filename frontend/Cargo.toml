@@ -10,6 +10,7 @@ name = "codez"
 path = "src/main.rs"
 
 [dependencies]
+raw-window-handle = "0.6"
 anyhow = "1"
 codez-backend = { path = "../backend" }
 data-url = "0.3.2"
@@ -59,7 +60,14 @@ tokio-util = "0.7.20"
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_SystemServices", "Win32_System_Time"] }
+# The time zone; and for glass, the build of Windows and its "Transparency effects" setting.
+windows-sys = { version = "0.61", features = [
+    "Win32_System_SystemServices",
+    "Win32_System_Time",
+    "Wdk_System_SystemServices",
+    "Win32_System_SystemInformation",
+    "Win32_System_Registry",
+] }
 
 # Puts the icon into the Windows program.
 [target.'cfg(windows)'.build-dependencies]

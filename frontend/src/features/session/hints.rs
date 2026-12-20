@@ -6,7 +6,7 @@ use super::{
         ADDED, CREATED, DELETED, EDITED, LISTED, PlainWords, READ, SEARCHED, WROTE, plain_words, useful_line,
     },
     state::{Command, CommandResult},
-    words::{plural, time_limit},
+    words::{capitalized, plural, time_limit},
 };
 use crate::ui::IconName;
 
@@ -152,6 +152,26 @@ pub fn group_line(commands: &[&Command]) -> Line {
     let title = format!("Ran {}", plural(commands.len(), "command"));
     let icon = if changed > 0 { IconName::Edit } else { IconName::Prompt };
     Line { icon, title, hint: hints.join(", "), lines: None }
+}
+
+/// One command of an opened group, as a sentence of what it did: `Wrote retry.rs`, `Searched the code`,
+/// `Ran cargo build`.
+pub fn step_title(command: &Command) -> String {
+    let line = line(command);
+    if deed(command).is_some_and(|words| Deed::of(&words).is_file()) {
+        let verb = line.title.split(' ').next().unwrap_or_default();
+        return format!("{verb} {}", line.hint);
+    }
+    let purpose = purpose(command);
+    let is_program = !command.is_lookup && purpose == program(&command.text);
+    match purpose.as_str() {
+        "" => "Ran a command".into(),
+        "tests" => "Ran the tests".into(),
+        "commit" => "Made a commit".into(),
+        "dev server" => "Started a dev server".into(),
+        _ if is_program => format!("Ran {purpose}"),
+        _ => capitalized(&purpose),
+    }
 }
 
 /// What a command is for, in a few words: `tests`, `searched the code`, `cargo build`.
@@ -311,6 +331,17 @@ mod tests {
             shown(&finished("npm run dev", "[killed after 120s timeout]")),
             "Stopped a command after 2 min · dev server"
         );
+    }
+
+    #[test]
+    fn an_opened_group_names_each_deed() {
+        let step = |text: &str| step_title(&finished(text, "[exit 0, 0.1s]"));
+        assert_eq!(step("cat > src/retry.rs <<'EOF'\nfn a() {}\nEOF"), "Wrote retry.rs");
+        assert_eq!(step("sed -i s/a/b/ a.rs b.rs"), "Changed a.rs, b.rs");
+        assert_eq!(step("rg -n x src"), "Searched the code");
+        assert_eq!(step("cargo test"), "Ran the tests");
+        assert_eq!(step("cargo build --release"), "Ran cargo build");
+        assert_eq!(step_title(&finished("open -a Claude", "no\n[exit 1, 0.1s]")), "Ran open");
     }
 
     #[test]

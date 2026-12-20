@@ -113,8 +113,8 @@ mod tests {
     fn text_on_an_own_fill_can_be_read() {
         let colors = Colors::dark();
         let of = |line: &str| with_readable_text(line, &colors, true);
-        assert_eq!(of("  style A fill:#fdd,stroke:#333;"), "  style A fill:#fdd,stroke:#333,color:#1d1d1f");
-        assert_eq!(of("classDef big fill:#112233"), "classDef big fill:#112233,color:#f2f2f3");
+        assert_eq!(of("  style A fill:#fdd,stroke:#333;"), "  style A fill:#fdd,stroke:#333,color:#1e1e1e");
+        assert_eq!(of("classDef big fill:#112233"), "classDef big fill:#112233,color:#ececec");
         for same in ["style A fill:#fdd,color:#000", "style A stroke:#333", "A[fill:#fdd] --> B", "a\nb", ""]
         {
             assert_eq!(of(same), same);

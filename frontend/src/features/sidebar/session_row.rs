@@ -1,4 +1,4 @@
-//! One session in the list: its dot, title and time.
+//! One session in the list: its dot, its title, and how long it works while it does.
 
 use std::time::Duration;
 
@@ -9,9 +9,7 @@ use gpui_kit::{
 };
 
 use super::{
-    CHAT_HEIGHT, Sidebar,
-    clock::Clock,
-    pressed, quiet_text,
+    CHAT_HEIGHT, Sidebar, pressed, quiet_text,
     selecting::{check, check_size, picked_fill},
     selection::Mark,
     subchats::Folded,
@@ -58,7 +56,6 @@ impl Sidebar {
         color: Hsla,
         shown: f32,
         branch: Branch,
-        clock: Clock,
         cx: &Context<Self>,
     ) -> AnyElement {
         let app = self.app.read(cx);
@@ -85,11 +82,13 @@ impl Sidebar {
             return slot(self.name_field(rename, dot, is_subchat, cx), CHAT_HEIGHT, shown);
         }
         let title = title_of(&session.title);
+        // Only a chat at work shows a time: how long it has worked. The age of the others said little, and
+        // the same on most rows. The empty place keeps room for the menu button that shows on hover.
         let time = match status {
             Status::Working { since } => {
                 quiet_text(timer(since.elapsed()), cx).text_color(colors.working_text)
             }
-            _ => quiet_text(clock.age(session.updated_at), cx),
+            _ => div().w(px(17.0)),
         };
 
         let (hovered, faint) = (colors.ink, colors.on_shell.opacity(0.6));
@@ -121,7 +120,9 @@ impl Sidebar {
             .cursor_pointer()
             .when_some(fill, |row, fill| row.rounded(radius::ROW).bg(fill).text_color(colors.ink))
             .map(|row| match is_selected {
-                true => row.font_weight(FontWeight::SEMIBOLD),
+                true => row
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .when(fill.is_none(), |row| row.rounded(radius::ROW).bg(colors.selected_row)),
                 false if fill.is_some() => row,
                 false => row
                     .text_color(colors.quiet)

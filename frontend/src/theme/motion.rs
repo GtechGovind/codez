@@ -3,18 +3,76 @@
 //! [`presence`] is for what opens and closes, [`glide`] for a value that changes, and [`glide_color`] for
 //! a colour. Call them in every render, also while nothing changes, because they remember the last value.
 //!
-//! When animations are off in Windows or motion is reduced in macOS, GPUI shows the end of every
-//! animation at once, so no code has to check it.
+//! How much moves is the [`Animations`] setting, and [`level`] tells it. Below Full, GPUI's own reduced
+//! motion flag (`cx.reduce_motion()`) is set, so that GPUI, GPUI Kit and every `with_animation` show the
+//! end of an animation at once: no code has to check it. At Minimal the helpers here still fade, in
+//! [`QUICK`] at most, and nothing moves. The system's Reduce motion (macOS), Animation effects (Windows)
+//! or reduced-motion portal setting (Linux), which GPUI Kit reads into the same flag, makes Full act as
+//! Minimal.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use gpui_kit::{
-    Animation, App, Hsla, InteractiveElement, ParentElement, Styled, Window,
-    base::motion::{Interpolate, Presence, Transition, TransitionId, transition},
+    Animation, AnimationExt, App, ElementId, Global, Hsla, InteractiveElement, IntoElement, ParentElement,
+    RenderOnce, Styled, Window,
+    base::{
+        ReduceMotionPreference,
+        motion::{Interpolate, Presence, ReducedMotion, Transition, TransitionId, transition},
+        set_reduce_motion_preference,
+    },
     div, px,
 };
 
 use super::mix;
+pub use crate::preferences::Animations;
+
+/// The user's choice, and GPUI's flag as it was before the app first set it: the system's choice.
+struct Chosen {
+    animations: Animations,
+    system: bool,
+}
+
+impl Global for Chosen {}
+
+thread_local! {
+    /// [`level`], for what has no `App` at hand. Everything that draws runs on one thread.
+    static LEVEL: Cell<Animations> = const { Cell::new(Animations::Full) };
+}
+
+/// Shows the user's choice from now on. Off and Minimal set GPUI's reduced motion flag; Full gives it back
+/// to the system.
+pub fn set_animations(animations: Animations, cx: &mut App) {
+    let system = cx.try_global::<Chosen>().map_or_else(|| cx.reduce_motion(), |chosen| chosen.system);
+    cx.set_global(Chosen { animations, system });
+    match animations {
+        Animations::Full => {
+            // What the system said last wins; where it never said, the flag as it was at the start.
+            cx.set_reduce_motion(system);
+            set_reduce_motion_preference(ReduceMotionPreference::System, cx);
+        }
+        Animations::Minimal | Animations::Off => {
+            set_reduce_motion_preference(ReduceMotionPreference::Reduce, cx)
+        }
+    }
+    LEVEL.set(level(cx));
+    cx.refresh_windows();
+}
+
+/// How much moves now: the user's choice, at most Minimal while the system reduces motion.
+pub fn level(cx: &App) -> Animations {
+    let chosen = cx.try_global::<Chosen>().map_or(Animations::Full, |chosen| chosen.animations);
+    let level = if cx.reduce_motion() { chosen.min(Animations::Minimal) } else { chosen };
+    LEVEL.set(level);
+    level
+}
+
+/// `t` for what moves: only at Full does it go from 0 to 1, below it is at its place at once.
+pub fn moving(t: f32) -> f32 {
+    if LEVEL.get() == Animations::Full { t } else { 1.0 }
+}
 
 /// Hover, press, switches. Also menus that close.
 pub const QUICK: Duration = Duration::from_millis(120);
@@ -70,13 +128,86 @@ pub fn presence(
     cx: &mut App,
 ) -> Option<f32> {
     let time = if is_open { time } else { QUICK.max(time / 2) };
+    if level(cx) == Animations::Minimal {
+        return fading(id.into(), is_open, window, cx);
+    }
     let shown = Presence::new(id, is_open).transition(Transition::new(time).ease(ease)).sample(window, cx);
     shown.should_render().then_some(shown.progress)
 }
 
-/// Fades an element in while it comes up a little. `t` goes from 0 to 1.
+/// Where it opens and closes, at Minimal: a fade in [`QUICK`]. A new one fades in.
+struct Fade {
+    is_open: bool,
+    from: f32,
+    started: Instant,
+}
+
+fn fading(id: TransitionId, is_open: bool, window: &mut Window, cx: &mut App) -> Option<f32> {
+    let now = cx.background_executor().now();
+    let id = ElementId::NamedChild(ElementId::from(id).into(), "fade".into());
+    let state = window.use_keyed_state(id, cx, |_, _| Fade { is_open, from: 0.0, started: now });
+    let fade = state.read(cx);
+    let target = |is_open: bool| if is_open { 1.0 } else { 0.0 };
+    let passed = |fade: &Fade| (now - fade.started).as_secs_f32() / QUICK.as_secs_f32();
+    let at = |fade: &Fade| {
+        let from = fade.from;
+        from + (target(fade.is_open) - from) * ease(passed(fade).min(1.0))
+    };
+    if fade.is_open != is_open {
+        let from = at(fade);
+        state.update(cx, |fade, _| *fade = Fade { is_open, from, started: now });
+    }
+    let fade = state.read(cx);
+    let shown = at(fade);
+    if passed(fade) < 1.0 {
+        window.request_animation_frame();
+    }
+    (is_open || shown > 0.0).then_some(shown)
+}
+
+/// Fades an element in while it comes up a little. `t` goes from 0 to 1. Below Full it only fades.
 pub fn rise<E: Styled>(element: E, t: f32) -> E {
-    element.relative().opacity(t).top(px(4.0 * (1.0 - t)))
+    element.relative().opacity(t).top(px(4.0 * (1.0 - moving(t))))
+}
+
+/// Fades `element` in when it is first drawn, and again when `id` changes: in `time` at Full, in
+/// [`QUICK`] at most at Minimal, and not at all when animations are off.
+pub fn fade_in<E: IntoElement + Styled + 'static>(
+    element: E,
+    id: impl Into<ElementId>,
+    time: Duration,
+) -> FadeIn<E> {
+    FadeIn { element, id: id.into(), time }
+}
+
+#[derive(IntoElement)]
+pub struct FadeIn<E: IntoElement + Styled + 'static> {
+    element: E,
+    id: ElementId,
+    time: Duration,
+}
+
+impl<E: IntoElement + Styled + 'static> RenderOnce for FadeIn<E> {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let Self { element, id, time } = self;
+        match level(cx) {
+            Animations::Full => {
+                let animation = Animation::new(time).with_easing(ease);
+                element.with_animation(id, animation, |element, t| element.opacity(t)).into_any_element()
+            }
+            Animations::Minimal => {
+                let started = cx.background_executor().now();
+                let started = *window.use_keyed_state(id, cx, |_, _| started).read(cx);
+                let passed = (cx.background_executor().now() - started).as_secs_f32();
+                let t = passed / time.min(QUICK).as_secs_f32();
+                if t < 1.0 {
+                    window.request_animation_frame();
+                }
+                element.opacity(ease(t.min(1.0))).into_any_element()
+            }
+            Animations::Off => element.into_any_element(),
+        }
+    }
 }
 
 /// The card of a menu or a dialog: it rises while it opens and fades while it closes. While it closes,
@@ -110,7 +241,22 @@ pub fn glide_color(
     window: &mut Window,
     cx: &mut App,
 ) -> Hsla {
-    transition(id, Mixed(to), Transition::new(time).ease(ease), window, cx).0
+    let policy = match level(cx) {
+        Animations::Full => Transition::new(time),
+        // A colour that changes is a fade.
+        Animations::Minimal => Transition::new(time.min(QUICK)).reduced_motion(ReducedMotion::Continue),
+        Animations::Off => Transition::new(Duration::ZERO),
+    };
+    transition(id, Mixed(to), policy.ease(ease), window, cx).0
+}
+
+/// How long the theme takes from light to dark: no time when animations are off.
+pub fn theme_fade(cx: &App) -> Duration {
+    match level(cx) {
+        Animations::Full => STANDARD,
+        Animations::Minimal => QUICK,
+        Animations::Off => Duration::ZERO,
+    }
 }
 
 #[derive(Clone, PartialEq)]

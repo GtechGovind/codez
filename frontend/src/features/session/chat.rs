@@ -375,14 +375,18 @@ impl Chat {
         }
     }
 
-    /// A picture has its size only once it is loaded.
+    /// A picture has its size only once it is loaded. Pictures load only in rows drawn whole, so only
+    /// those with pictures are measured again: a box that stands in keeps its height.
     pub fn measure_pictures(&mut self) {
         let loaded = pictures::loaded();
         if mem::replace(&mut self.pictures, loaded) == loaded {
             return;
         }
-        for (row, text) in self.texts.borrow().iter().enumerate() {
-            if text.as_ref().is_some_and(|text| text.has_pictures) {
+        let (texts, sizes) = (self.texts.borrow(), self.sizes.borrow());
+        for row in self.near.clone() {
+            let has_pictures = texts.get(row).and_then(Option::as_ref).is_some_and(|text| text.has_pictures);
+            let is_whole = sizes.get(row).is_some_and(|size| size.drawn == Drawn::Whole);
+            if has_pictures && is_whole {
                 self.list.remeasure_items(row..row + 1);
             }
         }

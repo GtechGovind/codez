@@ -10,12 +10,12 @@ mod window_tests;
 use std::{path::PathBuf, time::Duration};
 
 use gpui_kit::{
-    App, ClipboardItem, Div, Entity, IntoElement, SharedString, StyleRefinement, Window,
+    App, ClipboardItem, Div, Entity, IntoElement, Rems, SharedString, StyleRefinement, Window,
     base::text::CodeBlock,
     component::text::{MarkdownExtensions, TextView, TextViewState, TextViewStyle},
     div,
     prelude::*,
-    px, relative,
+    px, relative, rems,
 };
 
 use self::{details::Details, tables::TableActions, tasks::Tasks};
@@ -40,6 +40,8 @@ use crate::{
 const REPLY: &str = "reply";
 /// A first line of code up to this long leaves room for the language and the copy button beside it.
 const SHORT_LINE: usize = 56;
+/// The gap below each block of a reply.
+pub(super) const PARAGRAPH_GAP: Rems = rems(0.5);
 const COPIED_TIME: Duration = Duration::from_millis(1500);
 
 /// The text of an entry that is a message.
@@ -142,7 +144,7 @@ pub fn reply(text: &Entity<TextViewState>, folder: PathBuf, is_finished: bool, c
     let text = TextView::new(text)
         .selectable(true)
         .stream_fade(true)
-        .style(TextViewStyle::default().code_block(code).table(tables::style()))
+        .style(TextViewStyle::default().paragraph_gap(PARAGRAPH_GAP).code_block(code).table(tables::style()))
         .inline_code_style(StyleRefinement::default().px(padding).rounded(px(4.0)))
         .code_block_actions(|block, _, _| CodeActions::of(block))
         .table_actions(|table, _, _| TableActions::of(table))

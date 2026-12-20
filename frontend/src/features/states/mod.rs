@@ -5,8 +5,8 @@ pub mod state;
 use std::{path::Path, time::Instant};
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, HighlightStyle, Hsla, SharedString, StyledText,
-    Window, div, prelude::*, px,
+    AnyElement, App, Context, Div, Entity, HighlightStyle, Hsla, SharedString, StyledText, Window, div,
+    prelude::*, px,
 };
 
 use crate::{
@@ -188,6 +188,6 @@ impl Render for StateView {
             Some(Problem::FolderGone(folder)) => ("folder-gone", self.folder_gone(&folder, cx)),
             None => ("nothing", div()),
         };
-        page.with_animation(id, motion::standard(), |page, t| page.opacity(t))
+        motion::fade_in(page, id, motion::STANDARD)
     }
 }

@@ -1304,6 +1304,7 @@ dependencies = [
  "libc",
  "merman",
  "percent-encoding",
+ "raw-window-handle",
  "reqwest 0.13.5",
  "serde",
  "serde_json",

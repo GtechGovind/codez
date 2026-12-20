@@ -407,7 +407,7 @@ impl Composer {
         });
         let field = match is_home {
             true => field.text_size(scaled(16.0)).line_height(scaled(HOME_LINE)),
-            false => field.text_size(scaled(text_size::READING)).line_height(scaled(22.5)),
+            false => field.text_size(scaled(text_size::COMPOSER)).line_height(scaled(22.5)),
         };
         let padding = TEXTAREA_PADDING;
         let focus = cx.listener(|composer, _: &ClickEvent, window, cx| {
@@ -442,7 +442,8 @@ impl Composer {
                 }
             }))
             .child(div().mx(px(-padding.0)).my(px(-padding.1)).child(field));
-        let card = div().flex().flex_col().w_full().bg(colors.card).border_1();
+        let card =
+            div().flex().flex_col().w_full().bg(colors.composer).text_color(colors.composer_text).border_1();
         let controls = self.controls(is_home, window, cx);
         let items = self.items_row(cx);
         if !is_home {
@@ -454,8 +455,8 @@ impl Composer {
                 .pr(px(11.0))
                 .pb(px(11.0))
                 .pl(px(14.0))
-                .rounded(radius::COMPOSER)
-                .border_color(mix(colors.hairline, colors.line, focused))
+                .rounded(px(super::view::COMPOSER_CORNER))
+                .border_color(mix(colors.composer_hairline, colors.composer_edge, focused))
                 .shadow(low_shadow())
                 .children(items)
                 .child(text.py(px(2.0)))
@@ -469,7 +470,7 @@ impl Composer {
             .pb(px(11.0))
             .pl(px(19.0))
             .rounded(px(24.0))
-            .border_color(mix(colors.line, accent.opacity(0.6), focused))
+            .border_color(mix(colors.composer_edge, accent.opacity(0.6), focused))
             .shadow(vec![ring(accent.opacity(0.1 * focused), 4.0), shadow(0.05, 8.0, 24.0)])
             .children(items)
             .child(text.min_h(scaled(3.0 * HOME_LINE)))

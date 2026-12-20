@@ -5,6 +5,31 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+### Added
+
+- Right panel: commands are grouped under the message that ran them, with a dot, the same plain title as in the
+  chat and the time. Failed commands open by themselves, the running one has Stop, and ▶ runs and background
+  jobs are in the same list, tagged. "↩ in chat" jumps back to the message. It follows the light theme.
+- Right panel, Files: each written file with New or Changed and its +/− lines, and the change below it.
+- Glass: the desktop shows through the sidebar and the right panel, blurred, on macOS, Windows and Wayland.
+  Settings → Appearance adjusts it: Glass, Transparency, Blur and Tint. It is off with Reduce transparency.
+- Settings → Appearance → Animations: Full, Minimal (short fades only) or Off.
+- The sidebar can be resized by dragging its edge, like the right panel. A double click resets it.
+
+### Changed
+
+- A calmer chat: neutral greys, tighter reading text, "Ran 3 commands (1 failed)" opens in place, a grey
+  shimmer while working, and the stats of a turn show on hover.
+- The sidebar shows a time only for chats at work. The bends to subchats are smooth curves.
+- The right panel no longer opens by itself, and the composer's corner matches the chat's.
+
+### Fixed
+
+- Pictures in replies got a box as tall as the image file, which left screen-tall gaps and made scrolling jump.
+  Diagrams had the same bug.
+- Scrolling the chat no longer redraws the right panel, and pictures are no longer checked on disk every frame.
+- Dark squares around the dots of the sidebar's tree.
+
 ## [0.3.0] - 2026-12-20
 
 ### Added

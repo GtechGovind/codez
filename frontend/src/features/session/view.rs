@@ -1,15 +1,14 @@
 //! An open session: its header, its messages, and the composer.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     mem,
     ops::Range,
     time::{Duration, Instant},
 };
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, Pixels, SharedString,
-    Window, canvas,
+    AnyElement, App, Context, Div, Entity, FontWeight, ListOffset, Pixels, SharedString, Window, canvas,
     component::{scroll::ScrollableElement, text::TextViewState},
     div, linear_color_stop, linear_gradient, list,
     prelude::*,
@@ -19,7 +18,7 @@ use gpui_kit::{
 use super::{
     attach_box::drop_zone,
     chat::Chat,
-    command_rows::{command_row, group_row, last_glow},
+    command_rows::{command_row, group_row},
     composer::Composer,
     endings::ending_row,
     find::{Find, FindBar},
@@ -37,6 +36,7 @@ use crate::{
     theme::{TextStyles, colors, motion, radius, tokens::shadow},
     title_bar::{self, HEADER_HEIGHT},
     ui::{self, IconName, icon, icon_button, letter_tile},
+    workspace::SHEET_CORNER,
 };
 
 /// Of the composer. The messages are a little narrower.
@@ -44,11 +44,15 @@ use crate::{
 /// side, and the two texts line up at any width.
 const COMPOSER_INSET: f32 = 15.0;
 const COMPOSER_WIDTH: f32 = CHAT_WIDTH + 2.0 * COMPOSER_INSET;
+/// The composer's corner: the same as the sheet's around it.
+pub(super) const COMPOSER_CORNER: f32 = SHEET_CORNER;
 const CHAT_WIDTH: f32 = 680.0;
 /// At both sides of the page.
 const PADDING: f32 = 24.0;
 /// Between two rows of the chat.
-const ROW_GAP: f32 = 13.0;
+const ROW_GAP: f32 = 12.0;
+/// Below the user's message it is a little more, so that the answer stands apart from it.
+const BELOW_BUBBLE: f32 = 8.0;
 /// The find bar lies over the start of the chat.
 const BELOW_FIND_BAR: f32 = 58.0;
 /// Text fades out over this height at the top and the bottom of the chat. The list has the same space
@@ -56,7 +60,7 @@ const BELOW_FIND_BAR: f32 = 58.0;
 pub const FADE: f32 = 24.0;
 /// For a row that was not on the screen yet: about this many letters fit in a line of the chat.
 const GUESSED_LINE_LENGTH: usize = 90;
-const GUESSED_LINE_HEIGHT: f32 = 24.0;
+const GUESSED_LINE_HEIGHT: f32 = 22.0;
 /// A new row comes up this far.
 const RISE: f32 = 6.0;
 /// The AI may go on at once, and then "Thinking" would only flash. Its row is there from the start, so
@@ -75,6 +79,10 @@ pub struct SessionPage {
     pub(super) find: Option<Find>,
     /// The bar of the last find. It is still shown while it closes.
     pub(super) find_bar: Option<Entity<FindBar>>,
+    /// The lines of commands that the user opened in place, by session and first entry.
+    open_groups: HashSet<(String, usize)>,
+    /// The first entry of the row under the mouse. Its turn shows its numbers.
+    hovered_entry: Option<usize>,
 }
 
 impl SessionPage {
@@ -90,10 +98,13 @@ impl SessionPage {
             cx.notify();
         })
         .detach();
-        cx.subscribe_in(&app, window, |page, _, event, window, cx| {
-            if *event == AppEvent::FindInSession {
-                page.open_find(window, cx);
+        cx.subscribe_in(&app, window, |page, _, event, window, cx| match event {
+            AppEvent::FindInSession => page.open_find(window, cx),
+            AppEvent::ShowInChat(entry) => {
+                page.reveal_entry(*entry);
+                cx.notify();
             }
+            _ => {}
         })
         .detach();
         Self {
@@ -104,6 +115,8 @@ impl SessionPage {
             chats: HashMap::new(),
             find: None,
             find_bar: None,
+            open_groups: HashSet::new(),
+            hovered_entry: None,
         }
     }
 
@@ -118,6 +131,25 @@ impl SessionPage {
 
     pub(super) fn chat_mut(&mut self) -> Option<&mut Chat> {
         self.chats.get_mut(self.session.as_ref()?)
+    }
+
+    /// Scrolls the chat to the row of an entry, with some of what is above it, unless the row is on
+    /// screen. Gives the row.
+    pub(super) fn reveal_entry(&mut self, entry: usize) -> Option<usize> {
+        let chat = self.chat_mut()?;
+        let row = chat.row_of(entry)?;
+        chat.list.pause_following_tail();
+        let is_on_screen = chat.list.bounds_for_item(row).is_some_and(|bounds| {
+            let screen = chat.list.viewport_bounds();
+            // The list leaves its own padding out of the bounds, and the end of the screen is faded.
+            bounds.top() >= screen.top() && bounds.bottom() + px(2.0 * FADE) <= screen.bottom()
+        });
+        if !is_on_screen {
+            chat.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.0) });
+            // Some of what is above it, to know where one is.
+            chat.list.scroll_by(px(-60.0));
+        }
+        Some(row)
     }
 
     /// Takes over what is new in the session on screen.
@@ -178,6 +210,43 @@ impl SessionPage {
             None => app.show_commands(place..place + entries.len(), cx),
         });
         cx.notify();
+    }
+
+    /// Whether the line of the commands from this entry on is open in place.
+    pub fn is_open_group(&self, first: usize) -> bool {
+        let Some(session) = &self.session else { return false };
+        self.open_groups.contains(&(session.clone(), first))
+    }
+
+    /// Opens the line of the commands from this entry on in place, or closes it.
+    pub fn toggle_group(&mut self, first: usize, cx: &mut Context<Self>) {
+        let Some(session) = self.session.clone() else { return };
+        let key = (session, first);
+        if !self.open_groups.remove(&key) {
+            self.open_groups.insert(key);
+        }
+        cx.notify();
+    }
+
+    /// Whether the mouse is over the turn that ends at this entry: from after the ending before it.
+    pub fn is_turn_hovered(&self, ending: usize, cx: &App) -> bool {
+        let Some(hovered) = self.hovered_entry.filter(|hovered| *hovered <= ending) else { return false };
+        let session = self.app.read(cx).session();
+        let between = session.and_then(|session| session.entries.get(hovered..ending));
+        between.is_some_and(|between| !between.iter().any(|entry| matches!(entry, Entry::Ending(_))))
+    }
+
+    fn on_row_hover(&mut self, entry: Option<usize>, is_hovered: bool, cx: &mut Context<Self>) {
+        let hovered = match is_hovered {
+            true => entry,
+            // The mouse may already be over the next row.
+            false if self.hovered_entry == entry => None,
+            false => return,
+        };
+        if self.hovered_entry != hovered {
+            self.hovered_entry = hovered;
+            cx.notify();
+        }
     }
 
     /// When this entry came, if the user just saw it come.
@@ -276,10 +345,7 @@ impl SessionPage {
         let messages = div().id(id).size_full().child(rows);
         // Another chat fades in, as soon as it is read from disk.
         let is_read = self.app.read(cx).session().is_some();
-        let messages =
-            messages.with_animation(("messages", usize::from(is_read)), motion::quick(), |rows, t| {
-                rows.opacity(t)
-            });
+        let messages = motion::fade_in(messages, ("messages", usize::from(is_read)), motion::QUICK);
         div()
             .relative()
             .flex_1()
@@ -348,18 +414,32 @@ impl SessionPage {
             return div().w_full().h(height).into_any_element();
         }
         let note_height = chat.note_height(index);
+        let first_entry = match chat.rows.get(index) {
+            Some(Row::Entry(entry)) => Some(*entry),
+            Some(Row::Commands(range)) => Some(range.start),
+            _ => None,
+        };
+        let session = self.app.read(cx).session();
+        let is_bubble = first_entry
+            .and_then(|entry| session?.entries.get(entry))
+            .is_some_and(|entry| matches!(entry, Entry::User(_)));
         self.make_text(index, cx);
         let content = self.row_content(index, window, cx);
         let column = div().w_full().max_w(px(CHAT_WIDTH)).children(content);
         // It notes its height, for the time when it only stands in.
         let measure = canvas(move |bounds, _, _| note_height(bounds.size.height), |_, _, _, _| {});
         div()
+            .id(("row", index))
             .relative()
             .flex()
             .justify_center()
             .w_full()
             .px(px(PADDING))
             .py(px(ROW_GAP / 2.0))
+            .when(is_bubble, |row| row.pb(px(ROW_GAP / 2.0 + BELOW_BUBBLE)))
+            .on_hover(cx.listener(move |page, is_hovered: &bool, _, cx| {
+                page.on_row_hover(first_entry, *is_hovered, cx)
+            }))
             .child(column)
             .child(measure.absolute().top_0().left_0().size_full())
             .into_any_element()
@@ -392,7 +472,7 @@ impl SessionPage {
         };
         let content = match entry {
             Some(Entry::Reply(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32,
-            Some(Entry::User(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32 + 20.0,
+            Some(Entry::User(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32 + 20.0 + BELOW_BUBBLE,
             _ => GUESSED_LINE_HEIGHT,
         };
         px(content + ROW_GAP)
@@ -404,14 +484,13 @@ impl SessionPage {
         let entry = match row {
             Row::Thinking => {
                 let session = self.app.read(cx).session()?;
-                let glow = last_glow(session, chat.rows.get(index.wrapping_sub(1)), window, cx);
                 let start = chat.thinking_since? + THINKING_DELAY;
                 let t = motion::ease(motion::passed(start, motion::STANDARD, window, cx));
                 let thinking = thinking_row(session.task.as_ref()?, Instant::now(), cx);
-                let row = div().relative().children(glow).child(div().opacity(t).child(thinking));
+                let row = div().relative().child(div().opacity(t).child(thinking));
                 return Some(row.into_any_element());
             }
-            Row::Commands(range) => return Some(group_row(self, range, window, cx)?.into_any_element()),
+            Row::Commands(range) => return Some(group_row(self, range, cx)?.into_any_element()),
             Row::Entry(entry) => entry,
         };
         // Read from the session, not copied, because this runs on every frame.

@@ -1,5 +1,6 @@
 //! What differs per operating system: what GPUI does not offer, and what things are called.
 
+pub mod glass;
 #[cfg(target_os = "macos")]
 pub mod login_path;
 #[cfg(target_os = "macos")]

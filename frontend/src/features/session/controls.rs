@@ -74,7 +74,7 @@ impl Composer {
         let app = self.app.read(cx);
         let label = models::label(app.model()).to_owned();
         let is_open = app.overlay == Some(Overlay::ModelPicker);
-        let ink = if is_home { colors(cx).quiet } else { colors(cx).ink };
+        let ink = if is_home { colors(cx).quiet } else { colors(cx).composer_text };
         let open = motion::presence("model-menu", is_open, motion::STANDARD, window, cx);
         // In a session the name is in line with the text above it, so only the fill sticks out.
         let pill = pill("model", Overlay::ModelPicker, open, is_home, if is_home { 0.0 } else { 10.0 }, cx)
@@ -99,7 +99,7 @@ impl Composer {
         let level = models::split_effort(app.model()).1;
         let label = models::effort_label(level);
         // The same sign and weight as on Home, only the colour differs, like the model's name.
-        let ink = if is_home { colors(cx).quiet } else { colors(cx).ink };
+        let ink = if is_home { colors(cx).quiet } else { colors(cx).composer_text };
         let pill = pill("effort", Overlay::Effort, open, is_home, 0.0, cx)
             .font_weight(FontWeight::MEDIUM)
             .child(icon(IconName::Effort, 13.0, ink))
@@ -144,7 +144,7 @@ impl Composer {
     fn send_button(&self, is_home: bool, window: &mut Window, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_working = self.is_working(cx);
         let is_stopping = self.app.read(cx).session().is_some_and(SessionState::is_stopping);
-        let (ink, on_ink) = (colors(cx).ink, colors(cx).on_ink);
+        let (ink, on_ink) = (colors(cx).composer_text, colors(cx).on_ink);
         let tooltip = if is_working { "Stop (Esc)" } else { "Send (Enter)" };
         let stop = if is_working { 1.0 } else { 0.0 };
         let stop = motion::glide("stop", stop, motion::STANDARD, window, cx);

@@ -365,13 +365,17 @@ fn frame(
         .when(on_paper, |picture| picture.bg(white()).rounded(px(4.0)));
     let content = match (place, chosen) {
         // As wide as the chat, but not wider than the diagram, and not so narrow that its text is unreadable.
+        // The box keeps the shape of the diagram: an image without a height of its own would be as tall as
+        // its bitmap, which is sharper and so larger than the diagram.
         (Place::Chat, None) => div().id("content").w_full().p(px(PADDING)).child(
-            picture
+            div()
+                .relative()
                 .w_full()
                 .min_w(px(natural.width * SMALLEST_SCALE))
                 .max_w(px(natural.width))
                 .aspect_ratio(natural.width / natural.height)
-                .mx_auto(),
+                .mx_auto()
+                .child(picture.absolute().inset_0().size_full()),
         ),
         _ => div()
             .id("content")

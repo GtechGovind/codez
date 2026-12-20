@@ -10,20 +10,19 @@ use std::{
 };
 
 use gpui_kit::{
-    App, ElementId, FontWeight, IntoElement, Rems, SharedString, Window,
+    App, ElementId, FontWeight, IntoElement, SharedString, Window,
     component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, TextView, markdown_ast::Node},
     div,
     prelude::*,
-    px, rems,
+    px,
 };
 
+use super::PARAGRAPH_GAP;
 use crate::{theme::colors, ui::Chevron};
 
 const NAME: &str = "details";
 const OPEN: &str = "<details";
 const CLOSE: &str = "</details>";
-/// The gap below each block of a reply.
-const PARAGRAPH_GAP: Rems = rems(0.75);
 
 /// Finds the foldable sections in a reply.
 pub struct Details;

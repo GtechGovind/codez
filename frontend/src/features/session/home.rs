@@ -12,7 +12,7 @@ use gpui_kit::{
 };
 
 use super::{attach_box::drop_zone, composer::Composer, controls::chevron};
-use crate::workspace::{COMPACT_WIDTH, SIDEBAR_WIDTH};
+use crate::workspace::COMPACT_WIDTH;
 use crate::{
     actions::{Run, UserAction, shortcut_of},
     app::{AppEvent, AppState, FolderGroup, folder_name, group_by_folder},
@@ -284,7 +284,7 @@ impl Home {
             .child(div().h(px(1.0)).mt(px(2.0)).mb(px(4.0)).mx(px(6.0)).bg(colors.hairline))
             .child(other);
         // It hangs below its button, so it comes down instead of up.
-        motion::surface(menu, self.is_menu_open, t).top(px(4.0 * (t - 1.0)))
+        motion::surface(menu, self.is_menu_open, t).top(px(4.0 * (motion::moving(t) - 1.0)))
     }
 
     /// Enter chooses the first one, so it is highlighted.
@@ -438,8 +438,9 @@ impl Render for Home {
         let note = "Codez runs commands in this folder without asking. Esc stops it.";
         // The page's width: the window, less the sidebar beside it and the margins.
         let window_width = f32::from(window.viewport_size().width);
-        let has_sidebar = self.app.read(cx).preferences.sidebar_open && window_width >= COMPACT_WIDTH;
-        let sidebar = if has_sidebar { SIDEBAR_WIDTH + 16.0 } else { 0.0 };
+        let preferences = &self.app.read(cx).preferences;
+        let has_sidebar = preferences.sidebar_open && window_width >= COMPACT_WIDTH;
+        let sidebar = if has_sidebar { preferences.sidebar_width + 16.0 } else { 0.0 };
         let title_room = px((window_width - sidebar - 2.0 * 16.0 - 2.0 * 40.0).min(WIDTH));
         let column = div()
             .flex()
