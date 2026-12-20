@@ -42,7 +42,7 @@
 | 6 | 3 | Press Stop in the pane mid-run | The task stops | manual |
 | 7 | 4 | Click a command | The panel opens there, the command is marked | checked in pictures |
 | 8 | 5 | Scroll 100,000 lines | Every frame is fast | `a_hundred_thousand_lines_stay_fast` |
-| 9 | 6, 10 | Write, change and fail to write files | The right files, the last change last | `the_text_of_a_written_file_is_in_the_files_tab` |
+| 9 | 6, 10 | Write, change and fail to write files | The right files, the last change last | `the_text_of_a_written_file_is_in_the_files_tab`, `a_file_written_among_other_steps_is_in_the_files_tab` |
 | 10 | 7 | Select with the mouse and copy; copy all | Text is copied, no cursor shows | manual |
 | 11 | 8 | Open a cut output | The gap is named, the raw marker hidden | `rows_left_out_are_not_hidden` |
 | 12 | 8 | Click a cut command in the chat | Every line shows | manual |

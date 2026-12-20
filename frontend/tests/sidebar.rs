@@ -13,10 +13,10 @@ use codez_app::{
         session::home::folders,
         sidebar::{
             clock::Clock,
-            cost_card::Costs,
             folders::{archived, folders_by_age},
             session_row::{dot_color, timer},
             subchats::{Folded, next_shown_session, subchat_count},
+            usage_card::DayTokens,
         },
     },
     theme::Colors,
@@ -48,8 +48,8 @@ fn session(id: &str, folder: &str, hours_ago: u64) -> SessionInfo {
     }
 }
 
-fn used(hours_ago: u64, cost_usd: Option<f64>) -> SessionInfo {
-    let usage = Usage { input_tokens: 1000, output_tokens: 100, cost_usd, ..Usage::default() };
+fn used(hours_ago: u64, output_tokens: u64) -> SessionInfo {
+    let usage = Usage { input_tokens: 1000, output_tokens, ..Usage::default() };
     SessionInfo { usage, ..session("used", "F:/Codez", hours_ago) }
 }
 
@@ -161,19 +161,11 @@ fn home_shows_the_current_folder_among_its_tabs() {
 }
 
 #[test]
-fn cost_card_sums_today() {
-    let sessions = [
-        used(0, Some(1.25)),
-        used(1, Some(0.5)),
-        used(1, None),
-        used(2, Some(3.0)),
-        used(26, Some(2.0)),
-        used(6 * 24, Some(0.75)),
-        used(7 * 24, Some(100.0)),
-    ];
-    let costs = Costs::of(&sessions, CLOCK);
-    assert_eq!(costs.today(), 1.75, "2 hours ago was yesterday in local time");
-    assert_eq!(costs.per_day, [0.75, 0.0, 0.0, 0.0, 2.0, 3.0, 1.75]);
+fn usage_card_sums_today() {
+    let sessions = [used(0, 100), used(1, 50), used(2, 0), used(26, 5), used(6 * 24, 7), used(7 * 24, 9_000)];
+    let used = DayTokens::of(&sessions, CLOCK);
+    assert_eq!(used.today(), 2_150, "2 hours ago was yesterday in local time");
+    assert_eq!(used.per_day, [1_007, 0, 0, 0, 1_005, 1_000, 2_150]);
 }
 
 #[test]

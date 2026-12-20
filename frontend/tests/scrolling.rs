@@ -13,7 +13,7 @@ use codez_app::{
 };
 use codez_backend::{
     Backend,
-    domain::{AssistantMessage, Event, Message, ToolCall},
+    domain::{AssistantMessage, Attached, Event, Message, ToolCall},
     keys::Keys,
     session::SessionStore,
 };
@@ -145,6 +145,72 @@ fn a_picture_gets_its_room_once_it_is_loaded(cx: &mut TestAppContext) {
     fs::write(folder.path().join("docs/my plan.svg"), PICTURE).unwrap();
     let shown = height(cx);
     assert!(shown > missing + px(250.0), "{shown:?} is too low for the picture");
+}
+
+/// A white PNG of 30 × 400 pixels.
+#[rustfmt::skip]
+const TALL_PICTURE: [u8; 84] = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 30, 0, 0, 1, 144, 1, 0, 0, 0, 0, 145, 134, 237, 19, 0, 0, 0, 27, 73, 68, 65, 84, 120, 218, 99, 248, 15, 4, 12, 163, 196, 40, 49, 74, 140, 18, 163, 196, 40, 49, 74, 12, 101, 2, 0, 10, 173, 58, 27, 235, 170, 189, 226, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
+
+#[gpui_kit::test]
+fn a_tall_picture_stays_in_its_frame(cx: &mut TestAppContext) {
+    let home = tempdir().unwrap();
+    let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
+    let attached = vec![Attached::Picture { file: "tall.png".into() }];
+    session.transcript.push(Message::User { text: "What is this?".into(), attached });
+    session.save().unwrap();
+    let store = home.path().join("sessions").join(&session.info.id).join("attachments");
+    fs::create_dir_all(&store).unwrap();
+    fs::write(store.join("tall.png"), TALL_PICTURE).unwrap();
+
+    let tokio = Runtime::new().unwrap();
+    let (view, _, cx) = open(&home, &session.info.id, &tokio, cx);
+    // Also once it is loaded, which takes a moment.
+    for _ in 0..20 {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+        let bounds = cx.debug_bounds("sent-picture").expect("the picture is in the message");
+        assert!(bounds.size.height <= px(200.0), "{bounds:?} covers the chat below");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A reply can be taller than the part of the chat that is drawn whole. At its end, what comes after it is
+/// on the screen too.
+#[gpui_kit::test]
+fn what_follows_a_very_long_reply_stays_on_the_screen(cx: &mut TestAppContext) {
+    const PICTURE: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"/>"#;
+    let home = tempdir().unwrap();
+    let folder = tempdir().unwrap();
+    fs::write(folder.path().join("plan.svg"), PICTURE).unwrap();
+    let reply = |text: String| Message::Assistant(AssistantMessage { text, ..AssistantMessage::default() });
+    let mut session = SessionStore::new(home.path().join("sessions")).create(folder.path()).unwrap();
+    session.transcript.push(Message::user("Explain it"));
+    session.transcript.push(reply("One paragraph of a reply.\n\n".repeat(200)));
+    session.transcript.push(Message::user("Show me the plan"));
+    session.transcript.push(reply("![Plan](plan.svg)".into()));
+    session.save().unwrap();
+
+    let tokio = Runtime::new().unwrap();
+    let (view, _, cx) = open(&home, &session.info.id, &tokio, cx);
+    let list = view.read_with(cx, |view, cx| view.page.read(cx).chat().unwrap().list.clone());
+    let draw = |cx: &mut VisualTestContext| {
+        view.update(cx, |_, cx| cx.notify());
+        cx.run_until_parked();
+    };
+    for _ in 0..100 {
+        draw(cx);
+        if cx.debug_bounds("reply-picture").is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    assert!(cx.debug_bounds("reply-picture").is_some(), "the picture did not load");
+    for step in 0..5 {
+        list.scroll_by(px(-40.0));
+        draw(cx);
+        assert_eq!(list.logical_scroll_top().item_ix, 1, "the end of the long reply is on the screen");
+        assert!(cx.debug_bounds("reply-picture").is_some(), "the picture was gone after step {step}");
+    }
 }
 
 /// Saves a session of `turns` times a question, a command and a reply.

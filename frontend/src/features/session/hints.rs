@@ -4,6 +4,7 @@ use super::{
     follow_ups::{commits, contains_word, only_looks, runs_tests},
     plain_words::{
         ADDED, CREATED, DELETED, EDITED, LISTED, PlainWords, READ, SEARCHED, WROTE, plain_words, useful_line,
+        written_in,
     },
     state::{Command, CommandResult},
     words::{capitalized, plural, time_limit},
@@ -86,7 +87,16 @@ pub fn deed(command: &Command) -> Option<PlainWords> {
     }
     match command.result {
         None => plain_words(&command.text),
-        Some(_) => command.plain_words.clone(),
+        Some(_) => command.plain_words.as_deref().cloned(),
+    }
+}
+
+/// The files that the command wrote or changed, or does while it runs, also if it does more.
+pub fn written(command: &Command) -> Vec<PlainWords> {
+    match command.result {
+        None if command.is_lookup => Vec::new(),
+        None => written_in(&command.text),
+        Some(_) => command.written.to_vec(),
     }
 }
 

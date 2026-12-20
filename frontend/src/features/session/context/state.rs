@@ -20,7 +20,7 @@ pub struct ContextFill {
 
 impl ContextFill {
     pub fn new(usage: &Usage, model: &str) -> Self {
-        let window = models::find(model).map(|model| model.context_window);
+        let window = models::find(model).and_then(|model| model.context_window);
         Self { tokens: usage.context_tokens, window }
     }
 

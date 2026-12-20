@@ -28,6 +28,9 @@ pub const FIRST_TASKS: [FirstTask; 2] = [
     FirstTask { text: "Run the tests and tell me what fails", note: "safe" },
 ];
 
+/// OpenRouter chooses a model for each message. Its newest one, the first in the list, can be anything.
+const OPEN_ROUTER_AUTO: &str = "open_router::openrouter/auto";
+
 /// The folder of step 3.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PickedFolder {
@@ -60,6 +63,8 @@ impl PickedFolder {
 pub struct OnboardingState {
     pub step: Step,
     pub provider: Provider,
+    /// The provider whose models are loading after Continue.
+    pub connecting: Option<Provider>,
     /// Why step 2 cannot go on.
     pub error: Option<String>,
     pub folder: Option<PickedFolder>,
@@ -72,6 +77,7 @@ impl OnboardingState {
         Self {
             step: Step::Welcome,
             provider: models::ANTHROPIC,
+            connecting: None,
             error: None,
             folder: folder.and_then(PickedFolder::new),
             task: None,
@@ -80,11 +86,13 @@ impl OnboardingState {
 
     pub fn show(&mut self, step: Step) {
         self.step = step;
+        self.connecting = None;
         self.error = None;
     }
 
     pub fn choose_provider(&mut self, provider: Provider) {
         self.provider = provider;
+        self.connecting = None;
         self.error = None;
     }
 }
@@ -104,12 +112,19 @@ pub fn key_to_save(provider: Provider, typed: &str, is_connected: bool) -> Resul
     Ok(Some(key).filter(|key| !key.is_empty()))
 }
 
-/// The model a new user starts with. `None` if Ollama has no models.
+/// The model a new user starts with. `None` if Ollama has no models, or if the list of a provider whose
+/// models Codez does not know is not loaded.
 pub fn first_model(provider: Provider, ollama_models: Option<&[String]>) -> Option<String> {
     if provider == models::OLLAMA {
         return first_ollama_model(ollama_models?).map(|name| format!("ollama::{name}"));
     }
-    let model = models::MODELS.iter().find(|model| model.provider == provider)?;
+    if let Some(model) = models::MODELS.iter().find(|model| model.provider == provider) {
+        return Some(model.name.into());
+    }
+    let groups = models::groups();
+    let group = groups.iter().find(|group| group.provider == provider)?;
+    let chooses_itself = |model: &&models::Model| model.name == OPEN_ROUTER_AUTO;
+    let model = group.shown_models().find(chooses_itself).or(group.shown_models().next())?;
     Some(model.name.into())
 }
 

@@ -5,6 +5,7 @@ mod appearance;
 mod models;
 mod more;
 mod nav;
+pub(crate) mod provider_sheet;
 mod providers;
 pub mod state;
 
@@ -17,7 +18,7 @@ use gpui_kit::{
         IndexPath,
         input::{Input, InputEvent, InputState},
         scroll::ScrollableElement,
-        select::{SelectEvent, SelectItem, SelectState},
+        select::{SearchableVec, SelectEvent, SelectItem, SelectState},
     },
     div, point,
     prelude::*,
@@ -25,12 +26,13 @@ use gpui_kit::{
 };
 
 use self::{
+    provider_sheet::ProviderSheet,
     providers::KeyForm,
     state::{Field, Page, Row, Search, Storage},
 };
 use crate::{
     app::{AppState, Route},
-    models::{MAIN_PROVIDERS, MODELS, OTHER_PROVIDERS, label},
+    models::{MAIN_PROVIDERS, OTHER_PROVIDERS, Provider, groups, label},
     theme::{
         TextStyles, colors, motion, radius,
         tokens::{scaled, text_size},
@@ -53,18 +55,17 @@ pub struct SettingsView {
     search_input: Entity<InputState>,
     /// How far the ring around the search field shows, from 0 to 1.
     search_focus: f32,
-    /// The sheet that adds a key takes the focus on a click, so that Esc closes it and not the settings.
-    sheet_focus: FocusHandle,
     /// The transparency slider, which the arrow keys move.
     transparency_focus: FocusHandle,
     /// One per [`Field`], in the same order.
     fields: [FieldInput; Field::ALL.len()],
-    model: Choices,
+    model: Entity<SelectState<SearchableVec<Choice>>>,
+    /// What `model` offers now.
+    model_choices: Vec<Choice>,
     /// One per provider that can have a row.
     key_forms: Vec<Entity<KeyForm>>,
-    /// The "Add a provider" sheet.
-    new_key: Entity<KeyForm>,
-    new_provider: Choices,
+    /// Adds a provider, changes a custom one, or chooses the models of one.
+    sheet: Entity<ProviderSheet>,
     /// How far the sheet is open. `None` when it is closed.
     sheet_shown: Option<f32>,
     /// `None` until it is read.
@@ -90,7 +91,7 @@ struct FieldInput {
 type Choices = Entity<SelectState<Vec<Choice>>>;
 
 /// One line of a drop-down list.
-#[derive(Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Choice {
     value: SharedString,
     label: SharedString,
@@ -123,9 +124,11 @@ impl SettingsView {
         .detach();
 
         let current = app.read(cx).settings.model.clone();
-        let choices = model_choices(&current);
+        let choices = model_choices(app.read(cx), &current);
         let selected = choices.iter().position(|choice| choice.value == current).map(IndexPath::new);
-        let model = cx.new(|cx| SelectState::new(choices, selected, window, cx));
+        let model = cx.new(|cx| {
+            SelectState::new(SearchableVec::new(choices.clone()), selected, window, cx).searchable(true)
+        });
         cx.subscribe(&model, |view, _, event, cx| {
             if let SelectEvent::Confirm(Some(name)) = event {
                 view.app.update(cx, |app, cx| app.use_default_model(name, cx));
@@ -135,18 +138,8 @@ impl SettingsView {
 
         let providers = MAIN_PROVIDERS.into_iter().chain(OTHER_PROVIDERS);
         let key_forms = providers.map(|provider| KeyForm::entity(&app, provider, window, cx)).collect();
-        let new_key = KeyForm::entity(&app, OTHER_PROVIDERS[0], window, cx);
-        let choices =
-            OTHER_PROVIDERS.map(|provider| Choice { value: provider.id.into(), label: provider.name.into() });
-        let first = Some(IndexPath::new(0));
-        let new_provider = cx.new(|cx| SelectState::new(choices.to_vec(), first, window, cx));
-        cx.subscribe(&new_provider, |view, _, event, cx| {
-            let SelectEvent::Confirm(Some(id)) = event else { return };
-            if let Some(provider) = OTHER_PROVIDERS.into_iter().find(|provider| *id == provider.id) {
-                view.new_key.update(cx, |form, _| form.provider = provider);
-            }
-        })
-        .detach();
+        let sheet = cx.new(|cx| ProviderSheet::new(app.clone(), window, cx));
+        cx.observe(&sheet, |_, _, cx| cx.notify()).detach();
 
         Self {
             fields: Field::ALL.map(|field| FieldInput::new(field, &app, window, cx)),
@@ -157,12 +150,11 @@ impl SettingsView {
             search: Search::default(),
             search_input,
             search_focus: 0.0,
-            sheet_focus: cx.focus_handle(),
             transparency_focus: cx.focus_handle().tab_stop(true),
             model,
+            model_choices: choices,
             key_forms,
-            new_key,
-            new_provider,
+            sheet,
             sheet_shown: None,
             storage: None,
         }
@@ -179,9 +171,11 @@ impl SettingsView {
         }
         // The model can also be changed in the composer.
         let current: SharedString = app.read(cx).settings.model.clone().into();
-        if self.model.read(cx).selected_value() != Some(&current) {
+        let choices = model_choices(app.read(cx), &current);
+        if self.model.read(cx).selected_value() != Some(&current) || self.model_choices != choices {
+            self.model_choices = choices.clone();
             self.model.update(cx, |model, cx| {
-                model.set_items(model_choices(&current), window, cx);
+                model.set_items(SearchableVec::new(choices), window, cx);
                 model.set_selected_value(&current, window, cx);
             });
         }
@@ -192,6 +186,14 @@ impl SettingsView {
     /// provider has no key. The providers are the first page, so they are in view already.
     fn open_wanted_key(&mut self, app: &Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(provider) = app.update(cx, |app, _| app.key_wanted.take()) else { return };
+        if provider.is_custom() {
+            return self.sheet.update(cx, |sheet, cx| sheet.edit(provider, window, cx));
+        }
+        // Another provider has a row only when it has a key.
+        let has_row = MAIN_PROVIDERS.contains(&provider) || app.read(cx).is_connected(provider);
+        if !has_row {
+            return self.sheet.update(cx, |sheet, cx| sheet.add(Some(provider), window, cx));
+        }
         let form = self.key_forms.iter().find(|form| form.read(cx).provider == provider);
         if let Some(form) = form.cloned() {
             form.update(cx, |form, cx| form.open(window, cx));
@@ -200,14 +202,18 @@ impl SettingsView {
 
     /// Looks again at what can change elsewhere, and forgets what was typed but not saved.
     fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        for form in self.key_forms.iter().chain([&self.new_key]) {
+        for form in &self.key_forms {
             form.update(cx, |form, cx| form.reset(window, cx));
         }
+        self.sheet.update(cx, |sheet, cx| sheet.close(window, cx));
         for field in Field::ALL {
             self.show_saved(field, window, cx);
             self.fields[field as usize].error = None;
         }
-        self.app.update(cx, |app, cx| app.check_providers(cx));
+        self.app.update(cx, |app, cx| {
+            app.check_providers(cx);
+            app.load_balances(cx);
+        });
         let folder = self.app.read(cx).home().join("sessions");
         let storage = cx.background_executor().spawn(async move { Storage::of(&folder) });
         cx.spawn(async move |view, cx| {
@@ -330,8 +336,8 @@ impl SettingsView {
             let shown = motion::glide(id, open, motion::STANDARD, window, cx);
             form.update(cx, |form, _| form.shown = shown);
         }
-        let is_adding = self.new_key.read(cx).is_open;
-        self.sheet_shown = motion::presence("add-provider", is_adding, motion::GENTLE, window, cx);
+        let is_open = self.sheet.read(cx).is_open;
+        self.sheet_shown = motion::presence("provider-sheet", is_open, motion::GENTLE, window, cx);
     }
 
     fn page(&self, page: Page, is_first: bool, is_last: bool, cx: &Context<Self>) -> Div {
@@ -424,12 +430,26 @@ impl RenderOnce for Tint {
     }
 }
 
-/// The models the app knows, and the current one if it is another.
-fn model_choices(current: &str) -> Vec<Choice> {
-    let known = MODELS.iter().map(|model| model.name);
-    let other = (!known.clone().any(|name| name == current)).then_some(current);
-    let choice = |name: &str| Choice { value: name.to_owned().into(), label: label(name).to_owned().into() };
-    known.chain(other).map(choice).collect()
+/// The models that can be used now, the ones that Codez knows well, and the current one if it is another.
+fn model_choices(app: &AppState, current: &str) -> Vec<Choice> {
+    let groups = groups();
+    let is_offered = |provider: Provider| MAIN_PROVIDERS.contains(&provider) || app.is_connected(provider);
+    let offered = groups.iter().filter(|group| is_offered(group.provider));
+    let mut choices: Vec<_> = offered
+        .flat_map(|group| group.shown_models())
+        .map(|model| Choice {
+            value: model.name.into(),
+            label: match MAIN_PROVIDERS.contains(&model.provider) {
+                true => model.label.into(),
+                // The same model can come from more than one provider.
+                false => format!("{} · {}", model.label, model.provider.name).into(),
+            },
+        })
+        .collect();
+    if !choices.iter().any(|choice| choice.value == current) {
+        choices.push(Choice { value: current.to_owned().into(), label: label(current).to_owned().into() });
+    }
+    choices
 }
 
 /// The smaller line below the title of a row.
@@ -461,13 +481,17 @@ impl Render for SettingsView {
                 false => screen.child(self.nav(&pages, top, cx)),
             })
             .child(self.pages(&pages, cx))
-            .children(self.sheet_shown.map(|t| self.add_provider_sheet(t, cx)))
+            .children(self.sheet_shown.map(|t| provider_sheet::above_page(&self.sheet, t, cx)))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{
+        io::{Read as _, Write as _},
+        net::TcpListener,
+        time::Duration,
+    };
 
     use codez_backend::{Backend, keys::Keys};
     use gpui_kit::{TestAppContext, VisualTestContext, size};
@@ -507,20 +531,88 @@ mod tests {
         let shown = |cx: &mut VisualTestContext| view.read_with(cx, |view, _| view.sheet_shown);
         assert_eq!(shown(cx), None);
 
-        let form = view.read_with(cx, |view, _| view.new_key.clone());
-        cx.update(|window, cx| form.update(cx, |form, cx| form.open(window, cx)));
+        let sheet = view.read_with(cx, |view, _| view.sheet.clone());
+        cx.update(|window, cx| sheet.update(cx, |sheet, cx| sheet.add(None, window, cx)));
         wait(motion::QUICK, cx);
         assert!(shown(cx).is_some_and(|t| t > 0.0 && t < 1.0));
         wait(motion::GENTLE, cx);
         assert_eq!(shown(cx), Some(1.0));
         assert!(cx.update(|window, cx| window.focused(cx).is_some()));
 
-        cx.update(|window, cx| form.update(cx, |form, cx| form.close(window, cx)));
+        cx.update(|window, cx| sheet.update(cx, |sheet, cx| sheet.close(window, cx)));
         cx.run_until_parked();
         assert!(shown(cx).is_some(), "it is on its way out");
         assert!(cx.update(|window, cx| window.focused(cx).is_none()));
         wait(motion::GENTLE, cx);
         assert_eq!(shown(cx), None);
+    }
+
+    /// Waits for what runs outside the window, such as a request.
+    fn wait_until(cx: &mut VisualTestContext, is_done: impl Fn(&mut VisualTestContext) -> bool) {
+        for _ in 0..500 {
+            cx.run_until_parked();
+            if is_done(cx) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("it took too long");
+    }
+
+    /// Answers every request with `answers`, one after the other. Returns its address.
+    fn serve(answers: Vec<(&'static str, &'static str)>) -> String {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}/v1", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for (status, body) in answers {
+                let (mut stream, _) = listener.accept().unwrap();
+                let _ = stream.read(&mut [0; 4096]);
+                let length = body.len();
+                let head = "Content-Type: application/json\r\nConnection: close";
+                let _ =
+                    write!(stream, "HTTP/1.1 {status}\r\n{head}\r\nContent-Length: {length}\r\n\r\n{body}");
+            }
+        });
+        address
+    }
+
+    #[gpui_kit::test]
+    fn a_custom_provider_is_added_with_the_chosen_models(cx: &mut TestAppContext) {
+        let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+        cx.executor().allow_parking();
+        let list = r#"{"data":[{"id":"small"},{"id":"large"}]}"#;
+        let address = serve(vec![("404 Not Found", "{}"), ("200 OK", list)]);
+        let (view, cx) = open(&home, &tokio, cx);
+        let (sheet, app) = view.read_with(cx, |view, _| (view.sheet.clone(), view.app.clone()));
+
+        cx.update(|window, cx| {
+            sheet.update(cx, |sheet, cx| sheet.add_custom_for_test("Office", &address, window, cx));
+        });
+        wait_until(cx, |cx| sheet.read_with(cx, |sheet, _| sheet.has_error_for_test()));
+        assert!(app.read_with(cx, |app, _| app.settings.custom_providers.is_empty()), "nothing is saved");
+
+        // Again, and now the server has a list.
+        cx.update(|window, cx| sheet.update(cx, |sheet, cx| sheet.go_on(window, cx)));
+        wait_until(cx, |cx| sheet.read_with(cx, |sheet, _| sheet.offered_for_test() == ["small", "large"]));
+        cx.update(|window, cx| {
+            sheet.update(cx, |sheet, cx| {
+                sheet.toggle("large", cx);
+                sheet.go_on(window, cx);
+            });
+        });
+        assert!(!sheet.read_with(cx, |sheet, _| sheet.is_open));
+        app.read_with(cx, |app, _| {
+            let saved = &app.settings.custom_providers[0];
+            assert_eq!(
+                (saved.id.as_str(), saved.models.as_slice()),
+                ("custom.office", &["large".to_owned()][..])
+            );
+            assert_eq!(saved.models_url, format!("{address}/models"), "filled in from the address");
+            assert_eq!(app.loaded_models["custom.office"].models.len(), 2);
+        });
+        let offered = view.read_with(cx, |view, _| view.model_choices.clone());
+        assert!(offered.iter().any(|choice| choice.value == "custom.office::large"));
+        assert!(!offered.iter().any(|choice| choice.value == "custom.office::small"));
     }
 
     #[gpui_kit::test]

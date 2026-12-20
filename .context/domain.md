@@ -21,9 +21,12 @@ skills in `backend/src/catalog.rs`.
 | **Task** | Everything that happens from one user message to the final answer |
 | **Turn** | One request to the AI and the tool calls it asked for. A task is one or more turns |
 | **Task end** | How the last task ended: done, stopped or failed, and what it took |
-| **Usage** | Turns, commands, tokens, cost and time of a session so far, also for each model |
+| **Custom provider** | A server the user added: a name, an address, a models endpoint, and the models they chose |
+| **Model list** | The models a provider offers, as it told them last |
+| **Balance** | What is left to use at a provider, as the provider tells it |
+| **Usage** | Turns, commands, tokens, time and reported cost of a session so far, also for each model |
 | **Event** | Something the app can show while a task runs |
-| **Settings** | What the user can change: model, endpoint, limits |
+| **Settings** | What the user can change: model, custom providers, chosen models, limits |
 
 ```
 Session

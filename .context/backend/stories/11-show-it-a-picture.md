@@ -13,19 +13,20 @@ of a bug, a design to build or an error dialog without me describing it in words
   a browser, or a copied picture file. Text on the clipboard still pastes as text.
 - **AC2** Dropping picture files on the chat or on Home adds them. While I drag, the chat shows a frame that says
   "Drop to add".
-- **AC3** PNG, JPEG, GIF and WebP work. A picture larger than 2000 px on its longest side is made smaller before
+- **AC3** PNG, JPEG, GIF and WebP work, and on a Mac also HEIC, TIFF and BMP, which are sent as JPEG. A photo of a
+  phone is sent the right way up. A picture larger than 2000 px on its longest side is made smaller before
   it is sent. Another kind of file, or a broken one, is not added and a short line says why.
 - **AC4** Up to 10 pictures fit in one message. The 11th is refused with a short line.
 - **AC5** Each picture shows as a small tile above the text, with × to take it out. A click shows it large, and
   Esc closes it (it does not stop the task).
 - **AC6** Enter sends the text and the pictures together. A message with only pictures can be sent.
 - **AC7** My message in the chat shows its pictures whole, at most 200 points on the long side, with rounded
-  corners. A click opens one large. They are still there after a restart.
+  corners. A very tall or wide one stays in its frame. A click opens one large. They are still there after a restart.
 - **AC8** Pictures are saved as files in the session's folder. The transcript names the file, so
   `transcript.json` stays small and readable, and an old transcript without pictures still loads.
 - **AC9** Pictures I have not sent stay with their session, like the text (F4 AC6).
-- **AC10** Every model in the list can see pictures. With a model that is not in the list (such as a local
-  one), a line under the pictures says it may not see them; if it cannot, its answer says so in plain words
+- **AC10** With a model that cannot see pictures, a red line under them says so and to switch the model. If it is not
+  known (such as a local model), the line says it may not see them; if it cannot, its answer says so in plain words
   (F13).
 - **AC11** Pictures count in the context meter and the cost of the turn (F7).
 
@@ -43,6 +44,10 @@ of a bug, a design to build or an error dialog without me describing it in words
 | 9 | 8 | Load a transcript from before this story | It loads | `an_old_transcript_still_loads` |
 | 10 | 9 | Add a picture in one session, switch away and back | The tile is still there | `each_session_keeps_its_pictures` |
 | 11 | 10 | Send a picture to a local model that cannot see | The provider's answer, the message back in the box | manual |
+| 11a | 3 | Add a TIFF on a Mac | It is sent as JPEG | `a_picture_that_providers_do_not_take_becomes_a_jpeg` |
+| 11b | 10 | Read the models of OpenRouter | Each says if it sees pictures | `openrouter_says_which_models_see_pictures` |
+| 11c | 3 | Add a photo taken upright | It is turned the right way up | `a_photo_is_turned_the_right_way_up` |
+| 11d | 7 | Send a picture of 100 × 3000 | It does not cover the chat | `a_tall_picture_stays_in_its_frame` |
 | 12 | 1–7 | Real model: paste a screenshot of an error and ask what it says | It reads the error | manual |
 
 **Code:** `backend/src/attachments.rs`, `backend/src/domain/message.rs`, `backend/src/llm/client.rs`,

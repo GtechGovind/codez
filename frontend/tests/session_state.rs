@@ -60,7 +60,8 @@ fn run(id: &str, command: &str, output: &str) -> [Event; 2] {
 }
 
 fn usage(turns: u64, cost_usd: f64) -> Event {
-    let usage = Usage { turns, input_tokens: 1_000 * turns, cost_usd: Some(cost_usd), ..Usage::default() };
+    let usage =
+        Usage { turns, input_tokens: 1_000 * turns, reported_cost_usd: Some(cost_usd), ..Usage::default() };
     Event::UsageUpdated { usage }
 }
 
@@ -131,7 +132,7 @@ fn esc_stops_the_task() {
 fn done_line_shows_the_summary() {
     let now = Instant::now();
     let mut session = opened(Vec::new());
-    session.info.usage.cost_usd = Some(0.10);
+    session.info.usage.reported_cost_usd = Some(0.10);
     session.start(&"Go".into(), now);
     apply(&mut session, run("a", "ls", "[exit 0, 0.1s]"), now);
     apply(&mut session, run("b", "ls", "[exit 0, 0.1s]"), now);
@@ -171,6 +172,30 @@ fn an_error_offers_a_way_out() {
     apply(&mut session, [text("Fixed.")], now);
     assert_eq!(session.entries.len(), 2);
     assert_eq!(session.entries[1], Entry::Reply("Fixed.".into()));
+}
+
+#[test]
+fn an_empty_account_is_named() {
+    let failure = Failure::of(r#"HTTP 402 Payment Required: {"error": {"message": "Insufficient credits"}}"#);
+    assert_eq!(failure, Failure::NoCredit);
+    assert_eq!(words::failure_title(failure, Some("OpenRouter")), "OpenRouter has too little credit");
+}
+
+#[test]
+fn a_busy_model_is_named() {
+    for message in ["HTTP 429 Too Many Requests: {}", "HTTP 503 Service Unavailable: {}"] {
+        assert_eq!(Failure::of(message), Failure::Busy);
+    }
+    assert_eq!(words::failure_title(Failure::Busy, None), "This model is busy right now");
+}
+
+#[test]
+fn a_session_of_an_earlier_day_counts_as_today_while_it_works() {
+    let now = Instant::now();
+    let mut session = started(now);
+    session.info.updated_at = 0;
+    apply(&mut session, [usage(1, 0.0)], now);
+    assert!(session.info.updated_at > 0);
 }
 
 #[test]
@@ -391,7 +416,7 @@ fn a_reopened_session_shows_how_it_ended() {
         text: "It works now. ".repeat(20),
         ..AssistantMessage::default()
     });
-    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, cost_usd: None };
+    let done = TaskEnd::Done { seconds: 3.0, commands: 0, tokens: 10, reported_cost_usd: None };
 
     let session = reopened(vec![user.clone(), reply.clone()], done.clone());
     assert_eq!(session.status(), Status::Done);

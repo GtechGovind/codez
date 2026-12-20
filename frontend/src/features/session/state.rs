@@ -7,7 +7,7 @@ use std::{
         Arc,
         atomic::{AtomicU64, Ordering},
     },
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use codez_backend::domain::{
@@ -19,7 +19,7 @@ const QUIET_TIME: Duration = Duration::from_secs(2);
 
 use super::attachments::{Draft, Shown, shown_of};
 use super::follow_ups::follow_ups;
-use super::plain_words::{PlainWords, names_an_error, plain_words};
+use super::plain_words::{PlainWords, names_an_error, plain_words, written_first, written_in};
 
 /// While a command runs, at least this much of the end of its output is kept, in bytes.
 pub const LIVE_OUTPUT: usize = 200_000;
@@ -91,7 +91,9 @@ pub struct Command {
     /// All it printed, once the user asked for it. `output` then has a cut in the middle.
     pub full_output: Option<Arc<str>>,
     /// What it did, if it went well and we are sure.
-    pub plain_words: Option<PlainWords>,
+    pub plain_words: Option<Box<PlainWords>>,
+    /// The files it wrote or changed, also among other steps, as far as we are sure.
+    pub written: Box<[PlainWords]>,
     /// A `search` or `remember` call of the project index, not a shell command. `text` is its label, so the
     /// guesses about shell commands skip it.
     pub is_lookup: bool,
@@ -124,8 +126,8 @@ pub enum Ending {
 impl From<TaskEnd> for Ending {
     fn from(end: TaskEnd) -> Self {
         match end {
-            TaskEnd::Done { seconds, commands, tokens, cost_usd } => {
-                Self::Done { seconds, commands, tokens, cost_usd }
+            TaskEnd::Done { seconds, commands, tokens, reported_cost_usd } => {
+                Self::Done { seconds, commands, tokens, cost_usd: reported_cost_usd }
             }
             TaskEnd::Stopped { seconds } => Self::Stopped { seconds },
             TaskEnd::Failed { message } => Self::Failed { message },
@@ -338,6 +340,8 @@ impl SessionState {
             }
             Event::UsageUpdated { usage } => {
                 self.info.usage = usage;
+                // Today, also for a session of an earlier day, so that today's tokens count it while it works.
+                self.info.updated_at = now_ms();
                 task.waiting_since = now;
                 task.turn_start = self.entries.len();
             }
@@ -377,7 +381,10 @@ impl SessionState {
             commands: self.entries[task.first_entry..].iter().filter(is_command).count(),
             tokens: (after.input_tokens + after.output_tokens)
                 .saturating_sub(before.input_tokens + before.output_tokens),
-            cost_usd: after.cost_usd.zip(before.cost_usd).map(|(after, before)| after - before),
+            cost_usd: after
+                .reported_cost_usd
+                .map(|after| after - before.reported_cost_usd.unwrap_or(0.0))
+                .filter(|cost| *cost > 0.0),
         }
     }
 
@@ -577,7 +584,26 @@ impl Command {
         self.ended = self.started.map(|_| Instant::now());
         let went_well = matches!(self.result, Some(CommandResult::Exit { code: 0, .. }));
         let is_sure = went_well && !names_an_error(&self.output);
-        self.plain_words = if is_sure && !self.is_lookup { plain_words(&self.text) } else { None };
+        self.plain_words =
+            if is_sure && !self.is_lookup { plain_words(&self.text).map(Box::new) } else { None };
+        self.written = self.find_written(went_well).into();
+    }
+}
+
+fn now_ms() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
+    now.as_millis() as u64
+}
+
+impl Command {
+    /// Tests that fail after a file was written do not undo the file. But then it is only sure for what came
+    /// before the first other step.
+    fn find_written(&self, went_well: bool) -> Vec<PlainWords> {
+        let has_ended = matches!(self.result, Some(CommandResult::Exit { .. }));
+        if self.is_lookup || !has_ended || names_an_error(&self.output) {
+            return Vec::new();
+        }
+        if went_well { written_in(&self.text) } else { written_first(&self.text) }
     }
 }
 
@@ -679,7 +705,11 @@ fn stop_unfinished(entries: &mut [Entry]) {
 pub enum Failure {
     NoKey,
     KeyRejected,
+    /// The account at the provider has too little money.
+    NoCredit,
     NoSuchModel,
+    /// Too many requests, or the model has no room, as free ones often have not.
+    Busy,
     /// The provider, or Ollama, does not answer.
     Unreachable,
     Other,
@@ -693,6 +723,10 @@ impl Failure {
             Self::NoKey
         } else if starts(&["HTTP 401", "HTTP 403"]) {
             Self::KeyRejected
+        } else if starts(&["HTTP 402"]) {
+            Self::NoCredit
+        } else if starts(&["HTTP 429", "HTTP 503", "HTTP 529"]) {
+            Self::Busy
         } else if message.starts_with("The model ") && message.contains(" does not exist") {
             // The backend writes this only when the provider names the model. Any other 404, such as a
             // wrong address, stays `Other`.

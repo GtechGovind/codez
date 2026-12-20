@@ -61,7 +61,7 @@ async fn works_until_the_final_answer() {
     assert_eq!(answer, "Created a.txt.");
     assert_eq!(fs::read_to_string(setup.project.path().join("a.txt")).unwrap(), "hi\n");
     assert_eq!(setup.session.info.usage.turns, 2);
-    assert!(setup.session.info.usage.cost_usd.unwrap() > 0.0);
+    assert_eq!(setup.session.info.usage.reported_cost_usd, None, "Anthropic does not say it");
     assert_eq!(setup.session.info.usage.commands, 2);
     assert_eq!(setup.session.info.usage.by_model[ANTHROPIC].output_tokens, 100);
 
@@ -117,8 +117,7 @@ async fn the_ai_sees_the_status_line() {
         panic!("the third message should be the output");
     };
     let status = text.lines().last().unwrap();
-    let expected =
-        "[codez] turn 1 | context 1350 tokens | total in 1300 (cached 1000) out 50 | $0.00 | 0.0 min";
+    let expected = "[codez] turn 1 | context 1350 tokens | total in 1300 (cached 1000) out 50 | 0.0 min";
     assert_eq!(status, expected);
 }
 

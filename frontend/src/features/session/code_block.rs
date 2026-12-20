@@ -17,8 +17,9 @@ use std::{
 
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Div, ElementId, Entity, FontWeight, HighlightStyle, Hsla, IntoElement,
-    SharedString, Stateful, Window,
+    SharedString, Stateful, StyledText, Window,
     base::SelectableText,
+    canvas, combine_highlights,
     component::text::{MarkdownNode, MarkdownParseContext, MarkdownPlugin, markdown_ast::Node},
     div,
     prelude::*,
@@ -28,6 +29,7 @@ use gpui_kit::{
 use super::{
     check::drawn_check,
     diff::{self, FilePatch, Kind, Pair, Part},
+    find::in_code::{self, CodeMarks},
     links,
 };
 use crate::{
@@ -51,6 +53,8 @@ const SHOWN_FOLDED: usize = 12;
 const DIFF_SHOWN: usize = 200;
 /// How many coloured blocks are kept, so that a block that is parsed again is not coloured again.
 const KEPT: usize = 128;
+/// The height of a line.
+const CODE_LINE: f32 = 20.0;
 const COPIED_TIME: Duration = Duration::from_millis(1500);
 /// By the hash of the language and the code.
 type PaintedCache = Mutex<HashMap<u64, Arc<Painted>>>;
@@ -221,7 +225,12 @@ fn marks_in(marks: &Highlights, range: Range<usize>) -> Vec<(Range<usize>, Highl
 
 fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
     let state = shown.read(cx);
-    let (wraps, is_whole, is_asking) = (state.wraps, state.is_whole, state.is_asking);
+    let (wraps, is_asking) = (state.wraps, state.is_asking);
+    let finds = in_code::marks(&block.code, cx);
+    let found_line = line_of_match(block, &finds);
+    // A match in the lines that are folded away opens the block while it is the current one.
+    let is_whole =
+        state.is_whole || found_line.is_some_and(|line| line >= shown_lines(block.line_count, false));
     let colors = colors(cx).clone();
     let count = shown_lines(block.line_count, is_whole);
     let is_dark = cx.global::<Theme>().is_dark;
@@ -265,8 +274,7 @@ fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
         .child(label)
         .child(tools);
     let painted = &block.painted;
-    let end = painted.line_ends.get(count.saturating_sub(1)).copied().unwrap_or(block.code.len());
-    let body = code_body(block, painted.marks(is_dark), count, end, numbered, wraps, &colors);
+    let body = code_body(block, painted.marks(is_dark), &finds, count, numbered, wraps, &colors);
     let more = (block.line_count > FOLDED_PAST).then(|| {
         let text = match is_whole {
             false => format!("⋯ show all {} lines ⋯", block.line_count),
@@ -285,12 +293,45 @@ fn code_view(block: &Block, shown: &Entity<Shown>, cx: &mut App) -> Div {
         .children(more)
 }
 
+/// The colours of the code in `range`, and over them what the find bar found.
+fn with_finds(
+    marks: &Highlights,
+    finds: &CodeMarks,
+    range: Range<usize>,
+) -> Vec<(Range<usize>, HighlightStyle)> {
+    let marks = marks_in(marks, range.clone());
+    match finds.all.is_empty() {
+        true => marks,
+        false => combine_highlights(marks, marks_in(&finds.all, range)).collect(),
+    }
+}
+
+/// The line that the current match of the find bar starts in.
+fn line_of_match(block: &Block, finds: &CodeMarks) -> Option<usize> {
+    let at = finds.current?;
+    Some(block.painted.line_ends.partition_point(|end| *end < at))
+}
+
+/// Scrolls the chat to the line of the current match, once. It lies over the code and shows nothing.
+fn reveal_line(line: usize) -> Div {
+    let scroll = canvas(
+        |bounds, window, cx| {
+            if in_code::take_reveal(cx) {
+                window.request_autoscroll(bounds.dilate(in_code::ROOM));
+            }
+        },
+        |_, _, _, _| {},
+    );
+    let top = scaled(CODE_LINE * line as f32);
+    div().absolute().left_0().top(top).w(px(1.0)).h(scaled(CODE_LINE)).child(scroll.size_full())
+}
+
 /// The lines of the code. Without wrapping, all lines are one text that can be selected at once.
 fn code_body(
     block: &Block,
     marks: &Highlights,
+    finds: &CodeMarks,
     count: usize,
-    end: usize,
     numbered: bool,
     wraps: bool,
     colors: &tokens::Colors,
@@ -312,21 +353,28 @@ fn code_body(
         .pb(px(10.0))
         .font_family(tokens::CODE_FONT)
         .text_size(scaled(13.0))
-        .line_height(scaled(20.0))
+        .line_height(scaled(CODE_LINE))
         .text_color(colors.ink);
+    let found_line = line_of_match(block, finds);
     if wraps {
         let rows = (0..count).map(|line| {
             let line_ends = &block.painted.line_ends;
             let start = if line == 0 { 0 } else { line_ends[line - 1] + 1 };
             let range = start..line_ends[line];
             let text = SharedString::from(block.code[range.clone()].to_owned());
-            let marks = marks_in(marks, range);
-            div().flex().when(numbered, |row| row.child(number(line + 1))).child(
-                div().flex_1().min_w_0().child(SelectableText::new(("line", line), text).highlights(marks)),
-            )
+            let marks = with_finds(marks, finds, range);
+            let text = SelectableText::new(("line", line), text).highlights(marks);
+            let is_found = found_line == Some(line);
+            div()
+                .flex()
+                .relative()
+                .when(numbered, |row| row.child(number(line + 1)))
+                .child(div().flex_1().min_w_0().child(text))
+                .when(is_found, |row| row.child(reveal_line(0)))
         });
         return body.flex().flex_col().children(rows);
     }
+    let end = block.painted.line_ends.get(count.saturating_sub(1)).copied().unwrap_or(block.code.len());
     // Not copied on each frame when all of it shows.
     let text = match end == block.code.len() {
         true => block.code.clone(),
@@ -340,8 +388,9 @@ fn code_body(
         .overflow_x_scroll()
         .restrict_scroll_to_axis()
         .whitespace_nowrap()
-        .child(SelectableText::new("code", text).highlights(marks_in(marks, 0..end)));
-    body.flex().children(numbers).child(code)
+        .child(SelectableText::new("code", text).highlights(with_finds(marks, finds, 0..end)));
+    let lines = div().flex().flex_1().min_w_0().relative().children(numbers).child(code);
+    body.flex().child(lines.children(found_line.map(reveal_line)))
 }
 
 /// "Run this in the terminal?" under the header, before ▶ runs anything.
@@ -413,7 +462,7 @@ fn diff_view(
                     .iter()
                     .take(limit)
                     .enumerate()
-                    .map(|(row, part)| unified_row(block, index, row, part, shown, &colors))
+                    .map(|(row, part)| unified_row(block, index, row, part, shown, cx))
                     .collect(),
                 parts.len(),
             ),
@@ -423,7 +472,7 @@ fn diff_view(
                     .iter()
                     .take(limit)
                     .enumerate()
-                    .map(|(row, pair)| pair_row(block, index, row, pair, shown, &colors))
+                    .map(|(row, pair)| pair_row(block, index, row, pair, shown, cx))
                     .collect();
                 (rows, pairs.len())
             }
@@ -520,14 +569,21 @@ fn line_colors(kind: Kind, colors: &tokens::Colors) -> (Hsla, Option<Hsla>, &'st
     }
 }
 
+/// A line of a patch, with what the find bar found in it.
+fn with_marks(text: SharedString, cx: &App) -> StyledText {
+    let marks = in_code::marks(&text, cx).all;
+    StyledText::new(text).with_highlights(marks)
+}
+
 fn unified_row(
     block: &Block,
     file: usize,
     row: usize,
     part: &Part,
     shown: &Entity<Shown>,
-    colors: &tokens::Colors,
+    cx: &App,
 ) -> AnyElement {
+    let colors = colors(cx);
     match part {
         Part::Line(line) => {
             let (text, tint, sign) = line_colors(line.kind, colors);
@@ -537,7 +593,7 @@ fn unified_row(
                 .whitespace_nowrap()
                 .text_color(text)
                 .when_some(tint, |row, tint| row.bg(tint))
-                .child(SharedString::from(format!("{sign}{}", line.text)))
+                .child(with_marks(format!("{sign}{}", line.text).into(), cx))
                 .into_any_element()
         }
         Part::Folded { count, place } => {
@@ -552,14 +608,17 @@ fn pair_row(
     row: usize,
     pair: &Pair,
     shown: &Entity<Shown>,
-    colors: &tokens::Colors,
+    cx: &App,
 ) -> AnyElement {
+    let colors = colors(cx);
     let side = |line: &Option<diff::Line>| {
         let half = div().flex_1().min_w_0().px(px(12.0)).overflow_hidden().whitespace_nowrap();
         match line {
             Some(line) => {
                 let (text, tint, _) = line_colors(line.kind, colors);
-                half.text_color(text).when_some(tint, |half, tint| half.bg(tint)).child(line.text.clone())
+                half.text_color(text)
+                    .when_some(tint, |half, tint| half.bg(tint))
+                    .child(with_marks(line.text.clone(), cx))
             }
             None => half.bg(colors.fill),
         }

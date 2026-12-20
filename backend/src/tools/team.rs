@@ -269,7 +269,7 @@ impl Team {
                 (_, Some(TaskEnd::Failed { .. })) => "failed",
                 (_, None) => "not started",
             };
-            let cost = info.usage.cost_usd.map(|cost| format!(", ${cost:.2}")).unwrap_or_default();
+            let cost = info.usage.reported_cost_usd.map(|cost| format!(", ${cost:.2}")).unwrap_or_default();
             format!("{}  {}: {status}{cost}", info.id, info.title)
         };
         Ok(subchats.iter().map(line).collect::<Vec<_>>().join("\n"))

@@ -21,7 +21,7 @@ const ACTIONS: [UserAction; 12] = [
     UserAction::Stop,
     UserAction::OpenSettings,
 ];
-pub const USAGE: &str = "Usage and cost";
+pub const USAGE: &str = "Usage";
 /// One letter is in nearly every session.
 const LEAST_LETTERS: usize = 2;
 /// Nobody reads more. Another word finds the rest.

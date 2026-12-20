@@ -339,6 +339,21 @@ fn the_text_of_a_written_file_is_in_the_files_tab() {
 }
 
 #[test]
+fn a_file_written_among_other_steps_is_in_the_files_tab() {
+    let mut session = session();
+    let write = "mkdir -p src && cat > src/a.py <<'EOF'\nx = 1\nEOF\npython3 -m unittest";
+    start(&mut session, "a", write);
+    let names = |session: &_| written_files(session).into_iter().map(|file| file.name).collect::<Vec<_>>();
+    assert_eq!(names(&session), ["src/a.py"], "while it runs");
+    finish(&mut session, "a", "FAILED (failures=1)\n[exit 1, 0.1s]");
+    assert_eq!(names(&session), ["src/a.py"], "the tests failed, but the file is there");
+    assert_eq!(written_files(&session)[0].content.as_deref().map(str::trim_end), Some("x = 1"));
+    start(&mut session, "b", "echo a > b.py");
+    finish(&mut session, "b", "[exit 1, 0.1s]");
+    assert_eq!(names(&session), ["src/a.py"], "the writing itself failed");
+}
+
+#[test]
 fn files_with_the_same_name_in_other_folders_are_apart() {
     let mut session = session();
     let commands = [

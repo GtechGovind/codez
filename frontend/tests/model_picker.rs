@@ -1,14 +1,18 @@
 //! Story F8: pick a model.
 
+use std::collections::HashMap;
+
 use codez_app::{
-    features::model_picker::state::{Access, Choice, choices, highlighted},
-    models::{OPENAI, Provider},
+    features::model_picker::state::{Access, Choice, choices, columns, highlighted},
+    models::{self, ANTHROPIC, OLLAMA, OPENAI, Provider},
 };
+use codez_backend::domain::{ModelInfo, ModelList, Settings};
 
 const CURRENT: &str = "claude-sonnet-5-5";
 
 fn find(search: &str, access: impl Fn(Provider) -> Access) -> Vec<Choice> {
-    choices(search, CURRENT, &["qwen3-coder:30b".into()], access)
+    models::set_groups(&Settings::default(), &HashMap::new(), Some(&["qwen3-coder:30b".into()]));
+    choices(search, CURRENT, access)
 }
 
 fn ready(_: Provider) -> Access {
@@ -37,6 +41,7 @@ fn picker_shows_models() {
     assert_eq!(all[1].detail, "Anthropic · fast and cheaper");
     assert_eq!(all[8].name, "ollama::qwen3-coder:30b");
     assert_eq!(all[8].detail, "Ollama · runs on this computer, free");
+    assert_eq!((all[0].window.as_deref(), all[8].window.as_deref()), (Some("1M"), None));
 
     assert_eq!(labels(all.iter().filter(|choice| choice.is_current)), ["Sonnet 5.5"]);
     assert_eq!(highlighted(&all, None, ""), 1, "the current model");
@@ -45,17 +50,17 @@ fn picker_shows_models() {
 
 #[test]
 fn a_current_model_we_do_not_list_is_shown_too() {
-    let all = choices("", "groq::some-model", &[], ready);
+    let all = choices("", "groq::some-model", ready);
     assert_eq!((all[0].label.as_str(), all[0].detail.as_str()), ("some-model", "Groq · not in the list"));
     assert!(all[0].is_current);
 
-    let unknown = choices("", "sonnet", &[], ready);
+    let unknown = choices("", "sonnet", ready);
     assert_eq!(unknown[0].detail, "Unknown provider · not in the list");
 }
 
 #[test]
 fn the_effort_does_not_change_the_list() {
-    let all = choices("", "claude-sonnet-5-5-high", &[], ready);
+    let all = choices("", "claude-sonnet-5-5-high", ready);
     assert_eq!(labels(all.iter().filter(|choice| choice.is_current)), ["Sonnet 5.5"]);
     assert_eq!(labels(&find("claude-opus-5-5-max", ready)), ["Opus 5.5"]);
 }
@@ -98,4 +103,45 @@ fn broken_provider_is_greyed() {
     let no_key = find("gemini", |_| Access::NoKey);
     assert_eq!(no_key[0].detail, "Gemini · needs a key");
     assert!(no_key[0].is_broken);
+}
+
+#[test]
+fn the_left_side_lists_the_providers() {
+    let access = |provider| match provider {
+        ANTHROPIC => Access::Ready,
+        OLLAMA => Access::NotRunning,
+        _ => Access::NoKey,
+    };
+    let shown = |current: &str| -> Vec<(&str, String)> {
+        columns(current, access).iter().map(|column| (column.provider.name, column.note())).collect()
+    };
+    let main =
+        [("Anthropic", "4"), ("OpenAI", "No key"), ("Gemini", "No key")].map(|(a, b)| (a, b.to_owned()));
+    assert_eq!(shown(CURRENT), main, "the others only when they can be used");
+    assert!(shown("groq::any-model").contains(&("Groq", "No key".into())), "the one in use is always there");
+    assert!(shown("ollama::mistral").contains(&("Ollama", "Off".into())));
+}
+
+#[test]
+fn a_search_goes_through_every_loaded_model() {
+    let names =
+        (0..400).map(|number| ModelInfo { id: format!("maker/model-{number}"), ..ModelInfo::default() });
+    let list = ModelList { models: names.collect(), loaded_at: 1 };
+    models::set_groups(&Settings::default(), &HashMap::from([("open_router".into(), list)]), None);
+    let found = choices("openrouter model-39", CURRENT, ready);
+    assert_eq!(found.len(), 11, "39 and 390 to 399");
+    assert_eq!(
+        (found[0].name.as_str(), found[0].detail.as_str()),
+        ("open_router::maker/model-39", "OpenRouter")
+    );
+}
+
+#[test]
+fn free_models_are_marked_and_found() {
+    let info = |id: &str, is_free| ModelInfo { id: id.into(), is_free, ..ModelInfo::default() };
+    let list = ModelList { models: vec![info("maker/paid", false), info("maker/gift", true)], loaded_at: 1 };
+    models::set_groups(&Settings::default(), &HashMap::from([("open_router".into(), list)]), None);
+    let found = choices("free", CURRENT, ready);
+    assert_eq!(labels(&found), ["maker/gift"]);
+    assert!(found[0].is_free);
 }

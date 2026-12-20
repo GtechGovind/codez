@@ -43,7 +43,7 @@ impl ContextMeter {
 
     /// The ring with the share, and the text beside it. `open` is how far the details are open.
     fn button(&self, fill: ContextFill, share: f32, open: f32, cx: &mut Context<Self>) -> Stateful<Div> {
-        let cost = self.app.read(cx).session().and_then(|session| session.info.usage.cost_usd);
+        let cost = self.app.read(cx).session().and_then(|session| session.info.usage.reported_cost_usd);
         let text = match (self.is_short, fill.window) {
             // Nothing was sent yet, such as in a new or a copied session.
             _ if fill.tokens == 0 => None,
@@ -234,7 +234,9 @@ fn totals_row(usage: &Usage, cx: &App) -> Div {
             .child(icon(name, 14.0, quiet))
             .child(value)
     };
-    let cost = usage.cost_usd.map(|cost| total(IconName::Dollar, "Cost of this session", cost_text(cost)));
+    let cost = usage.reported_cost_usd.map(|cost| {
+        total(IconName::Dollar, "Cost of this session, as the provider reports it", cost_text(cost))
+    });
     div()
         .flex()
         .justify_between()

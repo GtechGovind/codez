@@ -14,7 +14,9 @@ use std::{
 };
 
 use anyhow::{Context, Result, bail, ensure};
-use image::{DynamicImage, ImageFormat, imageops::FilterType};
+use image::{
+    DynamicImage, ImageDecoder, ImageFormat, ImageReader, imageops::FilterType, metadata::Orientation,
+};
 
 use crate::{
     domain::{Attached, Attachment, Picture},
@@ -61,9 +63,17 @@ pub fn picture(bytes: &[u8]) -> Result<Picture> {
         ImageFormat::WebP => "image/webp",
         other => bail!("{} pictures cannot be sent; use PNG, JPEG, GIF or WebP", other.extensions_str()[0]),
     };
-    let image = image::load_from_memory_with_format(bytes, format).context("this picture is damaged")?;
+    let mut decoder = ImageReader::with_format(Cursor::new(bytes), format)
+        .into_decoder()
+        .context("this picture is damaged")?;
+    // A phone stores a photo as its sensor saw it, and notes how to turn it. The note is lost when the photo is
+    // stored again, and not every provider reads it.
+    let turn = decoder.orientation().unwrap_or(Orientation::NoTransforms);
+    let mut image = DynamicImage::from_decoder(decoder).context("this picture is damaged")?;
+    image.apply_orientation(turn);
     let (width, height) = (image.width(), image.height());
-    if width.max(height) <= MAX_SIDE && bytes.len() <= MAX_PICTURE_BYTES {
+    let is_upright = turn == Orientation::NoTransforms;
+    if is_upright && width.max(height) <= MAX_SIDE && bytes.len() <= MAX_PICTURE_BYTES {
         return Ok(Picture { mime, bytes: Arc::from(bytes), width, height });
     }
     let image = match width.max(height) > MAX_SIDE {
@@ -80,7 +90,34 @@ pub fn picture_size(path: &Path) -> Option<(u32, u32)> {
 
 /// A picture file, such as a dropped one.
 pub fn picture_file(path: &Path) -> Result<Picture> {
+    if is_foreign_picture(path) {
+        return picture(&as_jpeg(path)?).with_context(|| name_of(path));
+    }
     picture(&read_at_most(path, MAX_FILE_BYTES)?).with_context(|| name_of(path))
+}
+
+/// Pictures that providers do not take, such as the photos of an iPhone.
+fn is_foreign_picture(path: &Path) -> bool {
+    let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
+    matches!(extension.as_deref(), Some("heic" | "heif" | "tif" | "tiff" | "bmp"))
+}
+
+/// The picture as a JPEG, made by the tool that every Mac has.
+#[cfg(target_os = "macos")]
+fn as_jpeg(path: &Path) -> Result<Vec<u8>> {
+    let folder = tempfile::tempdir()?;
+    let made = folder.path().join("picture.jpg");
+    let path = std::path::absolute(path)?;
+    let mut sips = std::process::Command::new("/usr/bin/sips");
+    sips.args(["-s", "format", "jpeg"]).arg(&path).arg("--out").arg(&made);
+    let output = sips.output().context("this picture could not be turned into a JPEG")?;
+    ensure!(output.status.success() && made.is_file(), "{} could not be turned into a JPEG", name_of(&path));
+    read_at_most(&made, MAX_FILE_BYTES)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn as_jpeg(path: &Path) -> Result<Vec<u8>> {
+    bail!("{} cannot be sent like this. Save it as a JPEG or PNG first", name_of(path))
 }
 
 /// Checks a dropped or picked file or folder. A picture becomes a [`Attachment::Picture`].
@@ -432,7 +469,7 @@ fn read_start(path: &Path, limit: u64) -> Result<Vec<u8>> {
 
 fn is_picture(path: &Path) -> bool {
     let extension = path.extension().map(|extension| extension.to_string_lossy().to_lowercase());
-    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp"))
+    matches!(extension.as_deref(), Some("png" | "jpg" | "jpeg" | "gif" | "webp")) || is_foreign_picture(path)
 }
 
 fn is_pdf(bytes: &[u8]) -> bool {
@@ -499,6 +536,33 @@ mod tests {
         let picture = picture(&bytes).unwrap();
         assert_eq!((picture.mime, picture.width, picture.height), ("image/png", 40, 30));
         assert_eq!(&*picture.bytes, &bytes[..]);
+    }
+
+    #[test]
+    fn a_photo_is_turned_the_right_way_up() {
+        let mut bytes = Vec::new();
+        let image = DynamicImage::new_rgb8(40, 30);
+        image.write_to(&mut Cursor::new(&mut bytes), ImageFormat::Jpeg).unwrap();
+        // The note of a phone that was held upright: orientation 6, turn by 90°.
+        let note =
+            b"\xff\xe1\x00\x22Exif\0\0MM\0\x2a\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0";
+        bytes.splice(2..2, note.iter().copied());
+        let picture = picture(&bytes).unwrap();
+        assert_eq!((picture.width, picture.height), (30, 40));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_picture_that_providers_do_not_take_becomes_a_jpeg() {
+        let folder = tempfile::tempdir().unwrap();
+        let (png_file, tiff) = (folder.path().join("a.png"), folder.path().join("a.tiff"));
+        fs::write(&png_file, png(40, 30)).unwrap();
+        let mut sips = std::process::Command::new("/usr/bin/sips");
+        sips.args(["-s", "format", "tiff"]).arg(&png_file).arg("--out").arg(&tiff);
+        assert!(sips.output().unwrap().status.success());
+        let opened = open(&tiff).unwrap();
+        let Attachment::Picture(picture) = opened.attachment else { panic!("it is a picture") };
+        assert_eq!((picture.mime, picture.width, picture.height), ("image/jpeg", 40, 30));
     }
 
     #[test]

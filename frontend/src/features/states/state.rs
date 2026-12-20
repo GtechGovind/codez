@@ -51,7 +51,8 @@ impl Problem {
             let is_down = !runs_ollama && app.settings.endpoint.is_none();
             return is_down.then_some(Self::OllamaDown);
         }
-        (connected.is_empty() && !runs_ollama).then_some(Self::NoModel)
+        let has_custom = !app.settings.custom_providers.is_empty();
+        (connected.is_empty() && !runs_ollama && !has_custom).then_some(Self::NoModel)
     }
 }
 

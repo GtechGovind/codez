@@ -12,7 +12,7 @@ No. Codez talks straight to the provider you choose, with your own key.
 ### Which model should I use?
 
 Any model that is good at code and at using tools. Try a few: you can switch in the middle of a session with
-<kbd>⌘</kbd> <kbd>M</kbd>, and the usage page shows what each one cost.
+<kbd>⌘</kbd> <kbd>M</kbd>, and the usage page shows what each one used.
 
 ### Does Codez ask before it runs a command?
 

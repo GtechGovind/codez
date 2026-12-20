@@ -4,7 +4,7 @@
 
 **Design:** [home](../design/home.png), [home many projects](../design/home-many-projects.png)
 
-**GPUI:** Flex rows, status dots, folding folder rows. The cost card bars are plain `div`s.
+**GPUI:** Flex rows, status dots, folding folder rows. The usage card bars are plain `div`s.
 
 **Backend:** `list_sessions` with folder, title, dates and usage (story 3).
 
@@ -17,7 +17,7 @@
   the sidebar.
 - **AC4** New session (Ctrl N, or the pen icon) starts a session in the current folder. The + on a folder starts
   one there.
-- **AC5** At the bottom are the settings, and today's cost with a small bar for each of the last 7 days.
+- **AC5** At the bottom are the settings, and today's tokens with a small bar for each of the last 7 days.
 - **AC6** A click on a folder folds it, and this is remembered while Codez runs. The open session stays in
   sight. If Codez works in a hidden one, the folder has an orange dot.
 - **AC7** At most 6 folders and 5 sessions of each are shown. "Show all" and "more folders" bring the rest.
@@ -37,7 +37,7 @@
 | 4 | 4 | Press Ctrl N | A new session in the same folder | `main_key_n_starts_a_session` |
 | 5 | 1 | Pin an older session | It is first in its folder, also for Ctrl Down | `pinned_sessions_are_first_in_their_folder` |
 | 6 | 1 | Archive a session | It leaves its folder and is in "Archived" | `archived_sessions_are_apart` |
-| 7 | 5 | Sessions with usage today and earlier | Card totals match the sessions' usage | `cost_card_sums_today` |
+| 7 | 5 | Sessions with usage today and earlier | Card totals match the sessions' usage | `usage_card_sums_today` |
 | 8 | 1 | Use a new folder | The others keep their colour | `a_new_folder_does_not_change_the_colour_of_the_others` |
 | 9 | 6, 7 | Fold a folder, press "Show all" | As described | checked in pictures |
 | 10 | 9 | Open another session, also before the ring arrived | It slides from where it is | `the_ring_slides_from_where_it_is` |
@@ -50,4 +50,4 @@
 
 **Checked (17 Dec 2026):** all automatic tests pass, TC9 and TC12 in pictures. TC3 is left for Govind.
 
-**Good to know:** a session without a known price counts as $0 in the cost of today.
+**Good to know:** a session counts whole on the day it was last used.

@@ -9,7 +9,7 @@ use super::{
     state::{FIRST_TASKS, PickedFolder},
 };
 use crate::{
-    app::{folder_name, group_by_folder},
+    app::{Route, folder_name, group_by_folder},
     theme::{TextStyles, colors, tokens::scaled},
     ui::{self, Button, ButtonStyle, IconName},
 };
@@ -22,6 +22,7 @@ impl Onboarding {
         // Without a folder a click does nothing, see `finish`.
         let start = next_button("start", "Start first session", is_ready, cx)
             .on_click(cx.listener(|onboarding, _, _, cx| onboarding.finish(cx)));
+        let next = div().flex().items_center().gap(px(20.0)).child(self.skip(cx)).child(start);
         let suggested = FIRST_TASKS.map(|task| self.task_row(task.text, task.note, Some(task.text), cx));
         let own_task = self.task_row("Write my own task", "", None, cx);
         let text = "Codez can run any command inside this folder. Drop a folder here or browse.";
@@ -31,7 +32,7 @@ impl Onboarding {
             .children(self.recent_folders(cx))
             .child(label("Try a first task"))
             .child(div().flex().flex_col().gap(px(10.0)).children(suggested).child(own_task))
-            .child(self.footer(Step::ConnectModel, start, cx))
+            .child(self.footer(Step::ConnectModel, next, cx))
     }
 
     fn folder_card(&self, cx: &mut Context<Self>) -> Div {
@@ -154,6 +155,14 @@ impl Onboarding {
             }),
         }
         cx.notify();
+    }
+
+    /// Shows Home without a new folder. One can be picked there.
+    pub(super) fn leave(&self, cx: &mut Context<Self>) {
+        self.app.update(cx, |app, cx| {
+            app.save_preferences(|preferences| preferences.onboarded = true, cx);
+            app.show(Route::Session, cx);
+        });
     }
 
     /// Shows Home in the folder, and starts the suggested task if one was chosen.

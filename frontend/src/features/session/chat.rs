@@ -473,7 +473,13 @@ impl Chat {
             start -= 1;
             above += height(start);
         }
-        let (mut end, mut below) = (top, px(0.0));
+        // The part of the top row that is above the screen does not count: a reply can be taller than the
+        // reach, and the rows below its end would stay empty boxes.
+        let scrolled = match self.list.is_following_tail() {
+            true => px(0.0),
+            false => self.list.logical_scroll_top().offset_in_item,
+        };
+        let (mut end, mut below) = (top, -scrolled);
         while end < count && below < reach {
             below += height(end);
             end += 1;

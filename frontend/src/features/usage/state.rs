@@ -2,9 +2,11 @@
 //!
 //! The backend keeps one total per session, so all of it counts on the day the session was last used.
 
-use codez_backend::domain::{ModelUsage, SessionInfo};
+use std::cmp::Reverse;
 
-use crate::models::{OLLAMA, price, provider_of, split_effort};
+use codez_backend::domain::{Balance, ModelUsage, SessionInfo};
+
+use crate::models::{OLLAMA, provider_of, split_effort};
 
 const DAY_S: i64 = 24 * 60 * 60;
 const MONTHS: [&str; 12] =
@@ -49,19 +51,17 @@ pub struct Day {
     pub days_ago: i64,
     /// `Today`, or a date such as `Dec 12`.
     pub label: String,
-    pub cost_usd: f64,
+    /// In and out together.
+    pub tokens: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Summary {
-    pub cost_usd: f64,
     pub input_tokens: u64,
     pub cached_tokens: u64,
     pub output_tokens: u64,
-    /// Sessions whose cost is not known, so it is not in `cost_usd`.
-    pub without_price: usize,
     pub commands: u64,
-    /// The most expensive first.
+    /// The most used first.
     pub models: Vec<ModelRow>,
     /// Sessions from before commands and models were counted, so they are not, or only partly, in the
     /// two above.
@@ -76,24 +76,15 @@ pub struct ModelRow {
     /// Without the thinking level.
     pub name: String,
     pub usage: ModelUsage,
-    /// Some of its use had no price, so its cost is at least the one shown.
-    pub is_partly_priced: bool,
-}
-
-impl Summary {
-    /// Only local models were used, so there is no cost to show.
-    pub fn is_free(&self) -> bool {
-        self.cost_usd == 0.0
-            && !self.models.is_empty()
-            && self.models.iter().all(|model| provider_of(&model.name) == Some(OLLAMA))
-    }
+    /// The provider reported no cost for some of its use, so it cost at least what is shown.
+    pub is_partly_reported: bool,
 }
 
 impl ModelRow {
+    /// Only where the provider reported it. A dash does not mean free.
     pub fn cost(&self) -> String {
-        match self.usage.cost_usd {
-            _ if provider_of(&self.name) == Some(OLLAMA) => "Free".into(),
-            Some(cost) if self.is_partly_priced => format!("≥ {}", dollars(cost)),
+        match self.usage.reported_cost_usd {
+            Some(cost) if self.is_partly_reported => format!("≥ {}", dollars(cost)),
             Some(cost) => dollars(cost),
             None => "–".into(),
         }
@@ -109,11 +100,9 @@ impl Summary {
     pub fn new(sessions: &[SessionInfo], range: Range, now_ms: u64, utc_offset_s: i64) -> Self {
         let today = local_day(now_ms, utc_offset_s);
         let mut summary = Self {
-            cost_usd: 0.0,
             input_tokens: 0,
             cached_tokens: 0,
             output_tokens: 0,
-            without_price: 0,
             commands: 0,
             models: Vec::new(),
             not_counted: 0,
@@ -126,22 +115,15 @@ impl Summary {
                 summary.add(session, days_ago);
             }
         }
-        summary.models.sort_by(|a, b| {
-            let cost = |row: &ModelRow| row.usage.cost_usd.unwrap_or(0.0);
-            cost(b).total_cmp(&cost(a)).then(b.usage.input_tokens.cmp(&a.usage.input_tokens))
-        });
+        summary.models.sort_by_key(|row| Reverse(row.usage.input_tokens + row.usage.output_tokens));
         summary
     }
 
     fn add(&mut self, session: &SessionInfo, days_ago: i64) {
         let usage = &session.usage;
-        let cost_usd = usage.cost_usd.unwrap_or(0.0);
-        self.cost_usd += cost_usd;
         self.input_tokens += usage.input_tokens;
         self.cached_tokens += usage.cached_tokens;
         self.output_tokens += usage.output_tokens;
-        // A local model has no price because it is free, which the note above the table says already.
-        self.without_price += usize::from(usage.cost_usd.is_none() && !is_free(session));
         self.commands += usage.commands;
         for (name, part) in &usage.by_model {
             self.add_model(without_level(name), part);
@@ -149,22 +131,21 @@ impl Summary {
         let counted: u64 = usage.by_model.values().map(|part| part.input_tokens).sum();
         self.not_counted += usize::from(counted < usage.input_tokens);
         if let Some(day) = self.days.iter_mut().find(|day| day.days_ago == days_ago) {
-            day.cost_usd += cost_usd;
+            day.tokens += usage.input_tokens + usage.output_tokens;
         }
     }
 
     fn add_model(&mut self, name: &str, part: &ModelUsage) {
         let Some(row) = self.models.iter_mut().find(|row| row.name == name) else {
-            let row = ModelRow { name: name.into(), usage: part.clone(), is_partly_priced: false };
+            let row = ModelRow { name: name.into(), usage: part.clone(), is_partly_reported: false };
             return self.models.push(row);
         };
-        // A part without a price adds nothing, as in the total of the summary. The row says so.
-        row.is_partly_priced |= row.usage.cost_usd.is_some() != part.cost_usd.is_some();
+        row.is_partly_reported |= row.usage.reported_cost_usd.is_some() != part.reported_cost_usd.is_some();
         let total = &mut row.usage;
         total.input_tokens += part.input_tokens;
         total.cached_tokens += part.cached_tokens;
         total.output_tokens += part.output_tokens;
-        total.cost_usd = match (total.cost_usd, part.cost_usd) {
+        total.reported_cost_usd = match (total.reported_cost_usd, part.reported_cost_usd) {
             (Some(total), Some(part)) => Some(total + part),
             (total, part) => total.or(part),
         };
@@ -186,25 +167,15 @@ impl Summary {
         }
     }
 
-    pub fn highest_day_usd(&self) -> f64 {
-        self.days.iter().map(|day| day.cost_usd).fold(0.0, f64::max)
-    }
-
-    /// What the numbers alone do not say.
-    pub fn note(&self) -> String {
-        let when = "Each session counts on the day it was last used.";
-        match self.without_price {
-            0 => when.into(),
-            1 => format!("{when} 1 session without a known price is not in the cost."),
-            count => format!("{when} {count} sessions without a known price are not in the cost."),
-        }
+    pub fn highest_day(&self) -> u64 {
+        self.days.iter().map(|day| day.tokens).max().unwrap_or(0)
     }
 }
 
 impl Day {
     fn new(today: i64, days_ago: i64) -> Self {
         let label = if days_ago == 0 { "Today".into() } else { date(today - days_ago) };
-        Self { days_ago, label, cost_usd: 0.0 }
+        Self { days_ago, label, tokens: 0 }
     }
 }
 
@@ -264,18 +235,32 @@ fn without_level(model: &str) -> &str {
     if let (name, Some(_)) = split_effort(model) {
         return name;
     }
-    let is_known =
-        |name: &&str| price(name).is_some() || provider_of(name).is_some_and(|provider| provider != OLLAMA);
+    let is_known = |name: &&str| provider_of(name).is_some_and(|provider| provider != OLLAMA);
     let levels = ["-minimal", "-low", "-medium", "-xhigh", "-high", "-max"];
     levels.iter().filter_map(|level| model.strip_suffix(level)).find(is_known).unwrap_or(model)
 }
 
-/// The session used only local models.
-pub fn is_free(session: &SessionInfo) -> bool {
-    let is_local = |model: &str| provider_of(model) == Some(OLLAMA);
-    match session.usage.by_model.is_empty() {
-        true => session.model.as_deref().is_some_and(is_local),
-        false => session.usage.by_model.keys().all(|model| is_local(model)),
+/// `$12.40`, or with the code of another currency: `12.40 CNY`.
+pub fn money(balance: &Balance) -> String {
+    in_currency(balance.left, &balance.currency)
+}
+
+/// `Of the $20 limit on this key`, or what else the amount is.
+pub fn about_balance(balance: &Balance) -> String {
+    match balance.total {
+        Some(total) if total.fract() == 0.0 && balance.currency == "USD" => {
+            format!("Of the ${total:.0} limit on this key")
+        }
+        Some(total) => format!("Of the {} limit on this key", in_currency(total, &balance.currency)),
+        None => "Account balance".into(),
+    }
+}
+
+fn in_currency(amount: f64, currency: &str) -> String {
+    match currency {
+        "USD" if amount < 0.0 => format!("-${:.2}", -amount),
+        "USD" => format!("${amount:.2}"),
+        currency => format!("{amount:.2} {currency}"),
     }
 }
 
@@ -308,12 +293,12 @@ mod tests {
     }
 
     #[test]
-    fn a_part_without_price_does_not_hide_the_cost_of_the_others() {
+    fn a_part_without_cost_does_not_hide_the_cost_of_the_others() {
         let mut summary = Summary::new(&[], Range::All, 0, 0);
-        let part = |cost_usd| ModelUsage { cost_usd, ..ModelUsage::default() };
+        let part = |reported_cost_usd| ModelUsage { reported_cost_usd, ..ModelUsage::default() };
         summary.add_model("gpt-6.2-sol", &part(Some(1.0)));
         summary.add_model("gpt-6.2-sol", &part(None));
         summary.add_model("gpt-6.2-sol", &part(Some(0.5)));
-        assert_eq!(summary.models[0].usage.cost_usd, Some(1.5));
+        assert_eq!(summary.models[0].cost(), "≥ $1.50");
     }
 }

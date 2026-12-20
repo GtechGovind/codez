@@ -2,10 +2,7 @@
 
 use gpui_kit::{
     AnimationExt, AnyElement, App, Context, Div, Entity, Focusable, FontWeight, SharedString, Window,
-    component::{
-        input::{InputEvent, InputState},
-        select::Select,
-    },
+    component::input::{InputEvent, InputState},
     div,
     prelude::*,
     px,
@@ -13,19 +10,16 @@ use gpui_kit::{
 
 use super::{
     SettingsView,
-    state::{self, KeyStatus, OTHER_PROVIDER, count, key_status, provider_row},
+    state::{self, KeyStatus, OTHER_PROVIDER, ago, count, key_status, provider_row, without_scheme},
     text_field,
 };
 use crate::{
-    actions::{Run, UserAction},
     app::AppState,
-    models::{MAIN_PROVIDERS, Provider},
+    features::usage::state::money,
+    models::{self, Group, MAIN_PROVIDERS, Provider},
     ollama,
     platform::KEY_STORE,
-    theme::{
-        TextStyles, colors, motion, radius,
-        tokens::{high_shadow, scaled},
-    },
+    theme::{TextStyles, colors, motion, radius, tokens::scaled},
     ui::{self, Button, ButtonStyle, IconName, icon},
 };
 
@@ -148,15 +142,35 @@ fn shield() -> Div {
 
 impl SettingsView {
     pub(super) fn providers(&self, cx: &Context<Self>) -> Div {
-        let about = format!(
-            "Keys live in {KEY_STORE}, never in a file. Codez picks the provider from the model name."
-        );
+        let about = format!("Keys live in {KEY_STORE}, never in a file.");
+        let quiet = colors(cx).secondary;
+        let app = self.app.read(cx);
+        let updated = match app.loading_models.is_empty() {
+            true => app.models_age_s().map(|age| format!("Models updated {}", ago(age))),
+            false => Some("Loading models…".into()),
+        };
+        let refresh = updated.map(|updated| {
+            let refresh = Button::new("refresh-models", "Refresh", ButtonStyle::Link).small().on_click(
+                cx.listener(|view, _, _, cx| view.app.update(cx, |app, cx| app.refresh_providers(cx))),
+            );
+            div().flex().flex_none().items_center().gap(px(10.0)).child(updated).child(refresh)
+        });
+        let head = div()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x(px(16.0))
+            .text_ui()
+            .text_color(quiet)
+            .child(about)
+            .children(refresh);
         let mut rows: Vec<_> = self.key_forms.iter().filter_map(|form| self.provider_row(form, cx)).collect();
+        let groups = models::groups();
+        let custom = groups.iter().filter(|group| group.provider.is_custom());
+        rows.extend(custom.map(|group| self.custom_row(group, cx)));
         rows.push(self.other_provider_row(cx));
-        div()
-            .child(div().text_ui().text_color(colors(cx).secondary).child(about))
-            .child(ui::group(rows, cx))
-            .child(ui::group(vec![self.ollama_row(cx)], cx))
+        div().child(head).child(ui::group(rows, cx)).child(ui::group(vec![self.ollama_row(cx)], cx))
     }
 
     /// `None` for one of the other providers while it has no key.
@@ -178,9 +192,10 @@ impl SettingsView {
             KeyStatus::Connected => ("Connected".into(), colors.done_text),
             KeyStatus::Rejected => ("Key rejected".into(), colors.stop_text),
         };
+        let more = (status == KeyStatus::Connected).then(|| self.about_models(provider, cx)).flatten();
         let label = match status {
             _ if is_open => "Cancel",
-            KeyStatus::Connected => "Replace",
+            KeyStatus::Connected => "Edit",
             _ => "Add key",
         };
         let toggled = form.clone();
@@ -196,18 +211,25 @@ impl SettingsView {
         let is_rejected = status == KeyStatus::Rejected;
         let initial = div().font_weight(FontWeight::SEMIBOLD).child(first_letter(provider.name));
         let field = has_field.then(|| form.clone());
-        let detail = div().child(div().text_color(color).child(detail)).children(field);
+        let status_line =
+            div().flex().child(div().flex_none().text_color(color).child(detail)).children(more);
+        let detail = div().child(status_line).children(field);
         let text = with_tile(initial, provider.name, detail, cx).flex_1();
         // With a field below the name, the tile stays beside the name.
         let text = text.when(has_field, |text| text.items_start());
-        let remove = (has_key && !is_open).then(|| {
-            Button::new(("remove-key", form.entity_id()), "Remove", ButtonStyle::Secondary).small().on_click(
-                cx.listener(move |view, _, _, cx| {
-                    view.app.update(cx, |app, cx| app.remove_key(provider, cx))
-                }),
-            )
+        let remove = (has_key && (is_open || is_rejected)).then(|| {
+            Button::new(("remove-key", form.entity_id()), "Remove key", ButtonStyle::Secondary)
+                .small()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.app.update(cx, |app, cx| app.remove_key(provider, cx));
+                    let form = view.key_forms.iter().find(|form| form.read(cx).provider == provider);
+                    if let Some(form) = form.cloned() {
+                        form.update(cx, |form, cx| form.close(window, cx));
+                    }
+                }))
         });
-        let controls = div().flex().flex_none().items_center().gap(px(6.0)).children(remove);
+        let models = (status == KeyStatus::Connected && !is_open).then(|| self.models_button(provider, cx));
+        let controls = div().flex().flex_none().items_center().gap(px(6.0)).children(remove).children(models);
         let row = match is_rejected {
             true => ui::row(text, controls),
             false => ui::row(text, controls.child(toggle)),
@@ -215,94 +237,104 @@ impl SettingsView {
         Some(self.highlight(provider_row(provider), row).into_any_element())
     }
 
+    fn models_button(&self, provider: Provider, cx: &Context<Self>) -> Button {
+        let id = SharedString::from(format!("models-{}", provider.id));
+        Button::new(id, "Models", ButtonStyle::Secondary).small().on_click(cx.listener(
+            move |view, _, window, cx| {
+                view.sheet.update(cx, |sheet, cx| sheet.choose(provider, window, cx));
+            },
+        ))
+    }
+
+    /// Behind "Connected": how many models show, what is left to use, or why the models did not load.
+    fn about_models(&self, provider: Provider, cx: &Context<Self>) -> Option<Div> {
+        let app = self.app.read(cx);
+        let line = div().flex_1().min_w_0().truncate();
+        if let Some(problem) = app.model_problems.get(provider.id) {
+            let text = format!(" · Models did not load: {problem}");
+            return Some(line.text_color(colors(cx).stop_text).child(text));
+        }
+        let groups = models::groups();
+        let group = groups.iter().find(|group| group.provider == provider)?;
+        let mut parts = Vec::new();
+        match app.loading_models.contains(provider.id) {
+            true => parts.push("Loading models…".into()),
+            false => parts.extend(shown_of(group)),
+        }
+        parts.extend(app.balances.get(provider.id).map(|balance| format!("{} left", money(balance))));
+        let text: String = parts.iter().map(|part| format!(" · {part}")).collect();
+        (!text.is_empty()).then(|| line.text_color(colors(cx).secondary).child(text))
+    }
+
+    fn custom_row(&self, group: &Group, cx: &Context<Self>) -> AnyElement {
+        let provider = group.provider;
+        let app = self.app.read(cx);
+        let address = app.settings.custom_provider(provider.id).map(|custom| custom.address.as_str());
+        let address = without_scheme(address.unwrap_or_default());
+        let models = shown_of(group).unwrap_or_else(|| "No models".into());
+        let is_rejected = app.rejected.contains(provider.id);
+        let (status, color) = match is_rejected {
+            true => (format!("Key rejected · {address}"), colors(cx).stop_text),
+            false => (format!("{models} · {address}"), colors(cx).secondary),
+        };
+        let edit =
+            Button::new(SharedString::from(format!("edit-{}", provider.id)), "Edit", ButtonStyle::Secondary)
+                .small()
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.sheet.update(cx, |sheet, cx| sheet.edit(provider, window, cx));
+                }));
+        let controls = div().flex().flex_none().items_center().gap(px(6.0));
+        let controls = controls.child(self.models_button(provider, cx)).child(edit);
+        let initial = div().font_weight(FontWeight::SEMIBOLD).child(first_letter(provider.name));
+        let detail = div().truncate().text_color(color).child(status);
+        let row = ui::row(with_tile(initial, provider.name, detail, cx).flex_1(), controls);
+        self.highlight(provider_row(provider), row).into_any_element()
+    }
+
     fn other_provider_row(&self, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
-        let detail = div().text_color(colors.secondary).child("Groq, xAI, DeepSeek and OpenRouter");
+        let detail = div().text_color(colors.secondary).child("Groq, xAI, or your own server");
         let plus = icon(IconName::Plus, 15.0, colors.secondary);
         let open = cx.listener(|view, _, window, cx| {
-            view.new_key.update(cx, |form, cx| form.open(window, cx));
+            view.sheet.update(cx, |sheet, cx| sheet.add(None, window, cx));
         });
-        let add = Button::new("add-provider", "Add key", ButtonStyle::Secondary).small().on_click(open);
+        let add = Button::new("add-provider", "Add", ButtonStyle::Secondary).small().on_click(open);
         let row = ui::row(with_tile(plus, OTHER_PROVIDER.title, detail, cx), add);
         self.highlight(OTHER_PROVIDER, row).into_any_element()
     }
 
     fn ollama_row(&self, cx: &Context<Self>) -> AnyElement {
         let colors = colors(cx);
-        let detail = match &self.app.read(cx).ollama_models {
-            Some(models) => div()
-                .text_color(colors.done_text)
-                .child(format!("Running, {}", count(models.len() as u64, "model"))),
-            None => div().text_color(colors.secondary).child("Not running"),
+        let app = self.app.read(cx);
+        let address = app.ollama_address.clone().unwrap_or_else(|| ollama::ADDRESS.into());
+        let address = without_scheme(&address).to_owned();
+        let groups = models::groups();
+        let group = groups.iter().find(|group| group.provider == models::OLLAMA);
+        let detail = match &app.ollama_models {
+            Some(_) => {
+                let shown = group.and_then(shown_of).unwrap_or_else(|| "no models".into());
+                let more = div().text_color(colors.secondary).child(format!(" · {shown} · {address}"));
+                div().flex().child(div().text_color(colors.done_text).child("Running")).child(more)
+            }
+            None => div().text_color(colors.secondary).child(format!("Not running · {address}")),
         };
-        let address = self.app.read(cx).ollama_address.clone().unwrap_or_else(|| ollama::ADDRESS.into());
-        let address = div().flex_none().text_code().text_color(colors.secondary).child(address);
+        let has_models = app.ollama_models.as_ref().is_some_and(|models| !models.is_empty());
+        let button = has_models.then(|| self.models_button(models::OLLAMA, cx));
         // OpenAI has the letter O already; a local server gets its sign.
         let initial = ui::icon(IconName::Server, 15.0, colors.ink);
         let text = with_tile(initial, state::OLLAMA.title, detail, cx);
-        let row = ui::row(text, address);
+        let row = ui::row(text, div().flex_none().children(button));
         self.highlight(state::OLLAMA, row).into_any_element()
     }
+}
 
-    /// Above the settings, until it is saved or cancelled. `t` is how far it is open.
-    pub(super) fn add_provider_sheet(&self, t: f32, cx: &Context<Self>) -> impl IntoElement {
-        let colors = colors(cx);
-        let form = self.new_key.read(cx);
-        let label = |text: &'static str| {
-            div().pt(px(6.0)).text_size(scaled(13.0)).font_weight(FontWeight::MEDIUM).child(text)
-        };
-        let cancel = Button::new("cancel", "Cancel", ButtonStyle::Secondary)
-            .on_click(cx.listener(|view, _, window, cx| view.close_sheet(window, cx)));
-        let save = cx.listener(|view, _, window, cx| {
-            view.new_key.update(cx, |form, cx| form.save(window, cx));
-        });
-        let save = Button::new("save", "Save", ButtonStyle::Primary).on_click(save);
-        let key = text_field(&form.input).h(px(36.0));
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .w(px(420.0))
-            .max_w_full()
-            .p(px(22.0))
-            .rounded(radius::GROUP)
-            .border_1()
-            .border_color(colors.line)
-            .bg(colors.card)
-            .shadow(high_shadow())
-            .occlude()
-            .child(div().text_heading().child("Add a provider"))
-            .child(label("Provider"))
-            .child(div().child(Select::new(&self.new_provider).h(px(36.0)).text_ui()))
-            .child(label("API key"))
-            .child(key.when(form.error.is_some(), |key| key.border_color(colors.stop)))
-            .children(form.error_line(cx))
-            .child(
-                div().flex().items_center().justify_end().gap(px(8.0)).pt(px(8.0)).child(cancel).child(save),
-            );
-        div()
-            .id("add-provider-sheet")
-            .track_focus(&self.sheet_focus)
-            .absolute()
-            .inset_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(16.0))
-            .bg(colors.shell.opacity(0.7 * t))
-            .occlude()
-            .on_click(cx.listener(|view, _, window, cx| view.close_sheet(window, cx)))
-            // Escape closes the sheet first, and only then the settings.
-            .on_action(cx.listener(|view, Run(action): &Run, window, cx| match action {
-                UserAction::Stop => view.close_sheet(window, cx),
-                _ => cx.propagate(),
-            }))
-            .child(motion::rise(card, t))
-            .when(!form.is_open, |sheet| sheet.child(shield()))
-    }
-
-    fn close_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_key.update(cx, |form, cx| form.close(window, cx));
+/// `422 models`, or `2 of 14 models` if the user chose some.
+fn shown_of(group: &Group) -> Option<String> {
+    let (shown, all) = (group.shown_models().count(), group.models.len());
+    match all {
+        0 => None,
+        _ if shown == all => Some(count(all as u64, "model")),
+        _ => Some(format!("{shown} of {}", count(all as u64, "model"))),
     }
 }
 

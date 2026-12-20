@@ -10,9 +10,9 @@ use std::{
 
 use codez_backend::{
     Backend,
-    domain::{Event, Message, SessionInfo, Settings, TaskEnd},
+    domain::{CustomProvider, Event, Message, SessionInfo, Settings, TaskEnd},
 };
-use support::{FakeAi, FakeReply, anthropic, error, test_keys};
+use support::{FakeAi, FakeReply, anthropic, error, model_list, openai_with_cost, test_keys};
 use tempfile::TempDir;
 use tokio::sync::mpsc::UnboundedReceiver;
 
@@ -207,7 +207,6 @@ async fn the_end_of_the_last_task_is_kept() {
     let id = setup.new_session();
     assert_eq!(setup.info(&id).last_task, None);
     setup.run(&id, "One").await;
-    let before = setup.info(&id).usage;
 
     let mut events = setup.backend.send(&id, "Two").unwrap();
     wait_for_command(&mut events).await;
@@ -216,13 +215,12 @@ async fn the_end_of_the_last_task_is_kept() {
 
     // Only what the second task took.
     let after = setup.info(&id);
-    let Some(TaskEnd::Done { seconds, commands, tokens, cost_usd }) = after.last_task else {
+    let Some(TaskEnd::Done { seconds, commands, tokens, reported_cost_usd }) = after.last_task else {
         panic!("{:?}", after.last_task)
     };
     assert!((1.0..5.0).contains(&seconds), "{seconds}");
     assert_eq!((commands, tokens), (2, 2 * 1350));
-    let spent = after.usage.cost_usd.unwrap() - before.cost_usd.unwrap();
-    assert!((cost_usd.unwrap() - spent).abs() < 1e-12, "{cost_usd:?} {spent}");
+    assert_eq!(reported_cost_usd, None);
 
     setup.run(&id, "Three").await;
     let Some(TaskEnd::Failed { message }) = setup.info(&id).last_task else { panic!("not failed") };
@@ -390,4 +388,75 @@ async fn a_conversation_is_written_as_markdown() {
         )
     );
     assert!(text.ends_with("All good.\n") && !text.contains("[codez]"));
+}
+
+/// A provider that the user added: its models are loaded, it is saved, used, and removed again.
+#[tokio::test]
+async fn a_custom_provider_works_from_its_models_to_its_removal() {
+    let home = tempfile::tempdir().unwrap();
+    let backend = Backend::new(home.path(), test_keys("custom"));
+    let reply = openai_with_cost("Hello.", None, Some(0.02));
+    let ai = FakeAi::start(vec![model_list(&["qwen-max", "llama"]), reply]).await;
+    let office = CustomProvider {
+        id: CustomProvider::new_id("Office", &[]),
+        name: "Office".into(),
+        address: ai.url.clone(),
+        models_url: format!("{}/models", ai.url),
+        models: vec!["qwen-max".into()],
+    };
+
+    let found = backend.find_models(&office, Some("office-key")).await.unwrap();
+    assert_eq!(found.iter().map(|model| model.id.as_str()).collect::<Vec<_>>(), ["qwen-max", "llama"]);
+    backend.save_provider(office.clone(), Some("office-key"), Some(found.clone())).unwrap();
+    assert_eq!(backend.models()[&office.id].models, found);
+    assert_eq!(backend.settings().unwrap().custom_providers, std::slice::from_ref(&office));
+    for file in files_in(home.path()) {
+        assert!(!fs::read_to_string(&file).unwrap().contains("office-key"), "key found in {file:?}");
+    }
+
+    let id = backend.create_session(home.path()).unwrap().id;
+    backend.set_session_model(&id, "custom.office::qwen-max").unwrap();
+    let end = last_event(backend.send(&id, "Hi").unwrap()).await;
+    assert_eq!(end, Event::Done { text: "Hello.".into() });
+    let requests = ai.requests();
+    assert_eq!(requests[0]["get"], "/v1/models");
+    assert_eq!(requests[0]["authorization"], "bearer office-key");
+    assert_eq!(requests[1]["model"], "qwen-max", "the whole name is sent");
+    let info = backend.open_session(&id).unwrap().info;
+    assert!(matches!(info.last_task, Some(TaskEnd::Done { reported_cost_usd: Some(0.02), .. })));
+    assert_eq!(info.usage.by_model["custom.office::qwen-max"].reported_cost_usd, Some(0.02));
+
+    backend.remove_provider(&office.id).unwrap();
+    assert!(!backend.has_api_key("custom.office::any").unwrap());
+    let error = backend.send(&id, "Hi").unwrap_err().to_string();
+    assert!(error.contains("was removed"), "{error}");
+}
+
+#[tokio::test]
+async fn a_models_endpoint_that_fails_says_why() {
+    let home = tempfile::tempdir().unwrap();
+    let backend = Backend::new(home.path(), test_keys("custom-fails"));
+    let replies = vec![error(404, "no"), error(401, "no"), model_list(&[])];
+    let ai = FakeAi::start(replies).await;
+    let office = CustomProvider {
+        id: "custom.office".into(),
+        name: "Office".into(),
+        address: ai.url.clone(),
+        models_url: format!("{}/models", ai.url),
+        models: Vec::new(),
+    };
+    for reason in ["404", "refused the API key", "empty list"] {
+        let error = backend.find_models(&office, Some("key")).await.unwrap_err();
+        assert!(format!("{error:#}").contains(reason), "{error:#}");
+    }
+    assert!(backend.settings().unwrap().custom_providers.is_empty(), "nothing is saved");
+}
+
+/// A key that belongs to the user's own address must not go to the provider's public one.
+#[tokio::test]
+async fn no_models_are_loaded_while_an_old_custom_address_is_set() {
+    let setup = Setup::new("old-address", Vec::new()).await;
+    assert!(setup.backend.load_models("anthropic").await.is_err());
+    assert_eq!(setup.backend.balance("open_router").await.unwrap(), None);
+    assert!(setup.ai.requests().is_empty());
 }

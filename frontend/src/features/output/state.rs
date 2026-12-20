@@ -15,7 +15,7 @@ use super::text::{Chunk, chunks};
 use crate::{
     app::{Command, CommandResult, SessionState},
     features::session::{
-        hints::{Deed, deed, seconds_text, step_title},
+        hints::{Deed, deed, seconds_text, step_title, written},
         plain_words::{PlainWords, useful_line},
         state::Entry,
         words::clock,
@@ -186,7 +186,7 @@ struct Source {
     is_whole: bool,
     /// The title and the box change with how it ended and with the plain words.
     result: Option<CommandResult>,
-    plain_words: Option<PlainWords>,
+    plain_words: Option<Box<PlainWords>>,
 }
 
 /// What the log should show, in order.
@@ -799,14 +799,15 @@ pub fn written_files(session: &SessionState) -> Vec<WrittenFile> {
     let start = &session.info.folder;
     let mut files: Vec<WrittenFile> = Vec::new();
     for (place, command) in session.commands().enumerate() {
-        let Some(words) = deed(command).filter(|words| Deed::of(words).is_file()) else { continue };
-        let content = words.content.clone().and_then(|content| command.text.get(content));
-        for path in paths_of(start, &words) {
-            let known = files.iter().position(|file| file.path == path).map(|known| files.remove(known));
-            let is_new = known.map_or(Deed::of(&words) == Deed::Created, |known| known.is_new);
-            let name = name_of(start, &path);
-            let content = content.map(str::to_owned);
-            files.push(WrittenFile { name, path, is_new, command: place, content });
+        for words in &written(command) {
+            let content = words.content.clone().and_then(|content| command.text.get(content));
+            for path in paths_of(start, words) {
+                let known = files.iter().position(|file| file.path == path).map(|known| files.remove(known));
+                let is_new = known.map_or(Deed::of(words) == Deed::Created, |known| known.is_new);
+                let name = name_of(start, &path);
+                let content = content.map(str::to_owned);
+                files.push(WrittenFile { name, path, is_new, command: place, content });
+            }
         }
     }
     files

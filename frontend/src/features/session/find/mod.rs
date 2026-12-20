@@ -1,5 +1,6 @@
 //! The find bar over the chat: the text to look for, how many matches there are, and back and forth.
 
+pub mod in_code;
 mod page;
 pub mod state;
 

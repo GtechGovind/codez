@@ -14,7 +14,7 @@ use crate::{
     catalog,
     domain::{Event, Message, ToolCall},
     files::write,
-    llm::{AiClient, ErrorKind, cost_usd, without_effort},
+    llm::{AiClient, ErrorKind, without_effort},
     project::map::map,
     session::Session,
     tools::{
@@ -80,8 +80,7 @@ pub async fn run_task(
             Err(error) => return Err(error.into()),
         };
         session.transcript.accept();
-        let cost = cost_usd(ai.model(), reply.tokens);
-        session.info.usage.add_turn(without_effort(ai.model()), reply.tokens, cost);
+        session.info.usage.add_turn(without_effort(ai.model()), reply.tokens, reply.cost_usd);
         session.transcript.push(Message::Assistant(reply.message.clone()));
 
         // 3. Run the tools it asked for.

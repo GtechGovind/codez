@@ -58,7 +58,7 @@ fn reasons(cx: &App) -> Div {
         (
             IconName::Activity,
             "Nothing hidden",
-            "Every command, its output, the tokens used and the cost, always on screen.",
+            "Every command, its output, and the tokens used, always on screen.",
         ),
     ];
     let reasons = reasons.map(|(icon, title, text)| reason(icon, title, text, cx));

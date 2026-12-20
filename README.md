@@ -37,12 +37,12 @@ Many tools do one of these things well. Codez brings them all together, in one n
 | | |
 |---|---|
 | **⚡ Native, end to end** | Pure Rust from the pixels to the processes, drawn on the GPU with GPUI. No Electron, no browser engine, no server. The agent loop adds 2.7 ms to a turn. |
-| **🔓 Every model, no lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own endpoint. Switch models in the middle of a session. MIT licensed. |
+| **🔓 Every model, no lock-in** | Anthropic, OpenAI, Gemini, Groq, xAI, DeepSeek, OpenRouter, Ollama or your own server. Switch models in the middle of a session. MIT licensed. |
 | **💬 Talk while it works** | Send another message during a task. It waits above the box, and the agent reads it at its next step, without stopping. |
 | **👥 Real parallel work** | Reads run up to 4 at a time, dev servers keep running in the background, and a big task can split over up to 6 subchats, each with its own loop. |
 | **🧭 Knows your project, with no AI** | A SQLite index of symbols, imports and documents, ranked with BM25 and followed along the code graph. Every session starts with a map, so the agent finds code in one step. |
 | **🪶 A featherweight context** | The whole system prompt and all tool schemas are 2,102 tokens. More than 99.7% of a 1M window is left for your code. |
-| **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live cost for every session, day and model. |
+| **💸 Engineered for low cost** | Prompt caching on every turn cuts a 30-turn task from $5.38 to $0.81 at list prices. Live tokens for every session, day and model. |
 | **🧠 A context that edits itself** | The transcript is a file. The agent can prune its own memory during a long task, and a refused edit rolls back by itself. |
 | **🛡️ Output that never floods** | A command can print 100 MB. The model sees the 16 KB that matter, and the full log is one click away. |
 | **🧹 Leaves nothing behind** | Every command runs in its own process group (a Job Object on Windows). Stop it, and everything it started stops too. |
@@ -89,7 +89,7 @@ date, [open an issue](https://github.com/GtechGovind/codez/issues/new/choose). T
 - A native app drawn on the GPU, with a live terminal beside the chat that shows every command as it runs.
 - Every model you have a key for, in one place, and the freedom to switch in the middle of a task.
 - A fixed context of 2,102 tokens that you can measure yourself with one command.
-- The cost of every session, day and model, always in view.
+- The tokens of every session, day and model, always in view, and what is left to use where the provider tells it.
 - Your sessions as plain files on your own disk, with no account and no server in between.
 
 ## The numbers
@@ -141,12 +141,12 @@ the costs. It uses a fake AI on your computer, so it needs no key. The tokens ar
 - **Rich answers.** Markdown, code in colours with ▶ to run it, diffs, formulas, Mermaid diagrams you can zoom, tables, callouts, and pictures from the project or the web. A file path opens the file.
 - **Sessions by folder.** Rename, pin, duplicate, archive, search, and copy as Markdown. Select many to archive or delete them. Several can work at once.
 - **Context you can see.** A ring shows how full it is. The transcript page shows exactly what the model gets.
-- **Usage.** Cost, tokens, cache share and commands, by day and by model.
+- **Usage.** Tokens, cache share and commands, by day and by model.
 - **Keyboard first.** <kbd>Ctrl</kbd> <kbd>K</kbd> reaches everything (<kbd>⌘</kbd> <kbd>K</kbd> on a Mac). Light and dark themes.
 
 | Start | Usage |
 |---|---|
-| ![The start page, with folders as tabs and a box for the task](docs/images/home.png) | ![The usage page, with cost per day and per model](docs/images/usage.png) |
+| ![The start page, with folders as tabs and a box for the task](docs/images/home.png) | ![The usage page, with tokens per day and per model](docs/images/usage.png) |
 
 <sub>The pictures show example data.</sub>
 
@@ -214,7 +214,7 @@ sequenceDiagram
         Tools-->>Agent: output, start and end within 16 KB
         You-)Agent: a message sent while it works waits for the next step
     end
-    Agent-->>App: Done, with the answer and its cost
+    Agent-->>App: Done, with the answer and its usage
 ```
 
 Every step and branch of a task, with the function that does it, is drawn in [the task flow](.context/flow.md).
@@ -251,7 +251,8 @@ The index of a project is the exception: it is kept in a `.codez` folder inside 
 
 | File | Content |
 |---|---|
-| `settings.json` | Model, endpoint and limits |
+| `settings.json` | Model, custom providers, chosen models and limits |
+| `models.json` | The models that each provider offered last |
 | `window.json` | Theme, text size and panes |
 | `sessions/<id>/session.json` | Title, folder, dates and usage |
 | `sessions/<id>/transcript.json` | The messages |

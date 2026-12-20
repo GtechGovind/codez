@@ -27,7 +27,7 @@ details need a small change.
 | Colour tokens, light and dark, follow system | One `Theme` global with our tokens; window appearance tells us light or dark | Exact |
 | Schibsted Grotesk and JetBrains Mono | Embed the fonts with the text system | Exact |
 | Coral logo, settings icons | `svg()` on flat tiles | Exact |
-| Sidebar: folders, sessions, status dots, cost card with bars | Flex rows, plain `div` bars | Exact |
+| Sidebar: folders, sessions, status dots, usage card with bars | Flex rows, plain `div` bars | Exact |
 | Title bar on Windows | GPUI Kit `TitleBar` in the colour of the shell | **Close**: a strip above the sheet |
 | No title bar on a Mac | A transparent title bar, `traffic_light_position`, and our own drag area behind the page (`start_window_move`, `titlebar_double_click`) | Exact, plus the room for the window buttons |
 | Menus of a Mac app | `cx.set_menus`. GPUI has no standard About panel | **Close**: About is a system alert |
@@ -43,7 +43,7 @@ details need a small change.
 | Model picker's frosted background | No per-element backdrop blur in upstream GPUI | **Close**: solid white at 98% |
 | Ctrl K palette | A modal layer with an input and a list; `KeyBinding` for Ctrl K | Exact |
 | Transcript with thousands of messages | `list()` (variable-height virtual list): only visible rows are drawn | Exact |
-| Settings: grouped rows, switches, segmented controls, selects, price table | GPUI Kit `Switch`, toggle group, `Select`, `Table` | Exact |
+| Settings: grouped rows, switches, segmented controls, selects | GPUI Kit `Switch`, toggle group, `Select` | Exact |
 | Usage: stat tiles, bar chart, table | `div` bars (or GPUI Kit chart), `Table` | Exact |
 | Dialogs, add-key sheet, toasts | GPUI Kit `Dialog` and notifications | Exact |
 | Empty, error, loading skeleton, compact window | Normal views; window width decides the layout | Exact |

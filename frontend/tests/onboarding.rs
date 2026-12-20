@@ -2,16 +2,19 @@
 
 mod support;
 
-use std::{fs, path::Path};
+use std::{collections::HashMap, fs, path::Path};
 
 use codez_app::{
     app::{AppState, Route},
     bridge::Bridge,
     features::onboarding::state::{PickedFolder, first_model, key_to_save},
-    models::{ANTHROPIC, GEMINI, OLLAMA, OPENAI},
+    models::{self, ANTHROPIC, GEMINI, OLLAMA, OPENAI, OTHER_PROVIDERS},
     preferences::Preferences,
 };
-use codez_backend::Backend;
+use codez_backend::{
+    Backend,
+    domain::{ModelInfo, ModelList, Settings},
+};
 use support::test_keys;
 use tempfile::tempdir;
 use tokio::runtime::Runtime;
@@ -76,6 +79,22 @@ fn the_first_model_of_the_provider_is_used() {
     assert_eq!(coder.as_deref(), Some("ollama::qwen2.5-coder:7b"), "a model for code first");
     assert_eq!(model(&["nomic-embed-text", "llama3.2"]).as_deref(), Some("ollama::llama3.2"));
     assert_eq!(model(&["nomic-embed-text"]).as_deref(), Some("ollama::nomic-embed-text"));
+}
+
+#[test]
+fn a_provider_with_unknown_models_starts_with_one_of_its_list() {
+    let open_router = OTHER_PROVIDERS.into_iter().find(|provider| provider.id == "open_router").unwrap();
+    let show = |ids: &[&str]| {
+        let models = ids.iter().map(|id| ModelInfo { id: (*id).into(), ..ModelInfo::default() }).collect();
+        let list = ModelList { models, loaded_at: 1 };
+        models::set_groups(&Settings::default(), &HashMap::from([("open_router".into(), list)]), None);
+    };
+    models::set_groups(&Settings::default(), &HashMap::new(), None);
+    assert_eq!(first_model(open_router, None), None, "not loaded yet");
+    show(&["maker/new", "openrouter/auto"]);
+    assert_eq!(first_model(open_router, None).as_deref(), Some("open_router::openrouter/auto"));
+    show(&["maker/new", "maker/old"]);
+    assert_eq!(first_model(open_router, None).as_deref(), Some("open_router::maker/new"));
 }
 
 #[test]

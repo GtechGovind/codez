@@ -4,23 +4,32 @@
 
 use std::{
     path::PathBuf,
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{Duration, Instant},
 };
 
 use futures::StreamExt;
 use genai::{
-    Client, ServiceTarget,
+    Client, ModelIden, ServiceTarget,
     adapter::AdapterKind,
     chat::{
         Binary, CacheControl, ChatMessage, ChatOptions, ChatRequest, ChatStreamEvent, ContentPart,
-        MessageContent, StopReason, StreamEnd, Tool, ToolCall as GenaiToolCall, ToolResponse,
+        MessageContent, ReasoningEffort, StopReason, StreamEnd, Tool, ToolCall as GenaiToolCall,
+        ToolResponse,
     },
     resolver::{AuthData, Endpoint},
 };
 use serde_json::{Value, json};
 use tokio::time::sleep;
 
-use super::{AiError, ErrorKind, without_effort};
+use super::{
+    AiError, ErrorKind,
+    model::{api_of, custom, ends_in_effort, has_effort},
+    without_effort,
+};
 use crate::{
     domain::{AssistantMessage, Attached, Event, Message, Settings, Tokens, ToolCall},
     tools::ToolSpec,
@@ -35,9 +44,17 @@ const SILENCE_LIMIT: Duration = Duration::from_secs(600);
 /// How often the app hears that the AI is still writing a tool call.
 const WRITING_PERIOD: Duration = Duration::from_millis(250);
 
+/// A shorter reply than this is of no use for a task.
+const LEAST_ROOM: u32 = 1_000;
+/// How often one request is made shorter to fit the user's credit.
+const MOST_FITS: usize = 2;
+
 pub struct AiClient {
     client: Client,
     model: String,
+    /// The longest reply to ask for, in tokens, once the credit was too small for the provider's own limit.
+    /// 0 means that limit.
+    room: AtomicU32,
     is_anthropic: bool,
     /// Where the pictures and PDFs of the user's messages are.
     attachments: PathBuf,
@@ -46,6 +63,8 @@ pub struct AiClient {
 pub struct Reply {
     pub message: AssistantMessage,
     pub tokens: Tokens,
+    /// What the provider says this reply cost. Most do not say it.
+    pub cost_usd: Option<f64>,
     /// The reply reached the provider's length limit before it was complete.
     pub cut_off: bool,
 }
@@ -53,10 +72,22 @@ pub struct Reply {
 impl AiClient {
     /// Without an `api_key`, the provider's environment variable is used, such as `ANTHROPIC_API_KEY`.
     pub fn new(settings: &Settings, api_key: Option<String>) -> Result<Self, AiError> {
-        let endpoint = settings.endpoint.as_ref().map(|endpoint| {
-            // genai adds the rest of the path directly behind this.
-            format!("{}/", endpoint.trim_end_matches('/'))
-        });
+        let custom = match custom(&settings.model) {
+            Some((id, model)) => {
+                let provider = settings.custom_provider(id).ok_or_else(|| {
+                    AiError::new(
+                        ErrorKind::Permanent,
+                        "the provider of this model was removed. Pick another model.",
+                    )
+                })?;
+                Some((provider.address.clone(), model.to_owned()))
+            }
+            None => None,
+        };
+        let model = custom.as_ref().map(|(_, model)| format!("openai::{model}"));
+        let endpoint = custom.map(|(address, _)| address).or_else(|| settings.endpoint.clone());
+        // genai adds the rest of the path directly behind this.
+        let endpoint = endpoint.map(|endpoint| format!("{}/", endpoint.trim_end_matches('/')));
         let client = Client::builder()
             .with_service_target_resolver_fn(move |mut target: ServiceTarget| {
                 if let Some(endpoint) = &endpoint {
@@ -65,13 +96,21 @@ impl AiClient {
                 if let Some(api_key) = &api_key {
                     target.auth = AuthData::from_single(api_key.as_str());
                 }
+                if let Some(model) = &model {
+                    target.model = ModelIden::new(AdapterKind::OpenAI, model.as_str());
+                    if api_key.is_none() {
+                        // genai wants a key, also for a server of the user that needs none.
+                        target.auth = AuthData::from_single("none");
+                    }
+                }
                 Ok(target)
             })
             .build()?;
         Ok(Self {
             client,
             model: settings.model.clone(),
-            is_anthropic: AdapterKind::from_model(&settings.model)? == AdapterKind::Anthropic,
+            room: AtomicU32::new(0),
+            is_anthropic: api_of(&settings.model)? == AdapterKind::Anthropic,
             attachments: PathBuf::new(),
         })
     }
@@ -100,12 +139,32 @@ impl AiClient {
         on_event: &(dyn Fn(Event) + Send + Sync),
     ) -> Result<Reply, AiError> {
         for wait_s in RETRY_WAITS {
-            match self.try_send(prompt, messages, tools, on_event).await {
+            match self.send_affordable(prompt, messages, tools, on_event).await {
                 Err(error) if error.kind == ErrorKind::Temporary => {
                     // A rate limit often lasts a minute, longer than all our own waits together.
                     let wait_s = wait_s.max(error.retry_after_s.unwrap_or(0).min(MAX_RETRY_AFTER_S));
                     on_event(Event::Retrying { reason: error.to_string(), wait_s });
                     sleep(Duration::from_secs(wait_s)).await;
+                }
+                result => return result,
+            }
+        }
+        self.send_affordable(prompt, messages, tools, on_event).await
+    }
+
+    /// If the credit is too small for the longest reply, asks again at once for one that fits.
+    async fn send_affordable(
+        &self,
+        prompt: &str,
+        messages: &[Message],
+        tools: &[ToolSpec],
+        on_event: &(dyn Fn(Event) + Send + Sync),
+    ) -> Result<Reply, AiError> {
+        for _ in 0..MOST_FITS {
+            match self.try_send(prompt, messages, tools, on_event).await {
+                Err(AiError { affordable: Some(tokens), .. }) if tokens >= LEAST_ROOM => {
+                    // A little less, because the credit can shrink in between.
+                    self.room.store(tokens - tokens / 10, Ordering::Relaxed);
                 }
                 result => return result,
             }
@@ -120,13 +179,31 @@ impl AiClient {
         tools: &[ToolSpec],
         on_event: &(dyn Fn(Event) + Send + Sync),
     ) -> Result<Reply, AiError> {
-        let options = ChatOptions::default()
+        let cost = Arc::new(Mutex::new(None));
+        let seen = cost.clone();
+        let mut options = ChatOptions::default()
             .with_capture_content(true)
             .with_capture_tool_calls(true)
             .with_capture_reasoning_content(true)
             .with_capture_usage(true)
             .with_stream_header_timeout(SILENCE_LIMIT)
-            .with_stream_read_timeout(SILENCE_LIMIT);
+            .with_stream_read_timeout(SILENCE_LIMIT)
+            // genai does not pass on the cost that a few providers report, such as OpenRouter.
+            .with_raw_frame_fn(move |_, frame| {
+                if frame.data.contains("\"cost\"")
+                    && let Some(cost) = frame.json().and_then(|frame| frame["usage"]["cost"].as_f64())
+                {
+                    *seen.lock().unwrap_or_else(PoisonError::into_inner) = Some(cost);
+                }
+            });
+        if !has_effort(&self.model) && ends_in_effort(&self.model) {
+            // So that genai keeps the whole name, such as `qwen4-max`. It sends no level for a budget.
+            options = options.with_reasoning_effort(ReasoningEffort::Budget(0));
+        }
+        let room = self.room.load(Ordering::Relaxed);
+        if room > 0 {
+            options = options.with_max_tokens(room);
+        }
         let request = self.request(prompt, messages, tools);
 
         let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await;
@@ -145,7 +222,9 @@ impl AiClient {
                     }
                 }
                 ChatStreamEvent::End(end) => {
-                    return self.reply(end, self.is_anthropic && pauses_long(tools));
+                    let mut reply = self.reply(end, self.is_anthropic && pauses_long(tools))?;
+                    reply.cost_usd = *cost.lock().unwrap_or_else(PoisonError::into_inner);
+                    return Ok(reply);
                 }
                 _ => {}
             }
@@ -297,6 +376,7 @@ impl AiClient {
                 cache_write_1h: written_for_an_hour(cache_write, split, all_for_an_hour),
                 output: count(usage.completion_tokens),
             },
+            cost_usd: None,
             cut_off,
         })
     }

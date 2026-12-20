@@ -8,7 +8,7 @@ use codez_backend::{
     tools::{bash, remember, search, team},
 };
 use serde_json::json;
-use support::{EventLog, FakeAi, anthropic, error, error_body, openai, rate_limited};
+use support::{EventLog, FakeAi, anthropic, error, error_body, openai, openai_with_cost, rate_limited};
 
 const ANTHROPIC: &str = "claude-opus-5-5";
 const OPENAI: &str = "openai::my-model";
@@ -147,6 +147,31 @@ async fn waits_as_long_as_the_provider_asks() {
     assert!(matches!(&log.all()[0], Event::Retrying { wait_s: 3, .. }), "{:?}", log.all()[0]);
 }
 
+fn too_expensive(affordable: u32) -> support::FakeReply {
+    let advice = "This request requires more credits, or fewer max_tokens.";
+    error(402, &format!("{advice} You requested up to 131072 tokens, but can only afford {affordable}."))
+}
+
+#[tokio::test]
+async fn asks_for_a_reply_that_the_credit_pays_for() {
+    let replies = vec![too_expensive(27_586), too_expensive(20_000), openai("Hi.", "bash", "{}")];
+    let ai = FakeAi::start(replies).await;
+    send(&ai, "open_router::qwen/qwen4", &hello(), &EventLog::default()).await.unwrap();
+
+    let limits: Vec<_> = ai.requests().iter().map(|request| request["max_tokens"].clone()).collect();
+    assert_eq!(limits, [serde_json::Value::Null, 24_828.into(), 18_000.into()]);
+}
+
+#[tokio::test]
+async fn a_credit_that_is_too_small_is_an_error() {
+    let ai = FakeAi::start(vec![too_expensive(40)]).await;
+    let Err(problem) = send(&ai, "open_router::qwen/qwen4", &hello(), &EventLog::default()).await else {
+        panic!("nothing useful fits in 40 tokens");
+    };
+    assert!(problem.to_string().starts_with("HTTP 402"), "{problem}");
+    assert_eq!(ai.requests().len(), 1);
+}
+
 #[tokio::test]
 async fn does_not_retry_a_wrong_key() {
     let ai = FakeAi::start(vec![error(401, "invalid x-api-key")]).await;
@@ -230,4 +255,31 @@ async fn reasoning_is_kept_when_only_the_effort_changes() {
     messages.extend([Message::Assistant(first), Message::Output { call_id, text: "a.txt".into() }]);
     send(&ai, "claude-opus-5-5-high", &messages, &log).await.unwrap();
     assert!(ai.requests()[1].to_string().contains("signed"));
+}
+
+#[tokio::test]
+async fn a_name_that_ends_like_a_level_is_sent_whole_where_there_are_no_levels() {
+    for (model, sent) in [
+        ("open_router::qwen/qwen4-max", "qwen/qwen4-max"),
+        ("groq::my-model-high", "my-model-high"),
+        ("xai::my-model-low", "my-model-low"),
+    ] {
+        let ai = FakeAi::start(vec![error(401, "end of test")]).await;
+        send(&ai, model, &hello(), &EventLog::default()).await.err().unwrap();
+        let request = &ai.requests()[0];
+        assert_eq!(request["model"], sent);
+        for field in ["reasoning_effort", "reasoning", "thinking"] {
+            assert_eq!(request.get(field), None, "{model}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_cost_is_only_what_the_provider_reports() {
+    let replies = vec![openai_with_cost("Hi.", None, Some(0.0125)), openai_with_cost("Hi.", None, None)];
+    let ai = FakeAi::start(replies).await;
+    for cost in [Some(0.0125), None] {
+        let reply = send(&ai, "open_router::a/b", &hello(), &EventLog::default()).await.unwrap();
+        assert_eq!(reply.cost_usd, cost);
+    }
 }

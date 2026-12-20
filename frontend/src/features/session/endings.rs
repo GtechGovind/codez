@@ -129,6 +129,8 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
 fn provider_name(app: &AppState, failure: Failure) -> Option<&'static str> {
     let provider = models::provider_of(app.model())?;
     let has_problem = match failure {
+        // Every provider can run out of credit, so it is the one in use.
+        Failure::NoCredit => true,
         Failure::KeyRejected => app.rejected.contains(provider.id),
         _ => !app.is_connected(provider),
     };

@@ -1,6 +1,16 @@
 //! The providers and models the app offers. Any other model name can be typed too.
 
-use codez_backend::{domain::Tokens, llm};
+use std::{
+    cell::RefCell,
+    collections::{HashMap, HashSet},
+    rc::Rc,
+    sync::{Mutex, PoisonError},
+};
+
+use codez_backend::{
+    domain::{CustomProvider, ModelInfo, ModelList, Settings},
+    llm,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Provider {
@@ -9,8 +19,15 @@ pub struct Provider {
     pub name: &'static str,
     /// The backend finds the provider of a key from a model name, so each provider has one here.
     pub key_model: &'static str,
-    /// Used by the backend if no key is saved.
+    /// Used by the backend if no key is saved. Empty if there is none.
     pub key_variable: &'static str,
+}
+
+impl Provider {
+    /// Added by the user. Such a provider may need no key.
+    pub fn is_custom(&self) -> bool {
+        CustomProvider::is_custom(self.id)
+    }
 }
 
 pub const ANTHROPIC: Provider = provider("anthropic", "Anthropic", "claude-opus-5-5", "ANTHROPIC_API_KEY");
@@ -36,16 +53,20 @@ const fn provider(
     Provider { id, name, key_model, key_variable }
 }
 
-pub fn providers() -> impl Iterator<Item = Provider> {
+/// The providers that Codez knows, without those that the user added.
+pub fn known_providers() -> impl Iterator<Item = Provider> {
     MAIN_PROVIDERS.into_iter().chain(OTHER_PROVIDERS).chain([OLLAMA])
 }
 
 /// `None` for a provider we do not list, or a name that does not tell its provider.
 pub fn provider_of(model: &str) -> Option<Provider> {
     let id = llm::provider_of(model).ok()?;
+    if CustomProvider::is_custom(&id) {
+        return groups().iter().map(|group| group.provider).find(|provider| provider.id == id);
+    }
     // The backend takes every name it does not know, such as `sonnet`, for a model of Ollama.
     let is_guess = id == OLLAMA.id && !model.starts_with("ollama::");
-    providers().find(|provider| provider.id == id && !is_guess)
+    known_providers().find(|provider| provider.id == id && !is_guess)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -55,10 +76,16 @@ pub struct Model {
     pub label: &'static str,
     pub provider: Provider,
     pub note: &'static str,
-    /// How many tokens fit. From the providers' pages, December 2026; update by hand.
-    pub context_window: u64,
+    /// How many tokens fit, if it is known.
+    pub context_window: Option<u64>,
+    /// Its provider says that it costs nothing.
+    pub is_free: bool,
+    /// Whether it sees pictures. `None` if its provider does not say it.
+    pub sees_pictures: Option<bool>,
 }
 
+/// What Codez says about the models it knows well, also before the list of their provider is loaded. The
+/// context windows are from the providers' pages, December 2026.
 pub const MODELS: &[Model] = &[
     model("claude-opus-5-5", "Opus 5.5", ANTHROPIC, "strong, for most tasks", 1_000_000),
     model("claude-sonnet-5-5", "Sonnet 5.5", ANTHROPIC, "fast and cheaper", 1_000_000),
@@ -77,16 +104,173 @@ const fn model(
     note: &'static str,
     context_window: u64,
 ) -> Model {
-    Model { name, label, provider, note, context_window }
+    Model {
+        name,
+        label,
+        provider,
+        note,
+        context_window: Some(context_window),
+        is_free: false,
+        sees_pictures: Some(true),
+    }
+}
+
+// ---- What can be picked now ----
+
+/// The models of one provider.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub provider: Provider,
+    /// All that it offers.
+    pub models: Vec<Model>,
+    /// The names of those that the picker shows: the ones that the user chose, or all.
+    pub shown: HashSet<&'static str>,
+    /// Its own list was loaded. Otherwise these are the models that Codez knows.
+    pub is_loaded: bool,
+}
+
+impl Group {
+    pub fn shown_models(&self) -> impl Iterator<Item = &Model> {
+        self.models.iter().filter(|model| self.shown.contains(model.name))
+    }
+}
+
+thread_local! {
+    /// Only on the thread of the window, which draws everything that names a model.
+    static GROUPS: RefCell<Rc<Vec<Group>>> =
+        RefCell::new(Rc::new(groups_of(&Settings::default(), &HashMap::new(), None)));
+}
+
+/// The models of every provider, in the order of the picker. Only for the thread of the window.
+pub fn groups() -> Rc<Vec<Group>> {
+    GROUPS.with_borrow(Rc::clone)
+}
+
+/// Call after each change of what this is made of. `ollama` are the models installed there.
+pub fn set_groups(settings: &Settings, loaded: &HashMap<String, ModelList>, ollama: Option<&[String]>) {
+    let groups = Rc::new(groups_of(settings, loaded, ollama));
+    GROUPS.with_borrow_mut(|current| *current = groups);
+}
+
+fn groups_of(
+    settings: &Settings,
+    loaded: &HashMap<String, ModelList>,
+    ollama: Option<&[String]>,
+) -> Vec<Group> {
+    let custom = settings.custom_providers.iter().map(|provider| Provider {
+        id: keep(&provider.id),
+        name: keep(&provider.name),
+        key_model: keep(&format!("{}::any", provider.id)),
+        key_variable: "",
+    });
+    let providers = MAIN_PROVIDERS.into_iter().chain(OTHER_PROVIDERS).chain(custom).chain([OLLAMA]);
+    providers.map(|provider| group_of(provider, settings, loaded.get(provider.id), ollama)).collect()
+}
+
+fn group_of(
+    provider: Provider,
+    settings: &Settings,
+    loaded: Option<&ModelList>,
+    ollama: Option<&[String]>,
+) -> Group {
+    let custom = settings.custom_provider(provider.id);
+    let chosen = custom.map(|custom| &custom.models).or(settings.chosen_models.get(provider.id));
+    let known = || MODELS.iter().filter(|model| model.provider == provider).copied();
+    let mut models: Vec<Model> = match loaded {
+        Some(list) => {
+            let offered: Vec<Model> = list.models.iter().map(|info| loaded_model(provider, info)).collect();
+            // The ones Codez knows well come first.
+            let (mut first, rest): (Vec<Model>, Vec<Model>) =
+                offered.into_iter().partition(|model| find_exact(model.name).is_some());
+            first.sort_by_key(|model| known().position(|known| known.name == model.name));
+            first.into_iter().chain(rest).collect()
+        }
+        None => known().collect(),
+    };
+    if provider == OLLAMA {
+        let installed = ollama.unwrap_or_default().iter();
+        models = installed.map(|name| loaded_model(provider, &named(name))).collect();
+    }
+    let mut shown: HashSet<&'static str> = match chosen {
+        Some(chosen) => chosen.iter().map(|id| keep(&llm::full_name(provider.id, id))).collect(),
+        None => models.iter().map(|model| model.name).collect(),
+    };
+    if custom.is_some() {
+        // Names that the user typed, which the server did not list.
+        let names: Vec<&String> = chosen.into_iter().flatten().collect();
+        for id in names {
+            let model = loaded_model(provider, &named(id));
+            if !models.iter().any(|listed| listed.name == model.name) {
+                models.push(model);
+            }
+        }
+    } else if !models.iter().any(|model| shown.contains(model.name)) {
+        // The provider no longer has any of the chosen ones.
+        shown = models.iter().map(|model| model.name).collect();
+    }
+    Group { provider, models, shown, is_loaded: loaded.is_some() }
+}
+
+fn named(id: &str) -> ModelInfo {
+    ModelInfo { id: id.into(), ..ModelInfo::default() }
+}
+
+fn loaded_model(provider: Provider, info: &ModelInfo) -> Model {
+    let name = llm::full_name(provider.id, &info.id);
+    if let Some(known) = find_exact(&name) {
+        return Model { context_window: info.context_window.or(known.context_window), ..*known };
+    }
+    let note = match provider {
+        OLLAMA => "runs on this computer, free",
+        _ if info.is_free => "free",
+        _ => "",
+    };
+    Model {
+        name: keep(&name),
+        label: keep(info.name.as_deref().unwrap_or(&info.id)),
+        provider,
+        note,
+        context_window: info.context_window,
+        is_free: info.is_free,
+        sees_pictures: info.sees_pictures,
+    }
+}
+
+/// Keeps a name until the app quits, so that models and providers can be copied like the built-in ones. Each
+/// name is kept once, however often the lists are loaded.
+fn keep(text: &str) -> &'static str {
+    static KEPT: Mutex<Option<HashSet<&'static str>>> = Mutex::new(None);
+    let mut kept = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    let kept = kept.get_or_insert_default();
+    if let Some(text) = kept.get(text) {
+        return text;
+    }
+    let text: &'static str = Box::leak(text.into());
+    kept.insert(text);
+    text
+}
+
+/// The part of a name after its provider, as the provider itself calls the model.
+pub fn own_name(name: &str) -> &str {
+    name.split_once("::").map_or(name, |(_, name)| name)
 }
 
 /// The listed model with this name. An effort level at the end does not matter.
-pub fn find(name: &str) -> Option<&'static Model> {
-    find_exact(split_effort(name).0)
+pub fn find(name: &str) -> Option<Model> {
+    let name = split_effort(name).0;
+    let groups = groups();
+    let mut listed = groups.iter().flat_map(|group| &group.models);
+    listed.find(|model| model.name == name).or(find_exact(name)).copied()
 }
 
+/// One of the models that Codez knows well.
 fn find_exact(name: &str) -> Option<&'static Model> {
     MODELS.iter().find(|model| model.name == name)
+}
+
+/// Whether the model sees pictures. `None` if that is not known.
+pub fn sees_pictures(name: &str) -> Option<bool> {
+    find(name)?.sees_pictures
 }
 
 /// Local models in Ollama read pictures at most, the providers' models also read PDFs.
@@ -100,6 +284,17 @@ pub fn label(name: &str) -> &str {
         Some(model) => model.label,
         None => name.rsplit("::").next().unwrap_or(name),
     }
+}
+
+/// The name where there is little room: without the maker, which OpenRouter puts in front, and without the
+/// ending `(free)`, which has its own sign. `NVIDIA: Nemotron 3.5 (free)` -> `Nemotron 3.5`.
+pub fn short_label(name: &str) -> &str {
+    let label = label(name);
+    if provider_of(name).is_none_or(|provider| provider.id != "open_router") {
+        return label;
+    }
+    let label = label.split_once(": ").map_or(label, |(_, model)| model);
+    label.strip_suffix(" (free)").unwrap_or(label)
 }
 
 /// How much the AI thinks. The backend reads it from the end of the model name: `claude-opus-5-5-high`.
@@ -142,9 +337,9 @@ pub fn effort_label(effort: Option<Effort>) -> &'static str {
     effort.map_or("Default", Effort::label)
 }
 
-/// The levels a model has. Empty if it has none, or if we do not list the model and so do not know.
+/// The levels a model has. Empty if it has none, or if it is not one that Codez knows well.
 pub fn efforts(name: &str) -> &'static [Effort] {
-    match find(name).map(|model| model.provider) {
+    match find_exact(split_effort(name).0).map(|model| model.provider) {
         Some(ANTHROPIC) => &Effort::ALL,
         // Not every OpenAI model has Max, and a level it does not have is an error.
         Some(OPENAI) => &[Effort::Low, Effort::Medium, Effort::High, Effort::ExtraHigh],
@@ -154,8 +349,8 @@ pub fn efforts(name: &str) -> &'static [Effort] {
     }
 }
 
-/// `claude-opus-5-5-high` -> `claude-opus-5-5` and High. Only for listed models: the name of another
-/// one can end in such a word itself.
+/// `claude-opus-5-5-high` -> `claude-opus-5-5` and High. Only for models that Codez knows
+/// well: the name of another one can end in such a word itself.
 pub fn split_effort(name: &str) -> (&str, Option<Effort>) {
     let split = |effort: Effort| Some((name.strip_suffix(effort.ending())?, Some(effort)));
     let mut splits = Effort::ALL.into_iter().filter_map(split);
@@ -169,22 +364,4 @@ pub fn with_effort(name: &str, effort: Option<Effort>) -> String {
         Some(effort) => format!("{model}{}", effort.ending()),
         None => model.into(),
     }
-}
-
-/// Dollars per million tokens, from the backend's price table. `None` if it has no price.
-pub struct Price {
-    pub input: f64,
-    pub cached: f64,
-    pub output: f64,
-}
-
-pub fn price(name: &str) -> Option<Price> {
-    // A small request, so that the price for a long context does not apply.
-    const TOKENS: u64 = 1_000;
-    let per_million = |tokens| Some(llm::cost_usd(name, tokens)? * 1_000_000.0 / TOKENS as f64);
-    Some(Price {
-        input: per_million(Tokens { input: TOKENS, ..Tokens::default() })?,
-        cached: per_million(Tokens { input: TOKENS, cached: TOKENS, ..Tokens::default() })?,
-        output: per_million(Tokens { output: TOKENS, ..Tokens::default() })?,
-    })
 }

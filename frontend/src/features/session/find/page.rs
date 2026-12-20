@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use super::{
-    FindBar, FindEvent,
+    FindBar, FindEvent, in_code,
     state::{Found, Match, Matches},
 };
 use crate::{
@@ -80,6 +80,7 @@ impl SessionPage {
         for (text, _) in find.marked.into_values() {
             text.update(cx, |text, cx| text.clear_range_highlights(cx));
         }
+        in_code::clear(cx);
     }
 
     /// Searches again after the chat changed, without moving it.
@@ -126,6 +127,12 @@ impl SessionPage {
         let (Some(find), Some(chat)) = (&mut self.find, chat) else { return };
         let wanted = marks_of(chat, &find.matches);
         let working = colors(cx).working;
+        let current = find.matches.current().and_then(|found| {
+            let text = chat.text(chat.row_of(found.entry)?)?;
+            Some((text.read(cx).rendered_text(), found.range.clone()))
+        });
+        // Before the texts are told, because that draws them again.
+        in_code::set(find.bar.read(cx).query(cx), current, cx);
         let gone: Vec<_> = find.marked.keys().filter(|id| !wanted.contains_key(id)).copied().collect();
         for id in gone {
             if let Some((text, _)) = find.marked.remove(&id) {
@@ -137,8 +144,7 @@ impl SessionPage {
                 continue;
             }
             let highlights = marks.iter().map(|(range, is_current)| {
-                let strength = if *is_current { 0.75 } else { 0.3 };
-                RangeHighlight::new(range.clone(), working.opacity(strength))
+                RangeHighlight::new(range.clone(), working.opacity(in_code::strength(*is_current)))
             });
             // It fails only if the text has changed, and then a new search follows.
             let highlights: Vec<_> = highlights.collect();
@@ -158,6 +164,7 @@ impl SessionPage {
         };
         let Some(row) = self.reveal_entry(entry) else { return };
         let Some(chat) = self.chat() else { return };
+        in_code::reveal(cx);
         // In a long text the match may still be outside the screen.
         if let Some(text) = chat.text(row) {
             let _ = text.update(cx, |text, cx| text.reveal_range(range, cx));

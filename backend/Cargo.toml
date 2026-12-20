@@ -25,6 +25,10 @@ tokio = { version = "1", features = ["macros", "process", "rt-multi-thread", "sy
 tokio-util = "0.7.20"
 zip = { version = "9.7.3", default-features = false, features = ["deflate"] } # docx, pptx
 
+[target.'cfg(target_os = "macos")'.dependencies]
+# Where a HEIC photo is turned into a JPEG.
+tempfile = "3"
+
 [dev-dependencies]
 keyring-core = { version = "1.1", features = ["sample"] } # its store in memory, so that tests never touch the real one
 tempfile = "3"
