@@ -117,6 +117,13 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
                 output += command.output.len();
             }
             Entry::Attached(shown) => user += shown.iter().map(attached_length).sum::<usize>(),
+            // The agent wrote the input of the call.
+            Entry::Question(card) => replies += card.question.question.len() + card.question.context.len(),
+            Entry::Plan(card) => {
+                let lines = card.plan.sees.iter().chain(&card.plan.risks).chain(&card.plan.not_included);
+                let tasks = card.plan.tasks.iter().map(|task| task.title.len() + task.files.concat().len());
+                replies += lines.map(String::len).sum::<usize>() + tasks.sum::<usize>();
+            }
             Entry::Ending(_) => {}
         }
     }

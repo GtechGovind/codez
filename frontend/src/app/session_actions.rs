@@ -428,6 +428,89 @@ impl AppState {
         }
     }
 
+    // ---- The cards of the pipeline ----
+
+    /// Reads the plan and the open questions of a session, which events keep up to date after that.
+    pub(super) fn load_pipeline(&mut self, id: &str, cx: &mut Context<Self>) {
+        let id = id.to_owned();
+        let loaded = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| (backend.plan(&id), backend.open_questions(&id))
+        });
+        cx.spawn(async move |app, cx| {
+            let (plan, questions) = loaded.await;
+            let _ = app.update(cx, |app, cx| {
+                if let Some(session) = app.open.get_mut(&id) {
+                    session.set_pipeline(plan.ok().flatten(), Some(questions));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The user answered a question on its card. If no agent waits for it any more, such as after a restart,
+    /// the answer goes as a message.
+    pub fn answer_question(&mut self, id: &str, call_id: &str, answer: &str, cx: &mut Context<Self>) {
+        let answer = answer.trim().to_owned();
+        let Some(session) = self.open.get_mut(id) else { return };
+        let Some(message) = session.question_card(call_id).map(|card| card.answer_message(&answer)) else {
+            return;
+        };
+        session.answer_card(call_id, &answer);
+        cx.notify();
+        let (id, call_id) = (id.to_owned(), call_id.to_owned());
+        let answered = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| backend.answer_question(&id, &call_id, &answer)
+        });
+        cx.spawn(async move |app, cx| {
+            let answered = answered.await;
+            let _ = app.update(cx, |app, cx| {
+                if !matches!(answered, Ok(true)) {
+                    app.send_to(&id, message.as_str().into(), cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The user approved a version of the plan on its card. If no task waits for it, the approval goes as a
+    /// message, which starts one. Then the plan is read again, as no event says that it changed.
+    pub fn approve_plan(&mut self, id: &str, version: u32, cx: &mut Context<Self>) {
+        let Some(session) = self.open.get_mut(id) else { return };
+        let Some(message) = session.plan_card(version).map(|card| card.approve_message()) else { return };
+        let id = id.to_owned();
+        let approved = self.bridge.run(cx, {
+            let id = id.clone();
+            move |backend| (backend.approve_plan(&id, version), backend.plan(&id))
+        });
+        cx.spawn(async move |app, cx| {
+            let (approved, plan) = approved.await;
+            let _ = app.update(cx, |app, cx| {
+                let Some(session) = app.open.get_mut(&id) else { return };
+                match approved {
+                    Ok(has_waited) => {
+                        session.approve_card(version);
+                        session.set_pipeline(plan.ok().flatten(), None);
+                        if !has_waited {
+                            app.send_to(&id, message.as_str().into(), cx);
+                        }
+                    }
+                    Err(error) => app.toast(format!("The plan could not be approved: {error:#}"), cx),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Change… on a plan card: the composer starts the change request.
+    pub fn change_plan(&mut self, cx: &mut Context<Self>) {
+        cx.emit(AppEvent::FillComposer("Change the plan: ".into()));
+    }
+
     fn refuse_while_working(&mut self, id: &str, cx: &mut Context<Self>) -> bool {
         let is_working = self.is_working(id);
         if is_working {

@@ -386,6 +386,7 @@ impl AppState {
             let id = id.clone();
             move |backend| backend.open_session(&id)
         });
+        let pipeline = id.clone();
         cx.spawn(async move |app, cx| {
             let opened = opened.await;
             let _ = app.update(cx, |app, cx| {
@@ -409,6 +410,7 @@ impl AppState {
                         app.toast(format!("The session could not be opened: {error:#}"), cx);
                     }
                 }
+                app.load_pipeline(&pipeline, cx);
                 cx.notify();
             });
         })

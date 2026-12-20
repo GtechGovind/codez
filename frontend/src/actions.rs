@@ -42,6 +42,42 @@ pub enum ScrollChat {
     Bottom,
 }
 
+/// The keys of a question card in the chat, while it has the focus.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Action)]
+#[action(namespace = codez, no_json)]
+pub enum QuestionKey {
+    Up,
+    Down,
+    /// Ticks the option under the cursor, when several may be picked.
+    Toggle,
+    Answer,
+    /// Answers with the suggested option.
+    Skip,
+}
+
+/// The key context of a question card.
+pub const QUESTION_CARD: &str = "QuestionCard";
+
+/// Its keys win over the shortcuts: Esc on a card skips the question and does not stop the agent.
+fn question_bindings(cx: &App) -> Vec<KeyBinding> {
+    let card = [
+        ("up", QuestionKey::Up),
+        ("down", QuestionKey::Down),
+        ("space", QuestionKey::Toggle),
+        ("enter", QuestionKey::Answer),
+        ("escape", QuestionKey::Skip),
+    ];
+    let in_field = format!("{QUESTION_CARD} > Input");
+    let field = [("escape", QuestionKey::Skip)];
+    let keys =
+        card.iter().map(|key| (key, QUESTION_CARD)).chain(field.iter().map(|key| (key, in_field.as_str())));
+    keys.map(|((key, action), context)| {
+        let context = KeyBindingContextPredicate::parse(context).ok().map(Rc::new);
+        KeyBinding::load(key, Box::new(*action), context, false, None, cx).expect("valid question keys")
+    })
+    .collect()
+}
+
 // On a Mac it is in the menu, see `platform::mac_menu`.
 actions!(codez, [Quit]);
 
@@ -117,5 +153,6 @@ pub fn bind_keys(cx: &mut App) {
             bindings.push(binding.expect("SCROLL_KEYS has only valid keys"));
         }
     }
+    bindings.extend(question_bindings(cx));
     cx.bind_keys(bindings);
 }

@@ -22,7 +22,7 @@ use tokio_util::sync::CancellationToken;
 use super::ToolSpec;
 use crate::{
     Backend,
-    domain::{Event, SessionInfo, TaskEnd, without_notes},
+    domain::{Event, OpenQuestion, SessionInfo, TaskEnd, without_notes},
 };
 
 /// How many subchats of one session may work at the same time.
@@ -39,27 +39,11 @@ pub const SUBCHAT_NOTE: &str = include_str!("../../prompts/subchat_note.md");
 pub fn spec() -> ToolSpec {
     ToolSpec {
         name: "agent",
-        description: "Start and manage subchats: helper agents in this folder that work at the same time as \
-            you, with bash, search, remember and process. Use them when a task splits into independent parts; \
-            small or tightly linked work is faster alone.\n\
-            - `start` needs a short `name` and the `prompt`, and returns the subchat's id at once. A subchat does \
-            not see your conversation, so its prompt must say all it needs: the goal, the files, how to check.\n\
-            - Give every file to one subchat only, name in each prompt the files it may change, and do not change \
-            them yourself while it works. Files that every part touches, such as a module list or a build file, \
-            stay with you: change them after `wait`.\n\
-            - `wait` returns the final answers when the subchats in `ids` (all of this task if empty) have ended, \
-            or after `timeout_s` (1800 if not given). An answer longer than 4000 characters is cut, with the \
-            path of the subchat's transcript, whose last message has all of it: read it only if you need the \
-            rest. Subchats are stopped when your task ends, so wait for them \
-            before your final answer. Then check the whole result: build and test.\n\
-            - Keep your own context small: all of it is read again on each of your turns. Let subchats do the \
-            reading, ask each for a short answer, and do not read again what they report.\n\
-            - `message` sends a follow-up `text` to a subchat that has ended. `list` shows them all. `stop` \
-            stops one. At most 6 work at the same time.",
+        description: include_str!("../../prompts/agent_tool.md"),
         input: json!({
             "type": "object",
             "properties": {
-                "action": { "type": "string", "enum": ["start", "wait", "message", "list", "stop"] },
+                "action": { "type": "string", "enum": ["start", "wait", "message", "list", "stop", "answer"] },
                 "name": { "type": "string" },
                 "prompt": { "type": "string" },
                 "id": { "type": "string" },
@@ -93,6 +77,11 @@ enum Input {
     List,
     Stop {
         id: String,
+    },
+    /// Answers a subchat's question. `id` is the question's.
+    Answer {
+        id: String,
+        text: String,
     },
 }
 
@@ -158,6 +147,13 @@ impl Team {
                 self.backend.stop(&id);
                 Ok(format!("Stopping {id}."))
             }
+            Input::Answer { id, text } => {
+                ensure!(!text.trim().is_empty(), "write the answer in `text`");
+                if !self.backend.answer_question(&self.parent, &id, &text)? {
+                    bail!("no question {id} of a subchat waits. Call list.");
+                }
+                Ok(format!("Answered {id}. Call wait for the subchat's answer."))
+            }
         }
     }
 
@@ -220,13 +216,38 @@ impl Team {
             .checked_add(wait)
             .unwrap_or_else(|| Instant::now() + Duration::from_secs(WAIT_LIMIT_S));
         let mut ended = self.state.ended.subscribe();
-        while !ids.iter().all(|id| self.state.has_ended(id)) {
+        let mut asked = self.backend.questions().changed();
+        loop {
+            // A subchat that asks waits for the answer, so the lead hears of it at once.
+            let questions = self.questions();
+            if !questions.is_empty() {
+                let report = self.report(&ids);
+                return Ok(format!("{}\n\n{report}", questions.join("\n\n")));
+            }
+            if ids.iter().all(|id| self.state.has_ended(id)) {
+                break;
+            }
             tokio::select! {
                 _ = ended.changed() => {}
+                _ = asked.changed() => {}
                 () = sleep_until(deadline) => break,
                 () = self.stop.cancelled() => break,
             }
         }
+        Ok(self.report(&ids))
+    }
+
+    /// The open questions of this task's subchats, for the lead.
+    fn questions(&self) -> Vec<String> {
+        let subchats: HashMap<String, String> =
+            self.state.lock().iter().map(|(id, subchat)| (id.clone(), subchat.name.clone())).collect();
+        let ids: Vec<String> = subchats.keys().cloned().collect();
+        let questions = self.backend.questions().of(&ids);
+        questions.iter().map(|open| question_text(open, &subchats[&open.session_id])).collect()
+    }
+
+    /// How each subchat in `ids` stands, with the final answers.
+    fn report(&self, ids: &[String]) -> String {
         let subchats = self.state.lock();
         let report = ids.iter().filter_map(|id| {
             let subchat = subchats.get(id)?;
@@ -245,7 +266,7 @@ impl Team {
             };
             Some(format!("## {} ({id}): {end}", subchat.name))
         });
-        Ok(report.collect::<Vec<_>>().join("\n\n"))
+        report.collect::<Vec<_>>().join("\n\n")
     }
 
     fn list(&self) -> Result<String> {
@@ -264,7 +285,10 @@ impl Team {
                 (_, None) => "not started",
             };
             let cost = info.usage.cost_usd.map(|cost| format!(", ${cost:.2}")).unwrap_or_default();
-            format!("{}  {}: {status}{cost}", info.id, info.title)
+            let questions = self.backend.questions().of(std::slice::from_ref(&info.id));
+            let asks =
+                questions.iter().map(|open| format!("\n  question {}: {}", open.id, open.question.question));
+            format!("{}  {}: {status}{cost}{}", info.id, info.title, asks.collect::<String>())
         };
         Ok(subchats.iter().map(line).collect::<Vec<_>>().join("\n"))
     }
@@ -284,6 +308,34 @@ impl Team {
         }
         Ok(())
     }
+}
+
+/// A subchat's question as the lead reads it in `wait`.
+fn question_text(open: &OpenQuestion, name: &str) -> String {
+    let question = &open.question;
+    let mut lines = vec![format!("## question {} from {name}: {}", open.id, question.question)];
+    if !question.context.is_empty() {
+        lines.push(format!("context: {}", question.context));
+    }
+    for (index, option) in question.options.iter().enumerate() {
+        let detail = if option.detail.is_empty() { String::new() } else { format!(" — {}", option.detail) };
+        lines.push(format!("{}. {}{detail}", index + 1, option.label));
+    }
+    if let Some(label) = question.suggested.and_then(|index| question.options.get(index)) {
+        lines.push(format!("suggested: {}", label.label));
+    }
+    if question.multi {
+        lines.push("several may be picked".into());
+    }
+    if question.risky {
+        lines.push("risky: ask the user".into());
+    }
+    lines.push(format!(
+        "Answer with {{action: answer, id: \"{}\", text}}, or ask the user with `ask` (from: \"{name}\") and pass \
+         the answer on. Then wait again.",
+        open.id
+    ));
+    lines.join("\n")
 }
 
 /// The answer if it is short, else its start and where the rest is. The cut is at the end of a line if one is
@@ -331,7 +383,58 @@ impl State {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+    use tokio::sync::mpsc::unbounded_channel;
+
     use super::*;
+    use crate::{domain::Question, keys::Keys, questions::Reply};
+
+    #[tokio::test]
+    async fn a_subchats_question_wakes_wait_and_answer_resolves_it() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = Backend::new(home.path(), Keys::new("codez-test-team"));
+        let lead = backend.create_session(home.path()).unwrap();
+        let subchat = backend.create_subchat(&lead.id, home.path(), "SDE T1", "m").unwrap();
+        let (events, _receiver) = unbounded_channel();
+        let team = Arc::new(Team::new(backend.clone(), &lead, "m", events, CancellationToken::new()));
+        team.state.lock().insert(subchat.id.clone(), Subchat { name: "SDE T1".into(), end: None });
+
+        let waiting = {
+            let team = team.clone();
+            tokio::spawn(async move { team.call(&json!({"action": "wait"})).await })
+        };
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished());
+        let question = Question::from_input(&json!({"question": "Which file?", "context": "read lib.rs",
+            "options": [{"label": "a.rs", "detail": "small"}, {"label": "b.rs"}], "suggested": 0}))
+        .unwrap();
+        let open = OpenQuestion {
+            id: "q1".into(),
+            session_id: subchat.id.clone(),
+            question,
+            asked_at: 1,
+            times_out_at: None,
+        };
+        let reply = backend.questions().ask(open, false);
+
+        let report = tokio::time::timeout(Duration::from_secs(5), waiting).await.unwrap().unwrap().unwrap();
+        assert!(
+            report.starts_with(
+                "## question q1 from SDE T1: Which file?\ncontext: read lib.rs\n1. a.rs — small"
+            )
+        );
+        assert!(report.contains("suggested: a.rs"), "{report}");
+        assert!(report.contains("{action: answer, id: \"q1\", text}"), "{report}");
+        assert!(report.contains(&format!("## SDE T1 ({}): still working", subchat.id)), "{report}");
+        let list = team.call(&json!({"action": "list"})).await.unwrap();
+        assert!(list.contains("question q1: Which file?"), "{list}");
+
+        assert!(team.call(&json!({"action": "answer", "id": "q2", "text": "x"})).await.is_err());
+        let answered = team.call(&json!({"action": "answer", "id": "q1", "text": "a.rs"})).await.unwrap();
+        assert!(answered.starts_with("Answered q1."), "{answered}");
+        assert_eq!(reply.await.unwrap(), Reply::Text("a.rs".into()));
+        assert!(backend.open_questions(&lead.id).is_empty());
+    }
 
     #[test]
     fn the_description_gives_the_real_limits() {

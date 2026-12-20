@@ -1,0 +1,318 @@
+//! Pipeline phase 1 in the chat: the question card of `ask`, the plan card of `plan submit`, and the plain
+//! words of the other `plan` actions.
+
+mod support;
+
+use std::{path::PathBuf, time::Duration, time::Instant};
+
+use codez_app::{
+    actions,
+    app::AppState,
+    bridge::Bridge,
+    features::session::{
+        SessionView, hints,
+        pipeline::{PlanLook, plan_chip, plan_look},
+        state::{Entry, Row, SessionState},
+    },
+    theme,
+};
+use codez_backend::{
+    Backend,
+    domain::{AssistantMessage, Event, Message, SessionDetails, SessionInfo, ToolCall, Usage},
+    session::SessionStore,
+};
+use gpui_kit::{
+    Context, Entity, Modifiers, TestAppContext, VisualTestContext, Window, div, prelude::*, px, size,
+};
+use serde_json::{Value, json};
+use tempfile::{TempDir, tempdir};
+use tokio::runtime::Runtime;
+
+fn call(id: &str, tool: &str, input: Value) -> ToolCall {
+    ToolCall { id: id.into(), tool: tool.into(), input, signatures: Vec::new() }
+}
+
+fn reply(calls: Vec<ToolCall>) -> Message {
+    Message::Assistant(AssistantMessage { tool_calls: calls, ..AssistantMessage::default() })
+}
+
+fn output(id: &str, text: &str) -> Message {
+    Message::Output { call_id: id.into(), text: text.into() }
+}
+
+fn question(text: &str, suggested: usize) -> Value {
+    json!({
+        "question": text,
+        "context": "Checked picker/state.rs:56.",
+        "options": [{"label": "All of them"}, {"label": "Only OpenRouter", "detail": "The rest keep the fixed list"}],
+        "suggested": suggested,
+    })
+}
+
+fn submit() -> Value {
+    json!({
+        "action": "submit",
+        "size": "big",
+        "sees": ["OpenRouter lists its models after you save a key"],
+        "risks": ["The provider list moves to saved ones"],
+        "baseline": "builds · 537 tests pass",
+        "tasks": [
+            {"id": "T1", "title": "Load model lists", "files": ["backend/src/llm/*"], "check": "new_test"},
+            {"id": "T2", "title": "Picker", "files": ["model_picker/*"], "needs": ["T1"], "check": "you_check"},
+        ],
+    })
+}
+
+fn info() -> SessionInfo {
+    SessionInfo {
+        id: "1".into(),
+        folder: "/nowhere".into(),
+        title: "Models".into(),
+        model: None,
+        last_task: None,
+        is_pinned: false,
+        is_archived: false,
+        parent: None,
+        created_at: 0,
+        updated_at: 0,
+        usage: Usage::default(),
+    }
+}
+
+fn opened(messages: Vec<Message>) -> SessionState {
+    SessionState::new(SessionDetails { info: info(), messages }, PathBuf::new())
+}
+
+/// An answered question, a plan, a task move, and a question that waits.
+fn transcript() -> Vec<Message> {
+    vec![
+        Message::user("Load OpenRouter models"),
+        reply(vec![call("a1", "ask", question("Which providers?", 0))]),
+        output("a1", "Answer: All of them\n[exit 0, 0.0s]"),
+        reply(vec![call("p1", "plan", submit())]),
+        output("p1", "The user approved plan v1.\n[exit 0, 0.0s]"),
+        reply(vec![call("t1", "plan", json!({"action": "task", "id": "T1", "status": "review"}))]),
+        output("t1", "T1 is review.\n[exit 0, 0.0s]"),
+        reply(vec![call("a2", "ask", question("Show a provider without a key?", 1))]),
+    ]
+}
+
+#[test]
+fn cards_come_from_the_transcript() {
+    let session = opened(transcript());
+    let cards: Vec<&Entry> =
+        session.entries.iter().filter(|entry| !matches!(entry, Entry::User(_) | Entry::Ending(_))).collect();
+    let [Entry::Question(first), Entry::Plan(plan), Entry::Command(moved), Entry::Question(waiting)] =
+        cards.as_slice()
+    else {
+        panic!("two questions, a plan and a command: {cards:#?}");
+    };
+    assert_eq!(first.answer.as_deref(), Some("All of them"), "the answer without `Answer: `");
+    assert!(waiting.is_waiting());
+    assert_eq!(waiting.first_pick(), Some(1), "the suggested option is picked");
+    assert_eq!(plan.version(), 1);
+    assert!(plan.is_approved);
+    assert_eq!(plan_chip(&plan.plan), "Big · 2 tasks · 2 waves");
+    assert_eq!(hints::line(moved).title, "Moved T1 to review");
+    assert!(moved.is_lookup, "not a shell command");
+    assert_eq!(plan_look(plan, None, 1), PlanLook::Approved { done: 0, total: 2 });
+}
+
+#[test]
+fn a_waiting_card_is_the_state_of_the_task() {
+    let mut session = opened(vec![Message::user("Load OpenRouter models")]);
+    let now = Instant::now();
+    session.start(&"Go on".into(), now);
+    session.apply(Event::ToolStarted { call: call("a1", "ask", question("Which providers?", 0)) }, now);
+    assert!(matches!(session.entries.last(), Some(Entry::Question(card)) if card.is_waiting()));
+    assert!(!session.rows().contains(&Row::Thinking), "the card says that it waits, not Thinking");
+
+    session.apply(
+        Event::ToolFinished {
+            call_id: "a1".into(),
+            output: "Answer: Only OpenRouter\n[exit 0, 0.0s]".into(),
+        },
+        now,
+    );
+    let Some(Entry::Question(card)) = session.entries.last() else { panic!("still a card") };
+    assert_eq!(card.answer.as_deref(), Some("Only OpenRouter"));
+    assert!(session.rows().contains(&Row::Thinking), "the agent goes on");
+
+    // A newer submit replaces the older one; a fix of an approved plan is a whole card again.
+    session.apply(Event::ToolStarted { call: call("p1", "plan", submit()) }, now);
+    session
+        .apply(Event::ToolFinished { call_id: "p1".into(), output: "Approved.\n[exit 0, 0.0s]".into() }, now);
+    session.apply(Event::ToolStarted { call: call("p2", "plan", submit()) }, now);
+    let plans: Vec<_> = session
+        .entries
+        .iter()
+        .filter_map(|entry| match entry {
+            Entry::Plan(card) => Some(card.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(plans.iter().map(|card| card.version()).collect::<Vec<_>>(), [1, 2]);
+    let mut current = plans[1].plan.clone();
+    current.approved = Some(1);
+    assert_eq!(plan_look(&plans[0], Some(&current), 2), PlanLook::Approved { done: 0, total: 2 });
+    assert_eq!(plan_look(&plans[1], Some(&current), 2), PlanLook::Waiting { is_fix: true });
+}
+
+#[test]
+fn other_plan_actions_are_plain_lines() {
+    let actions = [
+        (json!({"action": "task", "id": "T3", "status": "review"}), "Moved T3 to review"),
+        (json!({"action": "task", "id": "T3", "status": "building"}), "Started T3"),
+        (
+            json!({"action": "decide", "text": "Grey it", "source": "user", "evidence": "D5"}),
+            "Recorded a decision",
+        ),
+        (json!({"action": "tiny", "reason": "a typo", "files": ["a.rs"]}), "Plan: tiny change"),
+        (json!({"action": "finish"}), "Finished the plan"),
+        (json!({"action": "show"}), "Read the plan"),
+    ];
+    for (input, label) in actions {
+        let session = opened(vec![reply(vec![call("c", "plan", input)]), output("c", "ok\n[exit 0, 0.0s]")]);
+        let Some(Entry::Command(command)) = session.entries.last() else { panic!("a command line") };
+        assert_eq!(hints::line(command).title, label);
+        assert_eq!(hints::step_title(command), label);
+    }
+}
+
+struct NoPicker;
+
+impl Render for NoPicker {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+struct Chat<'a> {
+    app: Entity<AppState>,
+    cx: &'a mut VisualTestContext,
+    id: String,
+    _home: TempDir,
+    _tokio: Runtime,
+}
+
+/// `plan`: the plan the session keeps, as the `plan` tool writes it.
+fn open(messages: Vec<Message>, plan: Option<Value>, cx: &mut TestAppContext) -> Chat<'_> {
+    let home = tempdir().unwrap();
+    let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
+    for message in messages {
+        session.transcript.push(message);
+    }
+    session.save().unwrap();
+    let id = session.info.id.clone();
+    if let Some(plan) = plan {
+        let file = home.path().join("sessions").join(&id).join("plan.json");
+        std::fs::write(file, plan.to_string()).unwrap();
+    }
+    let tokio = Runtime::new().unwrap();
+    let backend = Backend::new(home.path(), support::test_keys("pipeline-cards"));
+    // A model that needs no key, so that a message the app sends starts a task. Nothing answers it.
+    let mut settings = backend.settings().unwrap();
+    settings.model = "ollama::qwen3-coder:30b".into();
+    backend.save_settings(&settings).unwrap();
+    let bridge = Bridge::new(backend, tokio.handle().clone());
+    cx.update(gpui_kit::init);
+    let app = cx.new(|_| AppState::new(home.path().into(), bridge));
+    cx.update(|cx| {
+        actions::bind_keys(cx);
+        theme::apply(&app.read(cx).preferences.clone(), cx);
+    });
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let picker = cx.new(|_| NoPicker).into();
+        SessionView::new(app.clone(), picker, window, cx)
+    });
+    cx.simulate_resize(size(px(900.0), px(1400.0)));
+    app.update(cx, |app, cx| app.open_session(&id, cx));
+    cx.run_until_parked();
+    Chat { app, cx, id, _home: home, _tokio: tokio }
+}
+
+impl Chat<'_> {
+    /// Waits for what runs on the threads of tokio.
+    fn wait_for(&mut self, done: impl Fn(&SessionState) -> bool) -> bool {
+        for _ in 0..200 {
+            self.cx.run_until_parked();
+            let id = self.id.clone();
+            if self.app.read_with(self.cx, |app, _| {
+                app.session().filter(|session| session.info.id == id).is_some_and(&done)
+            }) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        false
+    }
+
+    fn click(&mut self, selector: &'static str) {
+        let bounds = self.cx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is on screen"));
+        self.cx.simulate_click(bounds.center(), Modifiers::none());
+        self.cx.run_until_parked();
+    }
+}
+
+#[gpui_kit::test]
+fn the_question_card_shows_the_suggested_answer_picked(cx: &mut TestAppContext) {
+    let chat = open(transcript(), None, cx);
+    assert!(chat.cx.debug_bounds("question-card").is_some(), "the waiting question is a card");
+    assert!(chat.cx.debug_bounds("question-answered").is_some(), "the answered one is a line");
+    assert!(chat.cx.debug_bounds("question-option-1-picked").is_some(), "the suggested option is picked");
+    assert!(chat.cx.debug_bounds("question-option-0").is_some());
+    assert!(chat.cx.debug_bounds("plan-folded").is_some(), "the approved plan folds");
+}
+
+#[gpui_kit::test]
+fn picking_and_answering_with_no_agent_waiting_sends_a_message(cx: &mut TestAppContext) {
+    let mut chat = open(transcript(), None, cx);
+    chat.cx.executor().allow_parking();
+    chat.click("question-option-0");
+    assert!(chat.cx.debug_bounds("question-option-0-picked").is_some(), "a click picks");
+    chat.cx.simulate_keystrokes("down enter");
+    let message = "Answer to “Show a provider without a key?”: Only OpenRouter";
+    let is_sent =
+        chat.wait_for(|session| session.entries.iter().any(|entry| *entry == Entry::User(message.into())));
+    assert!(is_sent, "↓ moved the pick, Enter answered, and the answer went as a message");
+}
+
+#[gpui_kit::test]
+fn approve_sends_a_message_when_no_task_waits(cx: &mut TestAppContext) {
+    let messages = vec![Message::user("Load OpenRouter models"), reply(vec![call("p1", "plan", submit())])];
+    // The plan as the tool kept it, after a restart: no task waits for the answer.
+    let mut plan = submit();
+    plan["version"] = json!(1);
+    plan.as_object_mut().unwrap().remove("action");
+    let mut chat = open(messages, Some(plan), cx);
+    let loaded = chat.wait_for(|session| session.plan.as_ref().is_some_and(|plan| plan.version == 1));
+    assert!(loaded, "the plan is read when the session opens");
+    chat.cx.executor().allow_parking();
+    assert!(chat.cx.debug_bounds("plan-card").is_some(), "the plan waits on its card");
+    chat.click("plan-approve");
+    let is_sent = chat.wait_for(|session| {
+        let sent =
+            session.entries.iter().any(|entry| *entry == Entry::User("Approved plan v1. Start.".into()));
+        let approved =
+            session.entries.iter().any(|entry| matches!(entry, Entry::Plan(card) if card.is_approved));
+        sent && approved
+    });
+    assert!(is_sent, "approve_plan returns false, so the approval goes as a message");
+    let approved =
+        chat.wait_for(|session| session.plan.as_ref().is_some_and(|plan| plan.approved == Some(1)));
+    assert!(approved, "the plan is read again after the approval");
+    assert!(chat.cx.debug_bounds("plan-folded").is_some(), "the approved plan folds");
+}
+
+#[gpui_kit::test]
+fn esc_answers_with_the_suggested_option(cx: &mut TestAppContext) {
+    let mut chat = open(transcript(), None, cx);
+    chat.cx.executor().allow_parking();
+    chat.click("question-option-0");
+    chat.cx.simulate_keystrokes("escape");
+    let message = "Answer to “Show a provider without a key?”: Only OpenRouter";
+    let is_sent =
+        chat.wait_for(|session| session.entries.iter().any(|entry| *entry == Entry::User(message.into())));
+    assert!(is_sent, "Esc skips: the suggested answer is used, not the picked one");
+    assert!(chat.cx.debug_bounds("question-card").is_none(), "the card folded");
+}

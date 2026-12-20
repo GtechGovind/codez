@@ -3,6 +3,7 @@
 mod background;
 mod cards;
 mod files;
+pub mod progress;
 mod runs;
 pub mod state;
 pub mod text;
@@ -32,6 +33,7 @@ use crate::{
     workspace::SHEET_CORNER,
 };
 use files::Files;
+use progress::Progress;
 use runs::Runs;
 use state::{Extra, Log, Row, Tab, ran_parts, whole_text, written_files};
 use text::OVERDRAW;
@@ -65,6 +67,8 @@ pub struct OutputPane {
     seen_processes: HashMap<(String, usize), usize>,
     /// What the user ran from a reply.
     runs: Runs,
+    /// The Progress tab.
+    progress: Progress,
     /// Where the menu of the panel is open.
     menu: Option<Point<Pixels>>,
     /// Draws again when a running command is no longer quick and gets its cursor. The pane is drawn only
@@ -139,6 +143,7 @@ impl OutputPane {
             file_count: (None, 0),
             seen_processes: HashMap::new(),
             runs: Runs::default(),
+            progress: Progress::default(),
             menu: None,
             cursor_timer: None,
         }
@@ -324,19 +329,50 @@ impl OutputPane {
     }
 
     fn tabs(&mut self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let labels = self.tab_labels(cx).into_iter().map(Into::into).collect();
+        let pane = cx.entity();
+        let select = move |index: usize, _: &mut Window, cx: &mut App| {
+            pane.update(cx, |pane, cx| {
+                pane.tab = match index {
+                    0 => Tab::Terminal,
+                    1 => Tab::Files,
+                    _ => Tab::Progress,
+                };
+                cx.notify();
+            });
+        };
+        ui::segmented("output-tabs", labels, self.tab as usize, select, cx).own_widths()
+    }
+
+    /// The tab that is shown.
+    pub fn tab(&self) -> Tab {
+        self.tab
+    }
+
+    /// The labels of the tabs, in order.
+    pub fn tab_labels(&mut self, cx: &mut Context<Self>) -> Vec<String> {
         let files = match self.file_count(cx) {
             0 => "Files".to_owned(),
             count => format!("Files {count}"),
         };
-        let pane = cx.entity();
-        let select = move |index: usize, _: &mut Window, cx: &mut App| {
-            pane.update(cx, |pane, cx| {
-                pane.tab = if index == 0 { Tab::Terminal } else { Tab::Files };
-                cx.notify();
-            });
-        };
-        let labels = vec!["Terminal".into(), files.into()];
-        ui::segmented("output-tabs", labels, self.tab as usize, select, cx).own_widths()
+        let plan = self.app.read(cx).session().and_then(|session| session.plan.as_ref());
+        let mut labels = vec!["Terminal".to_owned(), files];
+        labels.extend(plan.map(progress::tab_label));
+        labels
+    }
+
+    /// Selects a tab, as a click on it does.
+    pub fn select_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
+        self.tab = tab;
+        cx.notify();
+    }
+
+    /// The Progress tab goes away with the plan, and the terminal shows instead.
+    fn leave_progress_without_plan(&mut self, cx: &Context<Self>) {
+        let session = self.app.read(cx).session();
+        if self.tab == Tab::Progress && session.is_some_and(|session| session.plan.is_none()) {
+            self.tab = Tab::Terminal;
+        }
     }
 
     /// Wrap, fold, copy, and the folder of the session.
@@ -415,11 +451,12 @@ impl Render for OutputPane {
         self.update_terminal(cx);
         self.update_files(window.rem_size(), cx);
         self.keep_run_clock(cx);
+        self.update_progress(cx);
+        self.leave_progress_without_plan(cx);
         let moments = [&self.shown, &self.opened, &self.unfolded, &self.added];
         if moments.into_iter().any(|moment| moment.is_running(cx)) {
             window.request_animation_frame();
         }
-        let is_terminal = self.tab == Tab::Terminal;
         let theme = colors(cx).clone();
         div()
             .flex()
@@ -434,9 +471,10 @@ impl Render for OutputPane {
             .overflow_hidden()
             .child(self.bar(cx))
             // While another session is read from disk, the old commands have nothing to show.
-            .when(self.app.read(cx).session().is_some(), |pane| match is_terminal {
-                true => pane.child(self.terminal(cx)),
-                false => pane.child(self.files(cx)),
+            .when(self.app.read(cx).session().is_some(), |pane| match self.tab {
+                Tab::Terminal => pane.child(self.terminal(cx)),
+                Tab::Files => pane.child(self.files(cx)),
+                Tab::Progress => pane.child(self.progress(cx)),
             })
             .children(self.menu(cx))
     }

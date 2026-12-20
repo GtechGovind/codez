@@ -26,7 +26,10 @@ impl Setup {
         let home = tempfile::tempdir().unwrap();
         let backend = Backend::new(home.path(), test_keys(name));
         let ai = FakeAi::start(replies).await;
-        backend.save_settings(&ai.settings(MODEL)).unwrap();
+        // These tests are not about the plan: their commands run without one.
+        backend
+            .save_settings(&codez_backend::domain::Settings { plan_first: false, ..ai.settings(MODEL) })
+            .unwrap();
         backend.set_api_key(MODEL, "test-key").unwrap();
         Self { home, backend, ai }
     }

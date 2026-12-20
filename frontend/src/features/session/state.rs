@@ -19,6 +19,7 @@ const QUIET_TIME: Duration = Duration::from_secs(2);
 
 use super::attachments::{Draft, Shown, shown_of};
 use super::follow_ups::follow_ups;
+use super::pipeline::{self, PlanCard, QuestionCard};
 use super::plain_words::{PlainWords, names_an_error, plain_words};
 
 /// While a command runs, at least this much of the end of its output is kept, in bytes.
@@ -76,6 +77,10 @@ pub enum Entry {
     /// Markdown from the AI.
     Reply(String),
     Command(Command),
+    /// A question of the `ask` tool, on its card.
+    Question(QuestionCard),
+    /// A plan of `plan submit`, on its card.
+    Plan(PlanCard),
     Ending(Ending),
 }
 
@@ -307,7 +312,12 @@ impl SessionState {
                 self.questions.retain(|open| open.id != question.id);
                 self.questions.push((**question).clone());
             }
-            Event::QuestionAnswered { id, .. } => self.questions.retain(|open| open.id != *id),
+            Event::QuestionAnswered { id, answer } => {
+                self.questions.retain(|open| open.id != *id);
+                if let Some(Entry::Question(card)) = pipeline::waiting_card(&mut self.entries, id) {
+                    card.answer = Some(answer.clone());
+                }
+            }
             Event::Subchat { event, .. } => match &**event {
                 Event::QuestionAsked { .. } | Event::QuestionAnswered { .. } => {
                     return self.take_pipeline_event(event);
@@ -354,15 +364,21 @@ impl SessionState {
                 self.entries.truncate(task.turn_start);
             }
             Event::WritingCommand { characters } => task.command_characters = characters,
+            Event::ToolStarted { call } => {
+                let card = pipeline::card_of(&call);
+                self.entries.push(card.unwrap_or_else(|| Entry::Command(Command::started(&call, now))));
+                pipeline::number_plans(&mut self.entries);
+            }
             Event::ToolOutput { call_id, text } => {
                 if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
                     command.print(&text);
                 }
             }
-            Event::ToolStarted { call } => self.entries.push(Entry::Command(Command::started(&call, now))),
             Event::ToolFinished { call_id, output } => {
                 task.waiting_since = now;
-                if let Some(command) = unfinished_command(&mut self.entries, &call_id) {
+                if !pipeline::finish_card(&mut self.entries, &call_id, &output)
+                    && let Some(command) = unfinished_command(&mut self.entries, &call_id)
+                {
                     command.finish(&output);
                 }
             }
@@ -531,8 +547,66 @@ impl SessionState {
                 task.turn_start < self.entries.len() && task.waiting_since.elapsed() < QUIET_TIME
             }
             Some(Entry::Command(command)) => command.result.is_none(),
-            _ => false,
+            // The card says that it waits for the user.
+            Some(entry) => pipeline::is_waiting_card(entry),
+            None => false,
         }
+    }
+
+    /// The question card of this call.
+    pub fn question_card(&self, call_id: &str) -> Option<&QuestionCard> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Question(card) if card.call_id == call_id => Some(card),
+            _ => None,
+        })
+    }
+
+    /// The plan card of this version.
+    pub fn plan_card(&self, version: u32) -> Option<&PlanCard> {
+        self.entries.iter().find_map(|entry| match entry {
+            Entry::Plan(card) if card.version() == version => Some(card),
+            _ => None,
+        })
+    }
+
+    /// The user answered a question on its card. Shown at once; the tool's output says the same later.
+    pub fn answer_card(&mut self, call_id: &str, answer: &str) {
+        self.changed();
+        if let Some(Entry::Question(card)) = pipeline::waiting_card(&mut self.entries, call_id) {
+            card.answer = Some(answer.to_owned());
+        }
+        self.questions.retain(|open| open.id != call_id);
+    }
+
+    /// The user approved this version of the plan on its card.
+    pub fn approve_card(&mut self, version: u32) {
+        self.changed();
+        for entry in &mut self.entries {
+            if let Entry::Plan(card) = entry
+                && card.version() == version
+            {
+                card.is_approved = true;
+            }
+        }
+        if let Some(plan) = self.plan.as_mut().filter(|plan| plan.version == version) {
+            plan.approved = Some(version);
+        }
+    }
+
+    /// The plan and the open questions, as the backend has them now.
+    pub fn set_pipeline(&mut self, plan: Option<Plan>, questions: Option<Vec<OpenQuestion>>) {
+        self.changed();
+        if plan.is_some() {
+            self.plan = plan;
+        }
+        if let Some(questions) = questions {
+            self.questions = questions;
+        }
+    }
+
+    /// The newest version among the plan cards.
+    pub fn newest_plan(&self) -> u32 {
+        pipeline::newest_plan(&self.entries)
     }
 }
 
@@ -552,7 +626,7 @@ impl Command {
     fn of(call: &ToolCall) -> Self {
         Self {
             call_id: call.id.clone(),
-            text: call.label(),
+            text: pipeline::lookup_text(call).unwrap_or_else(|| call.label()),
             is_lookup: call.tool != "bash",
             ..Self::default()
         }
@@ -672,9 +746,14 @@ fn entries_of(messages: &[Message], attachments: &Path) -> Vec<Entry> {
                 if !reply.text.trim().is_empty() {
                     entries.push(Entry::Reply(reply.text.clone()));
                 }
-                entries.extend(reply.tool_calls.iter().map(|call| Entry::Command(Command::of(call))));
+                let entry =
+                    |call| pipeline::card_of(call).unwrap_or_else(|| Entry::Command(Command::of(call)));
+                entries.extend(reply.tool_calls.iter().map(entry));
             }
             Message::Output { call_id, text } => {
+                if pipeline::finish_card(&mut entries, call_id, text) {
+                    continue;
+                }
                 if let Some(command) = unfinished_command(&mut entries, call_id) {
                     command.finish(text);
                 }
@@ -682,6 +761,8 @@ fn entries_of(messages: &[Message], attachments: &Path) -> Vec<Entry> {
         }
     }
     stop_unfinished(&mut entries);
+    pipeline::number_plans(&mut entries);
+    pipeline::close_passed(&mut entries);
     entries
 }
 

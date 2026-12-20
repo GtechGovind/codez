@@ -28,8 +28,16 @@ use crate::{
     keys::Keys,
     llm::{AiClient, check_model, key_variable, provider_of, reads_pdf},
     project::Projects,
+    questions::{Questions, Reply},
     session::{Session, SessionStore, to_markdown},
-    tools::{Tools, background::Background, output::read_full, team::Team},
+    tools::{
+        Pipeline, Tools,
+        ask::FALLBACK_AFTER,
+        background::Background,
+        output::read_full,
+        plan::{self, PLAN_FILE},
+        team::Team,
+    },
 };
 
 /// Cheap to clone: the clones share everything.
@@ -42,6 +50,8 @@ pub struct Backend {
     running: RunningTasks,
     /// The background processes of each session. Dropping them, when the app quits, stops them.
     background: Arc<Mutex<HashMap<String, Arc<Background>>>>,
+    /// The questions that wait, of all sessions.
+    questions: Questions,
 }
 
 impl Backend {
@@ -54,6 +64,7 @@ impl Backend {
             keys,
             running: RunningTasks::default(),
             background: Arc::default(),
+            questions: Questions::default(),
         }
     }
 
@@ -216,6 +227,16 @@ impl Backend {
         let mut tools = Tools::new(&session.info.folder, &settings, project, self.background_of(session_id))?;
 
         let (sender, receiver) = unbounded_channel();
+        // A subchat follows its parent's plan.
+        let plan_owner = session.info.parent.as_deref().unwrap_or(session_id);
+        tools = tools.with_pipeline(Pipeline {
+            session_id: session_id.into(),
+            plan_file: self.plan_file(plan_owner)?,
+            is_subchat: session.info.parent.is_some(),
+            questions: self.questions.clone(),
+            events: sender.clone(),
+            fallback_after: FALLBACK_AFTER,
+        });
         // Only the parent manages subchats.
         if session.info.parent.is_none() {
             let stop = task.stop.child_token();
@@ -271,29 +292,48 @@ impl Backend {
 
     /// The plan of the session, if its agent made one.
     pub fn plan(&self, session_id: &str) -> Result<Option<Plan>> {
-        let _ = session_id;
-        Ok(None)
+        plan::read(&self.plan_file(session_id)?)
     }
 
     /// The user approves `version` of the session's plan: files may change now. True if a task waited for this
     /// answer and goes on; false if none waits, and the app then sends "Approved plan vN." as a message.
+    /// Refused if the plan has a newer version: the user has not seen it.
     pub fn approve_plan(&self, session_id: &str, version: u32) -> Result<bool> {
-        let _ = (session_id, version);
-        Ok(false)
+        plan::approve(&self.plan_file(session_id)?, version)?;
+        // The waiting `plan submit` tells the app that the plan changed.
+        Ok(self.questions.approve_plan(session_id))
     }
 
     /// Answers the question `question_id` (the id of its `ask` call) of the session or one of its subchats. True
     /// if an agent waited for it and goes on; false if none waits, and the app then sends the answer as a
-    /// message.
+    /// message. An answer to a plan that waits is a change request.
     pub fn answer_question(&self, session_id: &str, question_id: &str, answer: &str) -> Result<bool> {
-        let _ = (session_id, question_id, answer);
-        Ok(false)
+        let answer = answer.trim();
+        ensure!(!answer.is_empty(), "write an answer first");
+        let sessions = self.with_subchats(session_id);
+        Ok(self.questions.answer(&sessions, question_id, Reply::Text(answer.into())))
     }
 
-    /// The questions that wait, of the session and of its subchats, oldest first.
+    /// The questions that wait, of the session and of its subchats, oldest first. Not the plans that wait for
+    /// approval: [`Backend::plan`] shows those.
     pub fn open_questions(&self, session_id: &str) -> Vec<OpenQuestion> {
-        let _ = session_id;
-        Vec::new()
+        self.questions.of(&self.with_subchats(session_id))
+    }
+
+    /// The questions of all sessions.
+    pub(crate) fn questions(&self) -> &Questions {
+        &self.questions
+    }
+
+    /// The session's id and those of its subchats.
+    fn with_subchats(&self, session_id: &str) -> Vec<String> {
+        let subchats = self.subchats_of(session_id).unwrap_or_default();
+        subchats.into_iter().map(|info| info.id).chain([session_id.to_owned()]).collect()
+    }
+
+    /// Where the plan of a session is kept.
+    fn plan_file(&self, session_id: &str) -> Result<PathBuf> {
+        Ok(self.sessions.attachments_folder(session_id)?.with_file_name(PLAN_FILE))
     }
 
     /// Adds a message to the running task of the session. The AI reads it at its next step, and
@@ -587,5 +627,119 @@ impl Drop for RunningTask {
         if !self.is_closed {
             self.tasks.lock().remove(&self.session_id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::{Value, json};
+    use tokio::sync::mpsc::UnboundedReceiver;
+
+    use super::*;
+    use crate::{domain::ToolCall, tools::bash::Control};
+
+    /// The tools of a session's task, as [`Backend::start`] makes them, with `plan_first` on.
+    fn tools_of(backend: &Backend, info: &SessionInfo) -> (Arc<Tools>, UnboundedReceiver<Event>) {
+        let project = backend.projects.get(&info.folder);
+        let tools = Tools::new(&info.folder, &Settings::default(), project, Arc::default()).unwrap();
+        let (events, receiver) = unbounded_channel();
+        let owner = info.parent.as_deref().unwrap_or(&info.id);
+        let tools = tools.with_pipeline(Pipeline {
+            session_id: info.id.clone(),
+            plan_file: backend.plan_file(owner).unwrap(),
+            is_subchat: info.parent.is_some(),
+            questions: backend.questions.clone(),
+            events,
+            fallback_after: FALLBACK_AFTER,
+        });
+        (Arc::new(tools), receiver)
+    }
+
+    async fn run(tools: &Tools, id: &str, tool: &str, input: Value) -> String {
+        let call = ToolCall { id: id.into(), tool: tool.into(), input, signatures: Vec::new() };
+        let output = tempfile::NamedTempFile::new().unwrap();
+        let stop = CancellationToken::new();
+        let control = Control { on_output: &|_| {}, stop: &stop };
+        tools.run(&call, output.path(), &control).await
+    }
+
+    fn bash(command: &str) -> Value {
+        json!({ "command": command })
+    }
+
+    const REFUSED: &str = "[codez] This command may change files";
+
+    #[tokio::test]
+    async fn files_change_only_after_the_plan_is_approved() {
+        let home = tempfile::tempdir().unwrap();
+        let project = tempfile::tempdir().unwrap();
+        let backend = Backend::new(home.path(), Keys::new("codez-test-plan-first"));
+        let lead = backend.create_session(project.path()).unwrap();
+        let subchat = backend.create_subchat(&lead.id, project.path(), "SDE", "m").unwrap();
+        let (tools, mut events) = tools_of(&backend, &lead);
+        let (sub_tools, _sub_events) = tools_of(&backend, &subchat);
+        let names: Vec<&str> = tools.specs().iter().map(|spec| spec.name).collect();
+        assert!(names.contains(&"plan") && names.contains(&"ask"), "{names:?}");
+        let names: Vec<&str> = sub_tools.specs().iter().map(|spec| spec.name).collect();
+        assert!(!names.contains(&"plan") && names.contains(&"ask"), "{names:?}");
+
+        // Before a plan: writes are refused, reading and building run.
+        let refused = run(&tools, "1", "bash", bash("echo hi > a.txt")).await;
+        assert!(refused.starts_with(REFUSED) && refused.contains("Submit a plan"), "{refused}");
+        assert!(!project.path().join("a.txt").exists());
+        let refused = run(&sub_tools, "2", "bash", bash("echo hi > a.txt")).await;
+        assert!(refused.starts_with(REFUSED) && refused.contains("your lead"), "{refused}");
+        assert!(!run(&tools, "3", "bash", bash("ls")).await.contains(REFUSED));
+        assert!(!run(&tools, "4", "bash", bash("cargo check --offline")).await.contains(REFUSED));
+        assert!(run(&tools, "5", "bash", bash("cargo check && touch b")).await.starts_with(REFUSED));
+        assert!(!backend.approve_plan(&lead.id, 1).is_ok_and(|waited| waited), "there is no plan");
+
+        // Submit, then approve.
+        let submit = json!({"action": "submit", "size": "normal", "sees": ["a.txt says hi"], "tasks": [
+            {"id": "T1", "title": "write a.txt", "files": ["a.txt"], "check": "you_check"}]});
+        let submitting = {
+            let tools = tools.clone();
+            tokio::spawn(async move { run(&tools, "submit-1", "plan", submit).await })
+        };
+        let Some(Event::PlanUpdated { plan }) = events.recv().await else { panic!("no plan event") };
+        assert_eq!((plan.version, plan.approved), (1, None));
+        assert_eq!(backend.plan(&lead.id).unwrap().unwrap().version, 1);
+        assert!(run(&tools, "6", "bash", bash("echo hi > a.txt")).await.starts_with(REFUSED));
+        assert!(backend.open_questions(&lead.id).is_empty(), "a plan is not a question card");
+        assert!(backend.approve_plan(&lead.id, 2).is_err(), "the user has not seen version 2");
+        assert!(backend.approve_plan(&lead.id, 1).unwrap());
+        let text = submitting.await.unwrap();
+        assert!(text.starts_with("Approved. Start now: plan v1 may change files. Ready: T1."), "{text}");
+        assert!(matches!(events.recv().await, Some(Event::PlanUpdated { plan }) if plan.allows_changes()));
+        assert!(!backend.approve_plan(&lead.id, 1).unwrap(), "no task waits now");
+
+        // Now both the lead and its subchat may write.
+        assert!(run(&tools, "7", "bash", bash("echo hi > a.txt")).await.ends_with("s]"));
+        assert!(!run(&sub_tools, "8", "bash", bash("echo hi > b.txt")).await.contains(REFUSED));
+        assert!(project.path().join("a.txt").exists() && project.path().join("b.txt").exists());
+    }
+
+    #[tokio::test]
+    async fn a_question_of_a_subchat_is_answered_through_its_lead() {
+        let home = tempfile::tempdir().unwrap();
+        let backend = Backend::new(home.path(), Keys::new("codez-test-questions"));
+        let lead = backend.create_session(home.path()).unwrap();
+        let other = backend.create_session(home.path()).unwrap();
+        let subchat = backend.create_subchat(&lead.id, home.path(), "SDE", "m").unwrap();
+        let (sub_tools, _events) = tools_of(&backend, &subchat);
+        let asking = {
+            let tools = sub_tools.clone();
+            let input = json!({"question": "Which file?", "options": [{"label": "a.rs"}], "suggested": 0});
+            tokio::spawn(async move { run(&tools, "q1", "ask", input).await })
+        };
+        while backend.open_questions(&lead.id).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let open = backend.open_questions(&lead.id);
+        assert_eq!((open[0].id.as_str(), open[0].session_id.as_str()), ("q1", subchat.id.as_str()));
+        assert!(!backend.answer_question(&other.id, "q1", "b.rs").unwrap(), "not a question of that session");
+        assert!(backend.answer_question(&lead.id, "q1", "a.rs").unwrap());
+        assert!(asking.await.unwrap().starts_with("Answer: a.rs\n[exit 0"));
+        assert!(!backend.answer_question(&lead.id, "q1", "a.rs").unwrap(), "answered already");
     }
 }

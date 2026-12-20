@@ -43,6 +43,8 @@ pub enum Tab {
     #[default]
     Terminal,
     Files,
+    /// The plan and its tasks. Shown only while the session has a plan.
+    Progress,
 }
 
 /// The commands of a session, grouped by turn. Each turn, command and extra is a block of rows, because the

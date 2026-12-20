@@ -90,8 +90,17 @@ pub fn deed(command: &Command) -> Option<PlainWords> {
     }
 }
 
+/// What a `plan` or `ask` call without a card did, in plain words: `Moved T3 to review`.
+pub fn pipeline_label(command: &Command) -> Option<&str> {
+    let text = command.text.as_str();
+    command.is_lookup.then(|| text.strip_prefix("plan: ").or_else(|| text.strip_prefix("ask: ")))?
+}
+
 /// The line about one command.
 pub fn line(command: &Command) -> Line {
+    if let Some(label) = pipeline_label(command) {
+        return Line { icon: IconName::Lines, title: label.into(), hint: String::new(), lines: None };
+    }
     let words = deed(command);
     let deed = words.as_ref().map_or(Deed::Other, Deed::of);
     if let Some(words) = words.filter(|_| deed.is_file()) {
@@ -176,6 +185,11 @@ pub fn step_title(command: &Command) -> String {
 
 /// What a command is for, in a few words: `tests`, `searched the code`, `cargo build`.
 pub fn purpose(command: &Command) -> String {
+    if let Some(label) = pipeline_label(command) {
+        // `Moved T3 to review` is said within a line: `moved T3 to review`.
+        let mut letters = label.chars();
+        return letters.next().map(|first| first.to_lowercase().chain(letters).collect()).unwrap_or_default();
+    }
     if command.is_lookup {
         let is_running = command.result.is_none();
         let purpose = match command.text.split(':').next().unwrap_or_default() {

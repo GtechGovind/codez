@@ -58,6 +58,34 @@ pub fn only_reads(command: &str) -> bool {
         })
 }
 
+/// Build and test commands that may run before the plan is approved: they change only build output.
+const BUILDS: &[&[&str]] = &[
+    &["cargo", "build"],
+    &["cargo", "check"],
+    &["cargo", "test"],
+    &["cargo", "clippy"],
+    &["npm", "test"],
+    &["npm", "run", "test"],
+    &["pnpm", "test"],
+    &["yarn", "test"],
+    &["pytest"],
+    &["go", "test"],
+    &["go", "build"],
+    &["make", "test"],
+];
+
+/// Whether a command only builds or tests: one of [`BUILDS`] with its options, and no shell operator,
+/// redirect, or option that fixes files.
+pub fn is_build_or_test(command: &str) -> bool {
+    let command = command.trim();
+    if command.contains(['\n', ';', '|', '&', '>', '<', '`', '$', '(', ')']) {
+        return false;
+    }
+    let words: Vec<&str> = command.split_whitespace().collect();
+    BUILDS.iter().any(|start| words.starts_with(start))
+        && !words.iter().any(|word| word.starts_with("--fix") || *word == "--allow-dirty")
+}
+
 /// Options with which a reading program writes or runs something.
 fn writes(program: &str, options: &[&str]) -> bool {
     let has = |signs: &[&str]| options.iter().any(|option| signs.iter().any(|sign| option.starts_with(sign)));
@@ -332,5 +360,26 @@ mod tests {
         assert!(!is_read_only(&call("remember", json!({ "folder": "a", "summary": "b" }))));
         assert!(!is_read_only(&call("bash", json!({ "invalid": "cut off" }))));
         assert!(!is_read_only(&call("unknown", json!({}))));
+        assert!(!is_read_only(&call("ask", json!({ "question": "x" }))));
+        assert!(!is_read_only(&call("plan", json!({ "action": "show" }))));
+    }
+
+    #[test]
+    fn builds_and_tests_without_operators() {
+        for command in
+            ["cargo test -p a", "cargo clippy --all-targets", "npm run test", "pytest -x", "go build ./..."]
+        {
+            assert!(is_build_or_test(command), "{command}");
+        }
+        for command in [
+            "cargo test > out",
+            "cargo build && rm x",
+            "cargo clippy --fix",
+            "npm install",
+            "make",
+            "cargo run",
+        ] {
+            assert!(!is_build_or_test(command), "{command}");
+        }
     }
 }

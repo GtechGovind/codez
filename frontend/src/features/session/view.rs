@@ -24,6 +24,8 @@ use super::{
     find::{Find, FindBar},
     message::{self, reply, user_bubble},
     pictures,
+    plan_card::plan_row,
+    question_card::{QuestionUi, question_row},
     state::{Ending, Entry, Row},
     thinking::thinking_row,
     tiles::sent_row,
@@ -83,6 +85,8 @@ pub struct SessionPage {
     open_groups: HashSet<(String, usize)>,
     /// The first entry of the row under the mouse. Its turn shows its numbers.
     hovered_entry: Option<usize>,
+    /// What the user picked and typed on the question cards that wait, by session and call.
+    pub(super) questions: HashMap<(String, String), QuestionUi>,
 }
 
 impl SessionPage {
@@ -117,6 +121,7 @@ impl SessionPage {
             find_bar: None,
             open_groups: HashSet::new(),
             hovered_entry: None,
+            questions: HashMap::new(),
         }
     }
 
@@ -185,6 +190,7 @@ impl SessionPage {
             |id: &String| current == Some(id) || app.sessions.iter().any(|session| &session.id == id);
         self.chats.retain(|id, _| is_kept(id));
         self.open_groups.retain(|(id, _)| is_kept(id));
+        self.questions.retain(|(id, _), _| is_kept(id));
     }
 
     /// A text was parsed, so its height and the matches in it may be others.
@@ -250,6 +256,11 @@ impl SessionPage {
             self.hovered_entry = hovered;
             cx.notify();
         }
+    }
+
+    /// Whether the message box is empty, so that a question that comes may take the keyboard.
+    pub(super) fn composer_is_empty(&self, cx: &App) -> bool {
+        self.composer.read(cx).text(cx).trim().is_empty()
     }
 
     /// When this entry came, if the user just saw it come.
@@ -437,6 +448,9 @@ impl SessionPage {
             .and_then(|entry| session?.entries.get(entry))
             .is_some_and(|entry| matches!(entry, Entry::User(_)));
         self.make_text(index, cx);
+        if let Some(entry) = first_entry {
+            self.prepare_question(entry, window, cx);
+        }
         let content = self.row_content(index, window, cx);
         let column = div().w_full().max_w(px(CHAT_WIDTH)).children(content);
         // It notes its height, for the time when it only stands in.
@@ -486,6 +500,14 @@ impl SessionPage {
         let content = match entry {
             Some(Entry::Reply(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32,
             Some(Entry::User(text)) => GUESSED_LINE_HEIGHT * lines(text) as f32 + 20.0 + BELOW_BUBBLE,
+            Some(Entry::Question(card)) if card.is_waiting() => {
+                180.0 + 46.0 * card.question.options.len() as f32
+            }
+            Some(Entry::Question(_)) => 64.0,
+            Some(Entry::Plan(card)) if card.is_waiting() => {
+                260.0 + 22.0 * card.plan.sees.len() as f32 + 44.0 * card.plan.tasks.len() as f32
+            }
+            Some(Entry::Plan(_)) => 70.0,
             _ => GUESSED_LINE_HEIGHT,
         };
         px(content + ROW_GAP)
@@ -538,6 +560,8 @@ impl SessionPage {
                 reply(&chat.text(index)?, folder, is_finished, cx).into_any_element()
             }
             Entry::Command(_) => command_row(self, entry, window, cx)?.into_any_element(),
+            Entry::Question(_) => question_row(self, entry, cx)?,
+            Entry::Plan(_) => plan_row(self, entry, cx)?,
             Entry::Ending(ending) => {
                 let ending = ending.clone();
                 ending_row(self, entry, &ending, window, cx).into_any_element()
