@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "codez-app"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "codez-backend",
@@ -1316,7 +1316,7 @@ dependencies = [
 
 [[package]]
 name = "codez-backend"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "calamine",
