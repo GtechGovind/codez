@@ -1,0 +1,43 @@
+# Releases a new version when it reaches main: if the version in frontend/Cargo.toml has no tag yet and
+# CHANGELOG.md has its section, this tags the commit and starts the macOS, Windows and Linux builds of the tag,
+# which put their installers on the release. Make the version change with scripts/release.sh.
+name: Tag
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write # to push the tag
+  actions: write # to start the builds of the tag
+
+jobs:
+  tag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Tag a new version and build it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' frontend/Cargo.toml | head -1)
+          tag="v$version"
+          if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+            echo "$tag exists: nothing to release."
+            exit 0
+          fi
+          if ! grep -q "^## \[$version\]" CHANGELOG.md; then
+            echo "CHANGELOG.md has no section for $version: not released."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "Codez $version"
+          git push origin "$tag"
+          # A tag pushed with this token starts no workflow by itself, so the builds are started here.
+          for workflow in macos.yml windows.yml linux.yml; do
+            gh workflow run "$workflow" --ref "$tag"
+          done
+          echo "Released $tag."

@@ -62,12 +62,14 @@ Write a short sentence that says what the change does for the user, for example
 
 ## Releasing
 
-1. Move the notes under `[Unreleased]` in `CHANGELOG.md` to a new section `## [x.y.z] - date`, and add its compare
-   link at the bottom. Raise the version in `backend/Cargo.toml`, `frontend/Cargo.toml` and `CITATION.cff`.
-2. Check the notes with `scripts/release-notes.sh vx.y.z`. They are always the same shape:
-   [`.github/release-template.md`](.github/release-template.md) with the changelog section in it.
-3. Merge, then push the tag: `git tag -a vx.y.z -m "Codez x.y.z" && git push origin vx.y.z`. The macOS, Windows and
-   Linux builds put their installers and `SHA256SUMS.txt` on the release.
+1. Run `scripts/release.sh x.y.z`. It raises the version in `backend/Cargo.toml`, `frontend/Cargo.toml`,
+   `Cargo.lock`, `CITATION.cff` and the site, moves the notes under `[Unreleased]` in `CHANGELOG.md` to
+   `## [x.y.z] - date` with its compare link, checks the notes with `scripts/release-notes.sh`, and opens a pull
+   request. The notes are always the same shape: [`.github/release-template.md`](.github/release-template.md)
+   with the changelog section in it.
+2. Merge it when the checks pass. The Tag workflow ([`.github/workflows/tag.yml`](.github/workflows/tag.yml)) then
+   tags `vx.y.z` and starts the macOS, Windows and Linux builds, which put their installers and `SHA256SUMS.txt`
+   on the release. Nothing else is done by hand.
 
 ## Code of conduct
 

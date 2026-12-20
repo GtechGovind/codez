@@ -148,7 +148,8 @@ async fn keys_live_in_the_credential_store() {
     let id = setup.new_session();
     last_event(setup.backend.send(&id, "Hi").unwrap()).await;
     for file in files_in(setup.home.path()) {
-        let text = fs::read(&file).unwrap();
+        // A file saved meanwhile is written next to its place and moved there, so it can be gone already.
+        let Ok(text) = fs::read(&file) else { continue };
         assert!(!String::from_utf8_lossy(&text).contains("very-secret-key"), "key found in {file:?}");
     }
 
