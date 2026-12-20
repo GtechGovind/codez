@@ -19,6 +19,12 @@ Any model that is good at code and at using tools. Try a few: you can switch in 
 No, commands run right away, so the agent can work without waiting for you. You see every command as it runs, and
 <kbd>Esc</kbd> stops it. Work in a folder under version control, so every change is easy to review and undo.
 
+### When does Codez ask me something?
+
+Only for what is yours to decide: the plan of a large task, a feature you did not ask for, or a point where a wrong
+guess would cost much. The question comes as a card with choices, the recommended one first, and the sidebar marks
+the chat with "Question" until you answer. Click a choice or write your own answer.
+
 ### Can Codez use my tools, like `npm`, `cargo` or `docker`?
 
 Yes. Commands run in `bash` with your permissions, and Codez takes the `PATH` of your login shell, so it finds the

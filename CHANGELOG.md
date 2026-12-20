@@ -21,6 +21,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ### Changed
 
+- The README is shorter and to the point, and the website and the README have a 90-second video on setting Codez up
+  for free.
 - The system prompt and the skills are rewritten: each says what it is for and why, and none contradicts another.
   Codez searches the project before it reads, and looks in the plan and the project before it asks. It always asks
   before a critical addition or feature change.

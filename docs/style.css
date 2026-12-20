@@ -73,6 +73,7 @@ h1 { font-size: clamp(36px, 6vw, 64px); line-height: 1.05; letter-spacing: -.025
 .copy:active { transform: scale(.97); }
 .hint { color: var(--muted); font-size: 14px; margin: 0; }
 .shot { display: block; margin: 48px auto 0; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgb(0 0 0 / .35); }
+video.shot { width: 100%; max-width: 1200px; height: auto; margin-top: 32px; background: #141414; }
 
 .block { background: var(--sheet); border: 1px solid var(--line); border-radius: 20px; padding: clamp(24px, 4vw, 48px); margin: 24px 0; }
 h2 { font-size: clamp(26px, 3.4vw, 36px); letter-spacing: -.02em; line-height: 1.15; margin: 0 0 8px; }
