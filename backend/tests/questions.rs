@@ -2,7 +2,7 @@
 
 mod support;
 
-use std::fs;
+use std::{fs, time::Duration};
 
 use codez_backend::{
     Backend,
@@ -81,6 +81,36 @@ async fn a_question_without_choices_goes_back_to_the_ai() {
     let id = setup.new_session();
     assert_eq!(setup.run(&id, "Go").await, Event::Done { text: "Never mind.".into() });
     assert!(setup.ai.requests()[1].to_string().contains("give 2 to 4 choices"));
+}
+
+#[tokio::test]
+async fn only_the_first_question_of_a_reply_is_asked() {
+    let choices = json!([{ "answer": "English" }, { "answer": "Hindi" }]);
+    let language =
+        ("ask", json!({ "question": "Which language?", "choices": choices, "why": "It is usual." }));
+    let parent = vec![anthropic_calls("", &[currency(), language]), anthropic("Done.", &[])];
+    let setup = Setup::new("two-asks", parent, vec![]).await;
+    let id = setup.new_session();
+    assert_eq!(setup.run(&id, "Go").await, Event::Done { text: "Which currency?".into() });
+    assert_eq!(setup.run(&id, "Rupee").await, Event::Done { text: "Done.".into() });
+    assert!(setup.ai.requests()[1].to_string().contains("one question at a time"));
+}
+
+#[tokio::test]
+async fn a_question_waits_until_the_subchats_have_ended() {
+    let start = json!({ "action": "start", "name": "Prices", "prompt": "Do step 1" });
+    let parent = vec![
+        anthropic_calls("", &[("agent", start), currency()]),
+        anthropic_calls("", &[("agent", json!({ "action": "wait" })), currency()]),
+    ];
+    let subchat = vec![anthropic("Step 1 is done.", &[]).after(Duration::from_millis(500))];
+    let setup = Setup::new("ask-early", parent, subchat).await;
+    let id = setup.new_session();
+    assert_eq!(setup.run(&id, "Go").await, Event::Done { text: "Which currency?".into() });
+    let subchats = setup.backend.subchats_of(&id).unwrap();
+    assert!(matches!(subchats[0].last_task, Some(TaskEnd::Done { .. })), "nothing stopped it");
+    let requests = setup.ai.requests();
+    assert!(requests.iter().any(|request| request.to_string().contains("subchats are still working")));
 }
 
 #[tokio::test]

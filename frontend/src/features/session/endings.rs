@@ -25,12 +25,10 @@ pub fn ending_row(
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
-    // Its ways out go once a retry runs.
-    let is_last = page
-        .app
-        .read(cx)
-        .session()
-        .is_some_and(|session| entry + 1 == session.entries.len() && !session.is_working());
+    // Its ways out go once a retry runs. With an open question, the answer is the way on.
+    let is_last = page.app.read(cx).session().is_some_and(|session| {
+        entry + 1 == session.entries.len() && !session.is_working() && session.open_question().is_none()
+    });
     match ending {
         Ending::Done { seconds, commands, cost_usd, .. } => {
             done_line(page, entry, words::done_summary(*seconds, *commands, *cost_usd), window, cx)
@@ -129,8 +127,10 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
 fn provider_name(app: &AppState, failure: Failure) -> Option<&'static str> {
     let provider = models::provider_of(app.model())?;
     let has_problem = match failure {
-        // Every provider can run out of credit or requests, so it is the one in use.
-        Failure::NoCredit | Failure::DayLimit => true,
+        // Every provider can run out of credit, so it is the one in use.
+        Failure::NoCredit => true,
+        // Only the words of OpenRouter are known for this.
+        Failure::DayLimit => provider.id == "open_router",
         Failure::KeyRejected => app.rejected.contains(provider.id),
         _ => !app.is_connected(provider),
     };

@@ -92,7 +92,9 @@ impl Tools {
             "search" => search::call(&self.project, &call.input).await,
             "remember" => remember::call(&self.project, &call.input).await,
             "process" => background::call(&self.background, &call.input, self.output_limit),
-            Question::TOOL if self.team.is_some() => ask::call(call),
+            Question::TOOL if let Some(team) = &self.team => {
+                team.check_all_ended().and_then(|()| ask::call(call))
+            }
             "agent" if let Some(team) = &self.team => team.call(&call.input).await,
             other => {
                 return format!("There is no tool named {other:?}. Use bash, search, remember or process.");

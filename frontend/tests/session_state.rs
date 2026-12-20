@@ -455,6 +455,27 @@ fn a_question_waits_for_the_answer() {
 }
 
 #[test]
+fn a_question_can_be_answered_after_a_later_command_and_a_stop() {
+    let now = Instant::now();
+    for (end, status) in
+        [(Event::Done { text: "Which currency?".into() }, Status::Asks), (Event::Stopped, Status::Idle)]
+    {
+        let mut session = started(now);
+        let asked = [
+            Event::ToolStarted { call: ask("a") },
+            Event::ToolFinished { call_id: "a".into(), output: Question::SHOWN.into() },
+            Event::ToolStarted { call: ToolCall { tool: "bash".into(), ..ask("b") } },
+            Event::ToolFinished { call_id: "b".into(), output: "[exit 0, 0.0s]".into() },
+            end,
+        ];
+        apply(&mut session, asked, now);
+        assert_eq!(session.open_question().unwrap().0, 1);
+        assert_eq!(session.status(), status);
+        assert!(session.follow_ups().is_empty());
+    }
+}
+
+#[test]
 fn a_question_that_was_not_shown_is_a_step() {
     let now = Instant::now();
     let mut session = started(now);

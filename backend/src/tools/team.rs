@@ -292,6 +292,13 @@ impl Team {
         Ok(())
     }
 
+    /// A question ends the task, and that would stop the subchats in the middle of their work.
+    pub fn check_all_ended(&self) -> Result<()> {
+        let is_one_working = self.state.lock().values().any(|subchat| subchat.end.is_none());
+        ensure!(!is_one_working, "subchats are still working, and a question stops them. Call wait first.");
+        Ok(())
+    }
+
     fn check_is_mine(&self, id: &str) -> Result<()> {
         if !self.backend.subchats_of(&self.parent)?.iter().any(|info| info.id == id) {
             bail!("{id} is not a subchat of this session. Call list.");

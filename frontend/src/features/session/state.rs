@@ -206,7 +206,7 @@ impl SessionState {
         let mut entries = entries_of(&details.messages, &attachments);
         let ending = last_ending(&details.info, &entries);
         let follow_ups = match ending {
-            Some(Ending::Done { .. }) if !matches!(entries.last(), Some(Entry::Question(_))) => {
+            Some(Ending::Done { .. }) if last_question(&entries).is_none() => {
                 // A last message of only pictures counts too.
                 let question =
                     entries.iter().rposition(|entry| matches!(entry, Entry::User(_) | Entry::Attached(_)));
@@ -382,7 +382,7 @@ impl SessionState {
             Event::Done { .. } => {
                 let ending = self.done(now);
                 let first = self.task.as_ref().map_or(0, |task| task.first_entry);
-                if !matches!(self.entries.last(), Some(Entry::Question(_))) {
+                if last_question(&self.entries).is_none() {
                     self.follow_ups = follow_ups(&self.entries[first..], is_in_git(&self.info.folder));
                 }
                 self.end(ending);
@@ -436,26 +436,17 @@ impl SessionState {
         if let Some(task) = &self.task {
             return Status::Working { since: task.started };
         }
-        if self.open_question().is_some() {
-            return Status::Asks;
-        }
         match self.entries.last() {
+            Some(Entry::Ending(Ending::Done { .. })) if self.open_question().is_some() => Status::Asks,
             Some(Entry::Ending(Ending::Done { .. })) => Status::Done,
             Some(Entry::Ending(Ending::Failed { .. })) => Status::Failed,
             _ => Status::Idle,
         }
     }
 
-    /// The question that waits for the user's answer, and its entry.
+    /// The question that waits for the user's answer, and its entry. Also after the user stopped the task.
     pub fn open_question(&self) -> Option<(usize, &Question)> {
-        match self.entries.as_slice() {
-            [before @ .., Entry::Question(question), Entry::Ending(Ending::Done { .. })]
-                if !self.is_working() =>
-            {
-                Some((before.len(), question))
-            }
-            _ => None,
-        }
+        last_question(&self.entries).filter(|_| !self.is_working())
     }
 
     pub fn commands(&self) -> impl DoubleEndedIterator<Item = &Command> {
@@ -725,6 +716,14 @@ fn unfinished_command<'a>(entries: &'a mut [Entry], call_id: &str) -> Option<&'a
         Entry::Command(command) if command.call_id == call_id && command.result.is_none() => Some(command),
         _ => None,
     })
+}
+
+/// The question that nobody has answered, and its entry. The AI can run commands in the same reply, after it.
+pub fn last_question(entries: &[Entry]) -> Option<(usize, &Question)> {
+    let is_after = |entry: &Entry| matches!(entry, Entry::Command(_) | Entry::Ending(_));
+    let place = entries.iter().rposition(|entry| !is_after(entry))?;
+    let Entry::Question(question) = &entries[place] else { return None };
+    Some((place, question))
 }
 
 /// Takes the output of a command. A question that the user sees now is no command any more.

@@ -86,8 +86,8 @@ impl Sidebar {
             return slot(self.name_field(rename, dot, is_subchat, cx), CHAT_HEIGHT, shown);
         }
         let title = title_of(&session.title);
-        // Only a chat at work shows a time: how long it has worked. One that asks says so. The age of the others said little, and
-        // the same on most rows.
+        // Only a chat at work shows a time: how long it has worked. One that asks says so. The age of the
+        // others said little, and the same on most rows.
         let time = match status {
             Status::Working { since } => {
                 Some(quiet_text(timer(since.elapsed()), cx).text_color(colors.working_text).flex_none())

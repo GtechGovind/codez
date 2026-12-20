@@ -36,12 +36,16 @@ pub const FAILED: &str = "[codez] This command did not finish, because Codez hit
 const CUT_OFF: &str = "[codez] Your reply was cut off by the length limit while you wrote this call, so it \
     did not run. Write it again shorter, for example a long file in several smaller steps.";
 
+/// The output of a second question in one reply: the user's next message can only answer one.
+const ONE_QUESTION: &str =
+    "The tool could not run: one question at a time. Ask this one after the answer.\n[exit 1, 0.0s]";
+
 /// Messages that the user sent while the task runs, with their ids. Each call takes them away.
 pub type Waiting<'a> = dyn Fn() -> Vec<(u64, Message)> + Send + Sync + 'a;
 
 /// Works on the user's last message until the AI replies without a tool call, or asks the user. Returns that
-/// final answer or question, or `None` if the task was stopped. Messages from `waiting` are added at each step, so the AI reads them
-/// before it goes on; one that came with the final answer makes the task go on.
+/// final answer or question, or `None` if the task was stopped. Messages from `waiting` are added at each
+/// step, so the AI reads them before it goes on; one that came with the final answer makes the task go on.
 ///
 /// The caller adds the user's message first, and saves the session after it, whatever the result is.
 pub async fn run_task(
@@ -157,7 +161,11 @@ async fn run_tools(
         on_event(Event::ToolStarted { call: call.clone() });
         let on_output = |text| on_event(Event::ToolOutput { call_id: call.id.clone(), text });
         let control = Control { on_output: &on_output, stop };
-        let output = tools.run(call, &files[index], &control).await;
+        let asks = |call: &ToolCall| call.tool == Question::TOOL && Question::of(call).is_ok();
+        let output = match asks(call) && calls[..index].iter().any(asks) {
+            true => ONE_QUESTION.to_owned(),
+            false => tools.run(call, &files[index], &control).await,
+        };
         on_event(Event::ToolFinished { call_id: call.id.clone(), output: output.clone() });
         (output, true)
     };
