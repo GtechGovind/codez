@@ -362,6 +362,10 @@ impl Composer {
         if self.is_working(cx) { self.app.update(cx, AppState::stop) } else { self.send(window, cx) }
     }
 
+    pub(super) fn focus(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.input.update(cx, |input, cx| input.focus(window, cx));
+    }
+
     /// Texts to send next. A click only fills the composer.
     fn follow_ups(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<Div> {
         let session = self.app.read(cx).session();
@@ -502,6 +506,7 @@ fn pictures_left_out() -> String {
 fn placeholder(app: &AppState) -> &'static str {
     match app.session() {
         Some(session) if session.is_working() => "Add to the task",
+        Some(session) if session.open_question().is_some() => "Pick an answer above, or write your own",
         _ if app.current.is_some() => "Ask a follow-up",
         _ => "What should Codez do in this folder?",
     }

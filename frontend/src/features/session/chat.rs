@@ -117,11 +117,11 @@ impl Progress {
     /// What the user has missed since then, in two words. `now` is the progress of `entries`.
     pub fn news(self, now: Self, entries: &[Entry]) -> Option<&'static str> {
         if now.endings > self.endings {
-            let last = entries.iter().rev().find_map(|entry| match entry {
-                Entry::Ending(ending) => Some(ending),
-                _ => None,
-            })?;
+            let place = entries.iter().rposition(|entry| matches!(entry, Entry::Ending(_)))?;
+            let Entry::Ending(last) = &entries[place] else { return None };
+            let asks = matches!(entries[..place].last(), Some(Entry::Question(_)));
             return Some(match last {
+                Ending::Done { .. } if asks => "Question for you",
                 Ending::Done { .. } => "Answer ready",
                 Ending::Stopped { .. } => "Stopped",
                 Ending::Failed { .. } => "Something went wrong",

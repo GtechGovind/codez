@@ -145,7 +145,7 @@ async fn only_the_parent_manages() {
         tools.iter().map(|tool| tool["name"].as_str().unwrap().to_owned()).collect()
     };
     let parent = &setup.requests(PARENT)[0];
-    assert_eq!(tools(parent), ["bash", "search", "remember", "process", "agent"]);
+    assert_eq!(tools(parent), ["bash", "search", "remember", "process", "agent", "ask"]);
     let agent = parent["tools"].as_array().unwrap().iter().find(|tool| tool["name"] == "agent").unwrap();
     assert!(agent.to_string().contains("Give every file to one subchat only"), "{agent}");
 

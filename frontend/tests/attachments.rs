@@ -18,7 +18,7 @@ use codez_app::{
 };
 use codez_backend::{
     Backend,
-    domain::{Event, Message},
+    domain::{AssistantMessage, Event, Message, Question, TaskEnd, ToolCall},
     keys::Keys,
     session::SessionStore,
 };
@@ -359,4 +359,34 @@ fn a_waiting_message_can_be_taken_back(cx: &mut TestAppContext) {
     });
     assert_eq!(taken.map(|draft| draft.text), Some("forget this".into()));
     assert!(screen.waiting_texts().is_empty());
+}
+
+// ---- Story 16 ----
+
+#[gpui_kit::test]
+fn a_choice_is_sent_with_a_click(cx: &mut TestAppContext) {
+    let home = tempdir().unwrap();
+    let mut session = SessionStore::new(home.path().join("sessions")).create(home.path()).unwrap();
+    let input = serde_json::json!({
+        "question": "Which currency?",
+        "choices": [{ "answer": "Rupee" }, { "answer": "Dollar" }],
+        "why": "The shop sells in India."
+    });
+    let call = ToolCall { id: "a".into(), tool: Question::TOOL.into(), input, signatures: Vec::new() };
+    session.transcript.push(Message::user("Add prices"));
+    session
+        .transcript
+        .push(Message::Assistant(AssistantMessage { tool_calls: vec![call], ..AssistantMessage::default() }));
+    session.transcript.push(Message::Output { call_id: "a".into(), text: Question::SHOWN.into() });
+    session.info.last_task =
+        Some(TaskEnd::Done { seconds: 1.0, commands: 0, tokens: 1, reported_cost_usd: None, asks: true });
+    session.save().unwrap();
+    let mut screen = open(&home, cx);
+    screen.show(&session.info.id);
+
+    let choice = screen.cx.debug_bounds("choice-1").expect("the choices are shown");
+    screen.cx.simulate_click(choice.center(), gpui_kit::Modifiers::default());
+    assert_eq!(screen.entries().last(), Some(&Entry::User("Dollar".into())));
+    screen.cx.run_until_parked();
+    assert!(screen.cx.debug_bounds("choice-1").is_none(), "an answered question has no choices");
 }

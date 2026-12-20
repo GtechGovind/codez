@@ -5,9 +5,11 @@ description: Use when the user asks to commit, push, make a branch or a pull req
 
 # Commits and pull requests
 
-1. Look first: `git status`, `git diff --stat`, `git log --oneline -5` (for the style of the messages), and the branch.
-2. Commit only what the task changed. Do not add files that hold secrets (`.env`, keys) or build output, and do not commit work of others that you did not make.
-3. Run the checks of the project first: format, lint, test. Say if one failed instead of committing around it.
-4. Message: one short line in the style of the log, then a blank line and a few lines on why, if it is not clear.
-5. Never `push --force`, rewrite history, change git config or skip hooks unless the user asked for exactly that.
-6. Push or open a pull request only when the user asked for it. With `gh pr create`, give a title and a short body: what changed, why, how it was checked.
+The aim: a history that others can read and trust, with nothing in it that the user did not expect.
+
+1. Look at the branch, `git status`, `git diff --stat`, and `git log --oneline -5` for the style of the messages.
+2. Run the project's checks (format, lint, test), so that the commit works. If one fails, tell the user.
+3. Commit what belongs to the task. Secrets (`.env`, keys), build output and changes that someone else made stay out.
+4. Write one short line, and a few lines on why when the change does not explain itself.
+5. A push or a pull request is visible to others, so it needs the user's request. Its text says what changed, why, and how it was checked.
+6. A force-push, rewritten history, changed git config or skipped hooks can destroy work or hide problems. They need the user's request for exactly that.

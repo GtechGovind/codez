@@ -94,6 +94,11 @@ pub fn done_summary(seconds: f64, command_count: usize, cost_usd: Option<f64>) -
     parts.join(" · ")
 }
 
+/// `No answer from the model yet · 0:45 · Asking again at 2:00`.
+pub fn silent_line(seconds: f64, limit_s: u64) -> String {
+    format!("No answer from the model yet · {} · Asking again at {}", clock(seconds), clock(limit_s as f64))
+}
+
 /// Not "you stopped it": a task can also be stopped from outside, for example when the app quits.
 pub fn stopped_line(seconds: f64, ended_a_command: bool) -> String {
     let command = if ended_a_command { " The running command was ended." } else { "" };
@@ -107,6 +112,7 @@ pub fn failure_title(failure: Failure, provider: Option<&str>) -> String {
         Failure::NoKey => format!("{provider} has no API key"),
         Failure::KeyRejected => format!("{provider} rejected the API key"),
         Failure::NoCredit => format!("{provider} has too little credit"),
+        Failure::DayLimit => format!("{provider} allows no more free requests today"),
         Failure::Busy => "This model is busy right now".into(),
         Failure::NoSuchModel => "This model does not exist".into(),
         Failure::Unreachable => format!("{provider} does not answer"),

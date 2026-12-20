@@ -80,6 +80,7 @@ async fn show(backend: &Backend, session_id: &str, mut events: UnboundedReceiver
             None => return Ok(()),
             Some(Event::Text { text }) => print!("{text}"),
             Some(Event::Retrying { reason, wait_s }) => println!("\n[trying again in {wait_s}s: {reason}]"),
+            Some(Event::Silent { .. } | Event::Answering) => {}
             Some(Event::WritingCommand { .. } | Event::ToolOutput { .. } | Event::MessagesRead { .. }) => {}
             Some(Event::ToolStarted { call }) => {
                 println!("\n$ {}", call.input["command"].as_str().unwrap_or("?"));

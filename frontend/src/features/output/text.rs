@@ -10,12 +10,20 @@ use gpui_kit::{
     SharedString, base::SelectableText, component::scroll::ScrollableElement, div, list, prelude::*, px,
 };
 
-use crate::theme::{TextStyles, code::Highlights, tokens::scaled};
+use crate::theme::{
+    TextStyles,
+    code::Highlights,
+    tokens::{scaled, text_size},
+};
 
 /// More than a screen, so that one can select a screen of text at once.
 const CHUNK_LINES: usize = 100;
-/// Of a line of text, before the text size setting.
+/// Of a line of a file, before the text size setting.
 const LINE_HEIGHT: f32 = 20.0;
+/// The size of the letters and the height of a line.
+pub const FILE_TEXT: (f32, f32) = (text_size::CODE, LINE_HEIGHT);
+/// As small as the command above it.
+pub const OUTPUT_TEXT: (f32, f32) = (11.5, 17.0);
 /// How far beyond the edge of the screen the rows are ready.
 pub const OVERDRAW: f32 = 600.0;
 
@@ -55,12 +63,14 @@ pub fn chunk_text(
     text: SharedString,
     marks: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
     wraps: bool,
+    (size, line_height): (f32, f32),
 ) -> impl IntoElement {
     div()
         .id(id)
         .w_full()
         .text_code()
-        .line_height(scaled(LINE_HEIGHT))
+        .text_size(scaled(size))
+        .line_height(scaled(line_height))
         .cursor_text()
         .when(!wraps, |lines| lines.whitespace_nowrap().overflow_x_scroll().restrict_scroll_to_axis())
         .child(SelectableText::new("text", text).highlights(marks))
@@ -111,7 +121,7 @@ impl LongText {
         let (chunks, wraps) = (self.chunks.clone(), self.wraps);
         let row = move |place: usize, _: &mut gpui_kit::Window, _: &mut App| -> AnyElement {
             let Chunk { text, marks } = chunks[place].clone();
-            chunk_text(("chunk", place), text, marks, wraps).into_any_element()
+            chunk_text(("chunk", place), text, marks, wraps, FILE_TEXT).into_any_element()
         };
         div().size_full().child(list(self.list.clone(), row).size_full()).vertical_scrollbar(&self.list)
     }

@@ -1,7 +1,7 @@
 //! What the chat says about a command: that it ran and what it was for, not the command itself.
 
 use super::{
-    follow_ups::{commits, contains_word, only_looks, runs_tests},
+    follow_ups::{commits, contains_word, has_step, runs_tests},
     plain_words::{
         ADDED, CREATED, DELETED, EDITED, LISTED, PlainWords, READ, SEARCHED, WROTE, plain_words, useful_line,
         written_in,
@@ -203,7 +203,7 @@ pub fn purpose(command: &Command) -> String {
     if commits(&command.text) {
         return "commit".into();
     }
-    if !only_looks(&command.text) && SERVERS.iter().any(|server| contains_word(&command.text, server)) {
+    if has_step(&command.text, |step| SERVERS.iter().any(|server| contains_word(step, server))) {
         return "dev server".into();
     }
     if let Some(words) = deed(command) {
@@ -292,6 +292,11 @@ mod tests {
         assert!(!runs_tests("grep -rn pytest setup.cfg"));
         assert!(!runs_tests("cat docs/how-to-run-cargo test.md"));
         assert!(runs_tests("cd backend && cargo test"));
+        assert!(runs_tests("cat a.py; python3 -u tests/test_cart.py"));
+        assert!(!runs_tests("cat README.md src/cart.py tests/test_cart.py 2>/dev/null; ls -R"));
+        assert!(!runs_tests("cat tests/test_cart.py || true"));
+        assert!(!runs_tests("git add tests/test_cart.py"));
+        assert!(!runs_tests("cat pytest.ini 2>/dev/null; ls"));
         assert!(!commits("grep -n 'git commit' CONTRIBUTING.md"));
         assert_ne!(purpose(&finished("echo invite", "invite\n[exit 0, 0.0s]")), "dev server");
     }

@@ -2,6 +2,7 @@
 //!
 //! To add a tool: write its file, then add it to [`Tools::specs`] and [`Tools::run`].
 
+pub mod ask;
 pub mod background;
 pub mod bash;
 pub mod output;
@@ -16,7 +17,7 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::{
-    domain::{Settings, ToolCall},
+    domain::{Question, Settings, ToolCall},
     project::Project,
 };
 use background::Background;
@@ -68,7 +69,10 @@ impl Tools {
 
     pub fn specs(&self) -> Vec<ToolSpec> {
         let mut specs = vec![bash::spec(), search::spec(), remember::spec(), background::spec()];
-        specs.extend(self.team.is_some().then(team::spec));
+        // Only the agent that the user talks to asks them.
+        if self.team.is_some() {
+            specs.extend([team::spec(), ask::spec()]);
+        }
         specs
     }
 
@@ -88,6 +92,7 @@ impl Tools {
             "search" => search::call(&self.project, &call.input).await,
             "remember" => remember::call(&self.project, &call.input).await,
             "process" => background::call(&self.background, &call.input, self.output_limit),
+            Question::TOOL if self.team.is_some() => ask::call(call),
             "agent" if let Some(team) = &self.team => team.call(&call.input).await,
             other => {
                 return format!("There is no tool named {other:?}. Use bash, search, remember or process.");

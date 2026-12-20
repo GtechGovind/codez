@@ -19,6 +19,7 @@ pub const BUILT_IN: &[(&str, &str)] = &[
     ("codez-app", include_str!("../prompts/catalog/codez-app/skill.md")),
     ("design-sample", include_str!("../prompts/catalog/design-sample/skill.md")),
     ("git-commit", include_str!("../prompts/catalog/git-commit/skill.md")),
+    ("planning", include_str!("../prompts/catalog/planning/skill.md")),
     ("project-search", include_str!("../prompts/catalog/project-search/skill.md")),
     ("transcript-editing", include_str!("../prompts/catalog/transcript-editing/skill.md")),
 ];

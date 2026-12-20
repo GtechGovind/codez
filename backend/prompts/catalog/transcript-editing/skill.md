@@ -5,13 +5,12 @@ description: Use when the context is getting full, or the user asks to shorten, 
 
 # Editing your transcript
 
-Your conversation is the JSON file named in the prompt. The next request sends your version of it.
+The aim: a shorter conversation that still holds everything the work needs. It is the JSON file named at the end of your prompt, and the next request sends your version of it.
 
-1. Read it with a small script (python3 or jq), not with cat: it can be large.
-2. Keep its JSON structure: `revision` and `messages`. Do not change `revision`.
-3. Keep every tool call together with its output: an assistant message with `tool_calls` must be followed by one output for each call id. A call without its output makes the provider refuse every request.
-4. Good to remove or shorten: long command outputs that are done with, old file contents, reports that are already summed up. Replace a long text with a short summary of what mattered, rather than dropping the message.
-5. Keep: the user's messages, decisions, what is still open, and the last few turns as they are.
-6. Write the file in one step (write a new file, then move it over the old one).
+1. Read it with a small script (python3 or jq), because it can be larger than your context.
+2. Shorten what is finished: long outputs, old file contents, reports. Put a short summary of what mattered in their place, so that the thread stays clear.
+3. Leave the user's messages, the decisions, what is still open and the last few turns as they are.
+4. Keep the format, or the provider refuses the file: the structure of `messages`, the value of `revision`, and one output after each id in `tool_calls`.
+5. Write a new file and move it over the old one, so that a half-written file is never read.
 
-If the provider refuses the edited transcript, Codez goes back to the last good one and tells you why.
+If the provider refuses your version, Codez goes back to the last good one and tells you why.

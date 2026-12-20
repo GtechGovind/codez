@@ -5,7 +5,7 @@ use gpui_kit::{
     component::scroll::ScrollableElement, div, list, prelude::*, px,
 };
 
-use super::super::text::{OVERDRAW, chunk_text};
+use super::super::text::{FILE_TEXT, OVERDRAW, chunk_text};
 use crate::theme::tokens::Colors;
 
 /// The lines of a run of the same kind in one row of the list, at most.
@@ -186,7 +186,7 @@ impl DiffText {
                 .px(px(8.0))
                 .when_some(fill, |row, fill| row.bg(fill))
                 .text_color(color)
-                .child(chunk_text(("diff", place), text, Vec::new(), true))
+                .child(chunk_text(("diff", place), text, Vec::new(), true, FILE_TEXT))
                 .into_any_element()
         };
         div().size_full().child(list(self.list.clone(), row).size_full()).vertical_scrollbar(&self.list)

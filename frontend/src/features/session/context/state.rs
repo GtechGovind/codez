@@ -117,6 +117,10 @@ pub fn split_by_kind(entries: &[Entry], tokens: u64) -> [(Kind, u64); 4] {
                 output += command.output.len();
             }
             Entry::Attached(shown) => user += shown.iter().map(attached_length).sum::<usize>(),
+            Entry::Question(question) => {
+                let choices = question.choices.iter().map(|choice| choice.answer.len() + choice.detail.len());
+                replies += question.question.len() + question.why.len() + choices.sum::<usize>();
+            }
             Entry::Ending(_) => {}
         }
     }

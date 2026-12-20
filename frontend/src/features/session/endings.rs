@@ -107,7 +107,7 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
     let button = |id: &'static str, label: &'static str, style| Button::new(id, label, style).small();
     let row = div().flex().flex_wrap().items_center().gap(px(8.0)).pt(px(8.0));
     // Trying again makes sense only with another model.
-    if failure == Failure::NoSuchModel {
+    if matches!(failure, Failure::NoSuchModel | Failure::DayLimit) {
         let change = button("switch-model", "Change model", ButtonStyle::Primary).on_click(switch_model);
         return row.child(change).child(retry_button("Try again", ButtonStyle::Secondary, cx));
     }
@@ -129,8 +129,8 @@ fn ways_out(failure: Failure, cx: &mut Context<SessionPage>) -> Div {
 fn provider_name(app: &AppState, failure: Failure) -> Option<&'static str> {
     let provider = models::provider_of(app.model())?;
     let has_problem = match failure {
-        // Every provider can run out of credit, so it is the one in use.
-        Failure::NoCredit => true,
+        // Every provider can run out of credit or requests, so it is the one in use.
+        Failure::NoCredit | Failure::DayLimit => true,
         Failure::KeyRejected => app.rejected.contains(provider.id),
         _ => !app.is_connected(provider),
     };

@@ -23,7 +23,7 @@ use crate::{
     attachments::{self, MAX_PICTURES, Opened, attach},
     domain::{
         Attachment, BackgroundProcess, Balance, CustomProvider, Event, Message, ModelInfo, ModelList,
-        Picture, Prompt, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage,
+        Picture, Prompt, Question, SearchHit, SessionDetails, SessionInfo, Settings, TaskEnd, Usage,
     },
     files::{read_json, write_json},
     keys::Keys,
@@ -197,6 +197,7 @@ impl Backend {
         let session = self.sessions.open(session_id)?;
         let messages = session.transcript.messages();
         ensure!(!messages.is_empty(), "write a message first");
+        ensure!(Question::open_in(messages).is_none(), "answer the question to go on");
         ensure!(!ends_with_answer(messages), "the AI has already answered: write a message to go on");
         self.start(session_id, None)
     }
@@ -528,8 +529,9 @@ fn finish(
 ) -> Event {
     let seconds = duration.as_secs_f64();
     session.info.usage.seconds = before.seconds + seconds;
+    let asks = Question::open_in(session.transcript.messages()).is_some();
     let (event, end) = match result {
-        Ok(Some(text)) => (Event::Done { text }, done(before, &session.info.usage)),
+        Ok(Some(text)) => (Event::Done { text }, done(before, &session.info.usage, asks)),
         Ok(None) => (Event::Stopped, TaskEnd::Stopped { seconds }),
         Err(error) => {
             let message = format!("{error:#}");
@@ -544,7 +546,7 @@ fn finish(
 }
 
 /// What a finished task took: the difference between the session's usage before and after it.
-fn done(before: &Usage, after: &Usage) -> TaskEnd {
+fn done(before: &Usage, after: &Usage, asks: bool) -> TaskEnd {
     let tokens = |usage: &Usage| usage.input_tokens + usage.output_tokens;
     TaskEnd::Done {
         seconds: after.seconds - before.seconds,
@@ -554,6 +556,7 @@ fn done(before: &Usage, after: &Usage) -> TaskEnd {
             .reported_cost_usd
             .map(|after| after - before.reported_cost_usd.unwrap_or(0.0))
             .filter(|cost| *cost > 0.0),
+        asks,
     }
 }
 

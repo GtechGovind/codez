@@ -11,7 +11,7 @@ use gpui_kit::{
 use super::{
     OutputPane,
     state::{Mark, Row, card_text, has_failed, result_text, time_of, turn_parts, turn_result},
-    text::{Chunk, chunk_text},
+    text::{Chunk, OUTPUT_TEXT, chunk_text},
 };
 use crate::{
     app::{AppState, Command, SessionState},
@@ -21,9 +21,10 @@ use crate::{
 
 /// From the edge of the panel to the turns, and to the right end of each row.
 pub(super) const EDGE: f32 = 14.0;
-/// From the edge of the panel to the box of an open command, below the title of its row.
-const BOX_LEFT: f32 = 34.0;
-const CORNER: f32 = 8.0;
+/// From the edge of the panel to a row, and to the box of an open command, which is one shape with its row.
+const ROW_EDGE: f32 = 6.0;
+/// From the edge of the panel to the titles, and to the output below them.
+const TEXT_LEFT: f32 = 34.0;
 /// The title of a turn and of a command.
 const TITLE: f32 = 13.0;
 /// The quiet lines below the titles, and the time.
@@ -69,19 +70,30 @@ impl OutputPane {
             Row::Head { card, title, command, is_open } => {
                 div().child(self.head(card, title, command, is_open, cx))
             }
-            Row::Top { .. } => part(cx).h(px(8.0)).rounded_t(px(CORNER)),
+            // The whole command stands where the row had its first line. A short one is still in the row.
+            Row::Top { .. } => match self.log.rows.get(index + 1) {
+                Some(Row::Command { .. }) => part(cx),
+                _ => part(cx).child(divider(cx)),
+            },
             Row::Command { text, .. } => part(cx)
-                .pb(px(6.0))
                 .text_code()
                 .text_size(scaled(SMALL))
-                .line_height(scaled(17.0))
-                .text_color(colors.soft)
-                .child(text),
+                .line_height(scaled(16.0))
+                .text_color(colors.secondary)
+                .child(text)
+                .when(!matches!(self.log.rows.get(index + 1), Some(Row::Foot { .. })), |row| {
+                    row.child(divider(cx))
+                }),
             Row::Lines { card, place, lines: Chunk { text, marks } } => {
                 let tints = [colors.done_text, colors.accent, colors.stop_text];
                 let marks = marks.into_iter().map(move |(range, mark)| (range, mark_style(mark, tints)));
-                let lines =
-                    chunk_text(("lines", (card as u64) << 32 | place as u64), text, marks, self.wraps);
+                let lines = chunk_text(
+                    ("lines", (card as u64) << 32 | place as u64),
+                    text,
+                    marks,
+                    self.wraps,
+                    OUTPUT_TEXT,
+                );
                 part(cx).text_color(colors.secondary).child(lines)
             }
             Row::Cursor { card } => {
@@ -94,7 +106,7 @@ impl OutputPane {
                 part(cx).py(px(3.0)).child(cursor)
             }
             Row::More { card, label } => part(cx).pt(px(4.0)).child(self.more(card, label, cx)),
-            Row::Foot { .. } => div().pb(px(6.0)).child(part(cx).h(px(8.0)).rounded_b(px(CORNER))),
+            Row::Foot { .. } => div().pb(px(6.0)).child(part(cx).h(px(10.0)).rounded_b(radius::ROW)),
             Row::Extra { extra, .. } => {
                 let previous = index.checked_sub(1).and_then(|previous| self.log.rows.get(previous));
                 let follows_extra = matches!(previous, Some(Row::Extra { .. } | Row::ExtraOutput { .. }));
@@ -215,7 +227,9 @@ impl OutputPane {
             true => mix(colors.fill.opacity(0.0), colors.fill, self.shown.progress(card, cx)),
             false => colors.fill.opacity(0.0),
         };
-        line_row(("head", card), group, line, cx).bg(shown).when_some(is_open, |head, is_open| {
+        let row = line_row(("head", card), group, line, cx).bg(shown);
+        let row = row.when(is_open == Some(true), |row| row.pb_0().rounded_b_none().bg(colors.group));
+        row.when_some(is_open, |head, is_open| {
             head.cursor_pointer()
                 .on_mouse_down(MouseButton::Left, take_press)
                 .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.toggle_card(card, is_open, cx)))
@@ -332,22 +346,24 @@ pub(super) fn line_row(id: impl Into<ElementId>, group: SharedString, line: Line
                 .text_color(colors.soft)
                 .child(line.title),
         )
-        .child(
-            div()
-                .truncate()
-                .text_code()
-                .text_size(scaled(SMALL))
-                .line_height(scaled(16.0))
-                .text_color(colors.faint)
-                .child(line.command),
-        );
+        .when(!line.command.is_empty(), |text| {
+            text.child(
+                div()
+                    .truncate()
+                    .text_code()
+                    .text_size(scaled(SMALL))
+                    .line_height(scaled(16.0))
+                    .text_color(colors.faint)
+                    .child(line.command),
+            )
+        });
     div()
         .id(id)
         .group(group)
         .flex()
         .items_start()
         .gap(px(8.0))
-        .mx(px(6.0))
+        .mx(px(ROW_EDGE))
         .pl(px(12.0))
         .pr(px(8.0))
         .py(px(6.0))
@@ -456,21 +472,28 @@ pub(super) fn pill(id: impl Into<ElementId>, label: impl Into<SharedString>, cx:
 
 /// A slice of the box of an open command, from its left edge to its right edge.
 fn part(cx: &App) -> Div {
-    div().ml(px(BOX_LEFT)).mr(px(EDGE)).px(px(10.0)).bg(colors(cx).group)
+    div().mx(px(ROW_EDGE)).pl(px(TEXT_LEFT - ROW_EDGE)).pr(px(EDGE - ROW_EDGE)).bg(colors(cx).group)
+}
+
+/// Between a command and its output.
+fn divider(cx: &App) -> Div {
+    div().py(px(8.0)).child(div().h(px(1.0)).bg(colors(cx).hairline))
 }
 
 /// The box of the output of something the user or a background process ran.
 pub(super) fn output_box(text: String, cx: &App) -> Div {
     let colors = colors(cx);
     div()
-        .ml(px(BOX_LEFT))
-        .mr(px(EDGE))
+        .mx(px(ROW_EDGE))
         .mb(px(6.0))
-        .px(px(10.0))
+        .pl(px(TEXT_LEFT - ROW_EDGE))
+        .pr(px(EDGE - ROW_EDGE))
         .py(px(8.0))
-        .rounded(px(CORNER))
+        .rounded(radius::ROW)
         .bg(colors.group)
         .text_code()
+        .text_size(scaled(OUTPUT_TEXT.0))
+        .line_height(scaled(OUTPUT_TEXT.1))
         .text_color(colors.secondary)
         .child(text)
 }

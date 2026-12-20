@@ -16,6 +16,13 @@ pub enum Event {
         reason: String,
         wait_s: u64,
     },
+    /// For `seconds` there was no sign of the AI. After `limit_s` of silence the request is sent again.
+    Silent {
+        seconds: u64,
+        limit_s: u64,
+    },
+    /// The AI is there again after `Silent`.
+    Answering,
     /// The AI is writing a tool call, which can take a while for a long file. Sent now and then, with
     /// how much there is so far. `ToolStarted` follows when the call is complete.
     WritingCommand {

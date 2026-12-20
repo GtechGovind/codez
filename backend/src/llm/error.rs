@@ -57,6 +57,8 @@ impl From<Error> for AiError {
             Error::HttpError { status, body, headers, .. } => {
                 let kind = match status.as_u16() {
                     400 | 413 | 422 => ErrorKind::Refused,
+                    // OpenRouter: `Rate limit exceeded: free-models-per-day`. Seconds later it is the same.
+                    429 if body.contains("per-day") => ErrorKind::Permanent,
                     408 | 409 | 429 | 500.. => ErrorKind::Temporary,
                     _ => ErrorKind::Permanent,
                 };

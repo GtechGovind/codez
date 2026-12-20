@@ -3,7 +3,9 @@
 //! It translates between the types of the genai library and ours.
 
 use std::{
+    future::Future,
     path::PathBuf,
+    pin::pin,
     sync::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicU32, Ordering},
@@ -23,7 +25,7 @@ use genai::{
     resolver::{AuthData, Endpoint},
 };
 use serde_json::{Value, json};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use super::{
     AiError, ErrorKind,
@@ -39,8 +41,13 @@ use crate::{
 const RETRY_WAITS: [u64; 5] = [1, 2, 4, 8, 16];
 /// The longest wait that a provider's `retry-after` can ask for.
 const MAX_RETRY_AFTER_S: u64 = 120;
-/// A connection that stays silent this long is treated as broken.
+/// After this long without a sign of the AI, the app hears about it.
+const SILENCE_NOTICE: Duration = Duration::from_secs(30);
+/// A request that stays silent this long is sent again. Some models think for minutes without a sign, and their
+/// provider charges for a second request.
 const SILENCE_LIMIT: Duration = Duration::from_secs(600);
+/// A free model is often just stuck in a queue, and asking again costs nothing.
+const FREE_SILENCE_LIMIT: Duration = Duration::from_secs(120);
 /// How often the app hears that the AI is still writing a tool call.
 const WRITING_PERIOD: Duration = Duration::from_millis(250);
 
@@ -56,6 +63,8 @@ pub struct AiClient {
     /// 0 means that limit.
     room: AtomicU32,
     is_anthropic: bool,
+    /// When the app hears of a silence, and when the request is sent again.
+    silence: (Duration, Duration),
     /// Where the pictures and PDFs of the user's messages are.
     attachments: PathBuf,
 }
@@ -106,11 +115,14 @@ impl AiClient {
                 Ok(target)
             })
             .build()?;
+        let is_free = without_effort(&settings.model).ends_with(":free");
+        let limit = if is_free { FREE_SILENCE_LIMIT } else { SILENCE_LIMIT };
         Ok(Self {
             client,
             model: settings.model.clone(),
             room: AtomicU32::new(0),
             is_anthropic: api_of(&settings.model)? == AdapterKind::Anthropic,
+            silence: (SILENCE_NOTICE, limit),
             attachments: PathBuf::new(),
         })
     }
@@ -118,6 +130,12 @@ impl AiClient {
     /// The session's folder of pictures and PDFs.
     pub fn with_attachments(mut self, folder: PathBuf) -> Self {
         self.attachments = folder;
+        self
+    }
+
+    /// Other times for a silent AI: when the app hears of it, and when the request is sent again.
+    pub fn with_silence(mut self, notice: Duration, limit: Duration) -> Self {
+        self.silence = (notice, limit);
         self
     }
 
@@ -186,8 +204,6 @@ impl AiClient {
             .with_capture_tool_calls(true)
             .with_capture_reasoning_content(true)
             .with_capture_usage(true)
-            .with_stream_header_timeout(SILENCE_LIMIT)
-            .with_stream_read_timeout(SILENCE_LIMIT)
             // genai does not pass on the cost that a few providers report, such as OpenRouter.
             .with_raw_frame_fn(move |_, frame| {
                 if frame.data.contains("\"cost\"")
@@ -206,10 +222,11 @@ impl AiClient {
         }
         let request = self.request(prompt, messages, tools);
 
-        let response = self.client.exec_chat_stream(&self.model, request, Some(&options)).await;
+        let response = self.client.exec_chat_stream(&self.model, request, Some(&options));
+        let response = self.in_time(response, on_event).await?;
         let mut stream = response.map_err(|error| AiError::of_request(error, &self.model))?.stream;
         let mut last_writing: Option<Instant> = None;
-        while let Some(event) = stream.next().await {
+        while let Some(event) = self.in_time(stream.next(), on_event).await? {
             match event.map_err(|error| AiError::of_request(error, &self.model))? {
                 ChatStreamEvent::Chunk(chunk) => on_event(Event::Text { text: chunk.content }),
                 // Each chunk has the whole call so far. Gemini and Ollama send a call in one chunk.
@@ -230,6 +247,28 @@ impl AiClient {
             }
         }
         Err(AiError::new(ErrorKind::Temporary, "the reply ended too early"))
+    }
+
+    /// Waits for the next sign of the AI. The lines that OpenRouter sends to keep the connection open are none, so
+    /// a timeout of the connection would not see the silence.
+    async fn in_time<T>(
+        &self,
+        next: impl Future<Output = T>,
+        on_event: &(dyn Fn(Event) + Send + Sync),
+    ) -> Result<T, AiError> {
+        let (notice, limit) = self.silence;
+        let mut next = pin!(next);
+        if let Ok(next) = timeout(notice, &mut next).await {
+            return Ok(next);
+        }
+        on_event(Event::Silent { seconds: notice.as_secs(), limit_s: limit.as_secs() });
+        match timeout(limit.saturating_sub(notice), next).await {
+            Ok(next) => {
+                on_event(Event::Answering);
+                Ok(next)
+            }
+            Err(_) => Err(AiError::new(ErrorKind::Temporary, "no answer from the model")),
+        }
     }
 
     // ---- Ours to genai ----

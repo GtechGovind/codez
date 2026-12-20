@@ -1,6 +1,6 @@
 //! Writes a conversation as Markdown.
 
-use crate::domain::{Message, without_notes};
+use crate::domain::{Message, Question, ToolCall, without_notes};
 
 /// The most characters of one output. Who reads the text wants to follow the work, not every line.
 const LONGEST_OUTPUT: usize = 2_000;
@@ -19,11 +19,14 @@ pub fn to_markdown(title: &str, messages: &[Message]) -> String {
                 [without_notes(text).trim().to_owned()].into_iter().chain(names).collect()
             }
             Message::Assistant(reply) => {
-                let command = |input: &serde_json::Value| match input["command"].as_str() {
+                let command = |call: &ToolCall| match call.input["command"].as_str() {
                     Some(command) => block("bash", command),
-                    None => block("json", &input.to_string()),
+                    None => match Question::of(call) {
+                        Ok(question) if call.tool == Question::TOOL => asked(&question),
+                        _ => block("json", &call.input.to_string()),
+                    },
                 };
-                let commands = reply.tool_calls.iter().map(|call| command(&call.input));
+                let commands = reply.tool_calls.iter().map(command);
                 [reply.text.trim().to_owned()].into_iter().chain(commands).collect()
             }
             Message::Output { text, .. } => vec![block("text", &shorten(without_notes(text)))],
@@ -36,6 +39,15 @@ pub fn to_markdown(title: &str, messages: &[Message]) -> String {
         parts.extend(content);
     }
     parts.join("\n\n") + "\n"
+}
+
+/// A question and its choices, as a list.
+fn asked(question: &Question) -> String {
+    let choices = question.choices.iter().enumerate().map(|(place, choice)| {
+        let note = if place == 0 { format!(" (recommended: {})", question.why) } else { String::new() };
+        format!("- {}{note}", choice.answer)
+    });
+    format!("**{}**\n\n{}", question.question, choices.collect::<Vec<_>>().join("\n"))
 }
 
 /// A code block. Its fence is longer than any row of backticks in the text, so the text cannot end it.
@@ -62,7 +74,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::domain::{AssistantMessage, ToolCall};
+    use crate::domain::AssistantMessage;
 
     #[test]
     fn a_conversation_reads_well() {
@@ -88,6 +100,16 @@ mod tests {
         let expected = "# Title\n\n## User\n\nLook\n\n## Codez\n\nLooking.\n\n```bash\ncat README.md\n```\n\n\
                         ````text\n```\ncode\n```\n[exit 0, 0.1s]\n````\n\nDone.\n";
         assert_eq!(to_markdown("Title", &messages), expected);
+    }
+
+    #[test]
+    fn a_question_reads_as_a_list() {
+        let choices = json!([{ "answer": "Rupee" }, { "answer": "Dollar" }]);
+        let input = json!({ "question": "Which currency?", "choices": choices, "why": "It sells in India." });
+        let call = ToolCall { id: "1".into(), tool: "ask".into(), input, signatures: Vec::new() };
+        let reply = AssistantMessage { tool_calls: vec![call], ..Default::default() };
+        let text = to_markdown("", &[Message::Assistant(reply)]);
+        assert!(text.contains("**Which currency?**\n\n- Rupee (recommended: It sells in India.)\n- Dollar"));
     }
 
     #[test]

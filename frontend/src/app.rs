@@ -345,6 +345,7 @@ impl AppState {
 
     fn listed_status(info: Option<&SessionInfo>) -> Status {
         match info.and_then(|info| info.last_task.as_ref()) {
+            Some(TaskEnd::Done { asks: true, .. }) => Status::Asks,
             Some(TaskEnd::Done { .. }) => Status::Done,
             Some(TaskEnd::Failed { .. }) => Status::Failed,
             _ => Status::Idle,

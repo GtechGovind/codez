@@ -321,6 +321,9 @@ impl Sidebar {
         let is_working = |session: &SessionInfo| matches!(app.status_of(session), Status::Working { .. });
         let is_working_unseen =
             group.sessions.iter().any(|session| row_of(session).is_none() && is_working(session));
+        let is_asking = |session: &SessionInfo| app.status_of(session) == Status::Asks;
+        let is_asking_unseen =
+            group.sessions.iter().any(|session| row_of(session).is_none() && is_asking(session));
         // Counted here once, as each row would go through the whole list.
         let mut branches: HashMap<&str, Branch> = HashMap::new();
         for session in group.sessions.iter().filter(|session| group.is_subchat(session)) {
@@ -330,7 +333,7 @@ impl Sidebar {
             parent.is_working |= is_working(session);
         }
         let ring = self.hidden_open(group, cx).then(|| (folder_key(group.path), ui::folder_color(order)));
-        let folder = folder_row(group, order, is_folded, is_working_unseen, ring, cx);
+        let folder = folder_row(group, order, is_folded, (is_working_unseen, is_asking_unseen), ring, cx);
         let mut rows = vec![slot(folder, FOLDER_GAP + FOLDER_HEIGHT, *open)];
         rows.extend(group.sessions.iter().filter_map(|session| {
             let branch = branches.get(session.id.as_str()).copied().unwrap_or_default();
@@ -440,7 +443,8 @@ fn folder_row(
     group: &FolderGroup,
     order: usize,
     is_folded: bool,
-    is_working_unseen: bool,
+    // Whether a chat that is not shown works, and whether one asks.
+    (is_working_unseen, is_asking_unseen): (bool, bool),
     ring: Option<ui::Open>,
     cx: &Context<Sidebar>,
 ) -> Stateful<Div> {
@@ -461,6 +465,7 @@ fn folder_row(
         .flex_none()
         .items_center()
         .gap(px(9.0))
+        .when(is_asking_unseen, |end| end.child(ui::dot(Some(colors(cx).accent), cx)))
         .when(is_working_unseen, |end| end.child(ui::working_dot("hidden-work", cx)))
         .child(add)
         .when(is_folded, |end| end.child(quiet_text(group.chats().to_string(), cx)));
