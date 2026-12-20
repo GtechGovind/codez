@@ -7,6 +7,9 @@ use serde_json::Value;
 
 use super::state::{Command, CommandResult, Entry};
 
+/// The composer's placeholder while a question card waits: a message answers it too.
+pub const ANSWER_PLACEHOLDER: &str = "Reply, or pick an answer above…";
+
 /// What the ask tool's output starts with.
 const ANSWER: &str = "Answer: ";
 
@@ -391,4 +394,92 @@ pub fn is_waiting_card(entry: &Entry) -> bool {
         Entry::Plan(card) => card.is_waiting(),
         _ => false,
     }
+}
+
+/// Where the question at this entry stands among the questions of its turn from the same asker:
+/// `(n, m)`, counted from 1. A turn ends at a message of the user.
+pub fn question_number(entries: &[Entry], entry: usize) -> Option<(usize, usize)> {
+    let Some(Entry::Question(card)) = entries.get(entry) else { return None };
+    let start =
+        entries[..entry].iter().rposition(|other| matches!(other, Entry::User(_))).map_or(0, |at| at + 1);
+    let end = entries[entry..]
+        .iter()
+        .position(|other| matches!(other, Entry::User(_)))
+        .map_or(entries.len(), |at| entry + at);
+    let same_asker =
+        |other: &Entry| matches!(other, Entry::Question(other) if other.question.from == card.question.from);
+    let n = entries[start..=entry].iter().filter(|other| same_asker(other)).count();
+    let m = entries[start..end].iter().filter(|other| same_asker(other)).count();
+    Some((n, m))
+}
+
+/// The words of the number of a waiting question: `Question 2 of 3`, `Question 2` for the newest of several,
+/// since the asker does not say how many follow, and nothing for the only one.
+pub fn number_label((n, m): (usize, usize)) -> Option<String> {
+    match (n, m) {
+        (_, 0 | 1) => None,
+        (n, m) if n == m => Some(format!("Question {n}")),
+        (n, m) => Some(format!("Question {n} of {m}")),
+    }
+}
+
+/// How a task of a plan fix differs from the approved plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskChange {
+    Added,
+    /// Its title, files, needs or check changed.
+    Changed,
+    Same,
+    /// In the approved plan, not in the fix.
+    Removed,
+}
+
+impl TaskChange {
+    /// `+`, `~`, `=` or `−`.
+    pub fn mark(self) -> &'static str {
+        match self {
+            TaskChange::Added => "+",
+            TaskChange::Changed => "~",
+            TaskChange::Same => "=",
+            TaskChange::Removed => "−",
+        }
+    }
+}
+
+/// How this task differs from the task with its id in the approved plan.
+pub fn task_change(approved: &[PlanTask], task: &PlanTask) -> TaskChange {
+    match approved.iter().find(|old| old.id == task.id) {
+        None => TaskChange::Added,
+        Some(old)
+            if old.title.trim() == task.title.trim()
+                && old.files == task.files
+                && old.needs == task.needs
+                && old.check == task.check =>
+        {
+            TaskChange::Same
+        }
+        Some(_) => TaskChange::Changed,
+    }
+}
+
+/// The tasks of the approved plan that the fix leaves out.
+pub fn removed_tasks<'a>(approved: &'a [PlanTask], fix: &[PlanTask]) -> Vec<&'a PlanTask> {
+    approved.iter().filter(|old| fix.iter().all(|task| task.id != old.id)).collect()
+}
+
+/// `2 new · 1 changed · 1 removed · 3 the same`, for the header of a plan fix.
+pub fn change_summary(approved: &[PlanTask], fix: &[PlanTask]) -> String {
+    let count = |change| fix.iter().filter(|task| task_change(approved, task) == change).count();
+    let parts = [
+        (count(TaskChange::Added), "new"),
+        (count(TaskChange::Changed), "changed"),
+        (removed_tasks(approved, fix).len(), "removed"),
+        (count(TaskChange::Same), "the same"),
+    ];
+    let parts: Vec<String> = parts
+        .iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, words)| format!("{count} {words}"))
+        .collect();
+    parts.join(" · ")
 }

@@ -1,11 +1,11 @@
 //! The card of a plan the lead submits: what the user will see change, the risks, the tasks, and Approve.
 //! An approved or older plan folds into one line; the approved one shows how far its tasks are.
 
-use codez_backend::domain::Check;
+use codez_backend::domain::{Check, PlanTask};
 use gpui_kit::{AnyElement, Context, Div, FontWeight, Hsla, Stateful, div, prelude::*, px, relative};
 
 use super::{
-    pipeline::{self, PlanCard, PlanLook},
+    pipeline::{self, PlanCard, PlanLook, TaskChange},
     state::Entry,
     view::SessionPage,
 };
@@ -22,12 +22,22 @@ pub fn plan_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPage>)
     let session = page.app.read(cx).session()?;
     let Entry::Plan(card) = session.entries.get(entry)? else { return None };
     let look = pipeline::plan_look(card, session.plan.as_ref(), session.newest_plan());
+    // A fix is shown against the approved plan: what it adds, changes, keeps and removes.
+    let approved = match look {
+        PlanLook::Waiting { is_fix: true } => session
+            .plan
+            .as_ref()
+            .and_then(|plan| plan.approved)
+            .and_then(|version| session.plan_card(version))
+            .map(|approved| approved.plan.tasks.clone()),
+        _ => None,
+    };
     let card = card.clone();
     let colors = colors(cx).clone();
     let session_id = page.session.clone()?;
     Some(match look {
         PlanLook::Waiting { is_fix } => {
-            waiting(&card, is_fix, entry, session_id, &colors, cx).into_any_element()
+            waiting(&card, is_fix, approved.as_deref(), entry, session_id, &colors, cx).into_any_element()
         }
         look => folded(&card, &look, &colors).into_any_element(),
     })
@@ -36,6 +46,7 @@ pub fn plan_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPage>)
 fn waiting(
     card: &PlanCard,
     is_fix: bool,
+    approved: Option<&[PlanTask]>,
     entry: usize,
     session_id: String,
     colors: &Colors,
@@ -59,6 +70,14 @@ fn waiting(
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(colors.accent)
             .child("a fix · needs your OK because it changes files")
+    });
+    let summary = approved.map(|approved| {
+        div()
+            .debug_selector(|| "plan-fix-summary".into())
+            .mt(px(4.0))
+            .text_size(scaled(12.5))
+            .text_color(colors.secondary)
+            .child(format!("Against the approved plan: {}", pipeline::change_summary(approved, &plan.tasks)))
     });
     let header = div()
         .flex()
@@ -98,14 +117,42 @@ fn waiting(
         .map(|line| div().text_size(scaled(13.5)).text_color(colors.soft).child(line))
         .collect();
     let has_risks = !risks.is_empty();
-    let tasks = plan.tasks.iter().enumerate().map(|(index, task)| {
-        let (label, color) = check_look(task.check, colors);
+    let removed = approved.map(|approved| pipeline::removed_tasks(approved, &plan.tasks)).unwrap_or_default();
+    let rows = plan
+        .tasks
+        .iter()
+        .map(|task| (task, approved.map(|approved| pipeline::task_change(approved, task))))
+        .chain(removed.into_iter().map(|task| (task, Some(TaskChange::Removed))));
+    let tasks = rows.enumerate().map(|(index, (task, change))| {
+        let is_removed = change == Some(TaskChange::Removed);
+        let (label, color) = match is_removed {
+            true => ("removed", colors.faint),
+            false => check_look(task.check, colors),
+        };
+        let mark = change.map(|change| {
+            let color = match change {
+                TaskChange::Added => colors.done_text,
+                TaskChange::Changed => colors.accent,
+                TaskChange::Same => colors.faint,
+                TaskChange::Removed => colors.stop_text,
+            };
+            div()
+                .flex_none()
+                .w(px(12.0))
+                .font_family(CODE_FONT)
+                .text_size(scaled(13.0))
+                .font_weight(FontWeight::BOLD)
+                .text_color(color)
+                .child(change.mark())
+        });
         div()
             .flex()
             .items_center()
             .gap(px(12.0))
             .py(px(7.0))
             .when(index > 0, |row| row.border_t_1().border_color(colors.hairline))
+            .when(is_removed, |row| row.opacity(0.6))
+            .children(mark)
             .child(
                 div()
                     .flex_none()
@@ -198,6 +245,7 @@ fn waiting(
         .bg(colors.card)
         .text_color(colors.ink)
         .child(header)
+        .children(summary)
         .child(section("What you will see change", colors))
         .child(div().flex().flex_col().gap(px(2.0)).children(sees))
         .when(has_risks, |card| {

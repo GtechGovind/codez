@@ -553,6 +553,11 @@ impl SessionState {
         }
     }
 
+    /// Whether a question card waits for the user's answer.
+    pub fn waits_for_answer(&self) -> bool {
+        self.entries.iter().any(|entry| matches!(entry, Entry::Question(card) if card.is_waiting()))
+    }
+
     /// The question card of this call.
     pub fn question_card(&self, call_id: &str) -> Option<&QuestionCard> {
         self.entries.iter().find_map(|entry| match entry {

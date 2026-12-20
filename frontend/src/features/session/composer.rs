@@ -501,6 +501,7 @@ fn pictures_left_out() -> String {
 
 fn placeholder(app: &AppState) -> &'static str {
     match app.session() {
+        Some(session) if session.waits_for_answer() => super::pipeline::ANSWER_PLACEHOLDER,
         Some(session) if session.is_working() => "Add to the task",
         _ if app.current.is_some() => "Ask a follow-up",
         _ => "What should Codez do in this folder?",

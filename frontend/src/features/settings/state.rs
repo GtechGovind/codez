@@ -62,7 +62,7 @@ impl Page {
             Page::Providers => {
                 MAIN_PROVIDERS.map(provider_row).into_iter().chain([OTHER_PROVIDER, OLLAMA]).collect()
             }
-            Page::Agent => vec![RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT],
+            Page::Agent => vec![PLAN_FIRST, RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT],
             Page::Models => vec![DEFAULT_MODEL, ENDPOINT, PRICES],
             Page::Appearance if crate::platform::glass::IS_AVAILABLE => {
                 vec![THEME, GLASS, TRANSPARENCY, GLASS_BLUR, GLASS_TINT, TEXT_SIZE, ANIMATIONS]
@@ -93,6 +93,7 @@ pub fn provider_row(provider: Provider) -> Row {
 pub const OTHER_PROVIDER: Row = row("Add another provider", "api key groq xai deepseek openrouter");
 pub const OLLAMA: Row = row("Ollama, local", "provider address url offline");
 
+pub const PLAN_FIRST: Row = row("Plan before changing files", "approve plan first ok review pipeline");
 pub const RUN_WITHOUT_ASKING: Row = row("Codez runs commands without asking", "permission approve");
 pub const SHELL: Row = row("Shell", "bash terminal git");
 pub const COMMAND_TIMEOUT: Row = row("Stop a command after", "time limit timeout seconds");

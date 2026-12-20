@@ -9,7 +9,11 @@ use gpui_kit::{
     px,
 };
 
-use super::{pipeline::QuestionCard, state::Entry, view::SessionPage};
+use super::{
+    pipeline::{self, QuestionCard},
+    state::Entry,
+    view::SessionPage,
+};
 use crate::{
     actions::{QUESTION_CARD, QuestionKey},
     theme::{colors, tokens::scaled},
@@ -165,6 +169,7 @@ pub fn question_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPa
     let session = page.app.read(cx).session()?;
     let Entry::Question(card) = session.entries.get(entry)? else { return None };
     let card = card.clone();
+    let number = pipeline::question_number(&session.entries, entry).and_then(pipeline::number_label);
     let colors = colors(cx).clone();
     if let Some(answer) = &card.answer {
         return Some(answered(&card, answer, &colors).into_any_element());
@@ -174,9 +179,13 @@ pub fn question_row(page: &SessionPage, entry: usize, cx: &mut Context<SessionPa
     let (cursor, own_answer, focus) = (ui.cursor, ui.own_answer.clone(), ui.focus.clone());
     let call_id = card.call_id.clone();
 
-    let header_left = match card.relayed_from() {
-        Some(from) => div().text_color(colors.purple).child(from),
-        None => div().text_color(colors.secondary).child("Question"),
+    let header_left = match (card.relayed_from(), number) {
+        (Some(from), Some(number)) => div().text_color(colors.purple).child(format!("{from} · {number}")),
+        (Some(from), None) => div().text_color(colors.purple).child(from),
+        (None, number) => div()
+            .debug_selector(|| "question-number".into())
+            .text_color(colors.secondary)
+            .child(number.unwrap_or_else(|| "Question".into())),
     };
     let header_right = card.safety().map(|safety| match card.question.risky {
         true => div().text_color(colors.stop_text).font_weight(FontWeight::BOLD).child(safety),
