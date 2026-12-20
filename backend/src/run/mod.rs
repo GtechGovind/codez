@@ -5,6 +5,7 @@
 //! The run gives the agents tools, and decides nothing for them: they choose when to make a worktree and
 //! when to merge. Every git step is written to `log.jsonl` before it runs and again when it ends.
 
+pub mod checks;
 pub mod git;
 
 use std::{
@@ -18,6 +19,7 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+pub use checks::{Baseline, CheckResult, Commands, TestRun};
 pub use git::{Git, Merged};
 
 use crate::{
@@ -30,6 +32,8 @@ pub const RUN_FILE: &str = "run.json";
 /// Runs are branches `codez/run-1`, `codez/run-2`, …
 pub const BRANCH_PREFIX: &str = "codez/run-";
 const LOG_FILE: &str = "log.jsonl";
+const BASELINE_FILE: &str = "baseline.json";
+const CHECK_FILE: &str = "last_check.json";
 
 /// Held while a run file is read and written.
 static LOCK: Mutex<()> = Mutex::new(());
@@ -170,11 +174,7 @@ impl Runs {
         let number = taken.iter().max().map_or(1, |most| most + 1);
         let branch = format!("{BRANCH_PREFIX}{number}");
         let worktree = self.place.join("run");
-        let top = PathBuf::from(git.run(&["rev-parse", "--show-toplevel"])?);
-        let subfolder = match (fs::canonicalize(folder), fs::canonicalize(&top)) {
-            (Ok(folder), Ok(top)) => folder.strip_prefix(top).map(Path::to_path_buf).unwrap_or_default(),
-            _ => PathBuf::new(),
-        };
+        let subfolder = subfolder_of(&git, folder)?;
         fs::create_dir_all(&self.place)?;
         if let Some(parent) = self.file.parent() {
             fs::create_dir_all(parent)?;
@@ -296,6 +296,78 @@ impl Runs {
             let _ = writeln!(file, "{line}");
         }
     }
+}
+
+impl Runs {
+    /// A worktree of the commit the run starts from (the user's commit before a run), for the baseline. The
+    /// user's folder is never used: their uncommitted changes are not part of the baseline. Returns the folder
+    /// to run in and the commit.
+    pub fn baseline_worktree(&self, folder: &Path) -> Result<(PathBuf, String)> {
+        let git = Git::new(folder);
+        ensure!(git.is_repo(), "{} is not a git repository: the baseline needs a commit", folder.display());
+        let commit = match self.load()? {
+            Some(run) => run.start_commit,
+            None => git.head().context("the folder has no commit yet")?,
+        };
+        let worktree = self.place.join("baseline");
+        self.remove_baseline_worktree(folder);
+        fs::create_dir_all(&self.place)?;
+        self.step("worktree for the baseline", || git.add_detached_worktree(&worktree, &commit))?;
+        Ok((worktree.join(subfolder_of(&git, folder)?), commit))
+    }
+
+    pub fn remove_baseline_worktree(&self, folder: &Path) {
+        let worktree = self.place.join("baseline");
+        if worktree.exists() {
+            let _ = Git::new(folder).remove_worktree(&worktree);
+            let _ = fs::remove_dir_all(&worktree);
+        }
+    }
+
+    /// Where a check of `task` runs: its worktree while it has one, else the run worktree.
+    pub fn check_folder(&self, task: Option<&str>) -> Result<PathBuf> {
+        let run = self.load()?.context("no run has started: check after the user approves the plan")?;
+        let work = task.and_then(|task| run.tasks.iter().find(|work| work.id == task && work.merged.is_none()));
+        Ok(work.map_or(&run.worktree, |work| &work.worktree).join(&run.subfolder))
+    }
+
+    pub fn baseline(&self) -> Result<Option<Baseline>> {
+        let file = self.place.join(BASELINE_FILE);
+        match file.exists() {
+            true => read_json(&file).map(Some),
+            false => Ok(None),
+        }
+    }
+
+    pub fn save_baseline(&self, baseline: &Baseline) -> Result<()> {
+        fs::create_dir_all(&self.place)?;
+        self.log(json!({"step": "baseline", "state": "end", "result": baseline.summary()}));
+        write_json(&self.place.join(BASELINE_FILE), baseline)
+    }
+
+    /// The last full check, for the report.
+    pub fn last_check(&self) -> Result<Option<CheckResult>> {
+        let file = self.place.join(CHECK_FILE);
+        match file.exists() {
+            true => read_json(&file).map(Some),
+            false => Ok(None),
+        }
+    }
+
+    pub fn save_check(&self, check: &CheckResult, what: &str) -> Result<()> {
+        fs::create_dir_all(&self.place)?;
+        self.log(json!({"step": format!("check {what}"), "state": "end", "result": check.summary()}));
+        write_json(&self.place.join(CHECK_FILE), check)
+    }
+}
+
+/// Where `folder` is in its repository: empty at the top.
+fn subfolder_of(git: &Git, folder: &Path) -> Result<PathBuf> {
+    let top = PathBuf::from(git.run(&["rev-parse", "--show-toplevel"])?);
+    Ok(match (fs::canonicalize(folder), fs::canonicalize(&top)) {
+        (Ok(folder), Ok(top)) => folder.strip_prefix(top).map(Path::to_path_buf).unwrap_or_default(),
+        _ => PathBuf::new(),
+    })
 }
 
 /// A task id as a folder name.
