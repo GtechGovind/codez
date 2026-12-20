@@ -2,41 +2,50 @@
 //! output as it comes, how it ended, and Stop. They run with the bash of the backend, in the folder of the
 //! session, with its time limit and output limit, and they are not part of the transcript.
 
-use std::{path::Path, time::Duration};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 
 use codez_backend::tools::bash::{Bash, BashResult, Control};
-use gpui_kit::{ClickEvent, Context, Div, FontWeight, MouseButton, Stateful, Task, div, prelude::*, px};
+use gpui_kit::{ClickEvent, Context, Div, MouseButton, SharedString, Stateful, Task, div, prelude::*};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use super::{OutputPane, state::Tab};
+use super::{
+    OutputPane,
+    cards::{Dot, Line, hover_action, line_row, output_box, pill},
+    state::{Extra, Placed, Tab},
+};
 use crate::{
-    theme::{
-        TextStyles, radius,
-        tokens::{hex, terminal},
-    },
-    ui::{self, IconName, icon, take_press},
+    features::session::{hints::seconds_text, words::clock},
+    theme::colors,
+    ui::{self, take_press},
 };
 
 /// The end of the output that a command shows.
 const SHOWN_LINES: usize = 12;
 /// What is kept of a long output, from its end.
 const KEPT_BYTES: usize = 200_000;
-/// The strip never takes more of the panel than this.
-const MOST_HEIGHT: f32 = 300.0;
 
 #[derive(Default)]
 pub(super) struct Runs {
     all: Vec<Run>,
     next: usize,
+    /// Draws again in a second, for the clock of a command that runs and prints nothing. The app redraws
+    /// only while a task of the agent runs.
+    clock: Option<Task<()>>,
 }
 
 struct Run {
     id: usize,
     session: String,
     command: String,
+    /// How many commands the session had when it started.
+    after: usize,
+    started: Instant,
     output: String,
-    /// How it ended: `exit 0, 1.2s`. `None` while it runs.
+    /// How it ended: `1.2s`, `exit 1 · 0.3s`. `None` while it runs.
     ending: Option<Ending>,
     stop: CancellationToken,
     _task: Task<()>,
@@ -50,12 +59,13 @@ pub struct Ending {
 
 /// How a command ended, in a few words.
 pub fn ending_of(result: &BashResult) -> Ending {
-    let seconds = result.duration.as_secs_f32();
+    let seconds = seconds_text(result.duration.as_secs_f64());
     let text = match result.exit_code {
-        _ if result.stopped => format!("stopped, {seconds:.1}s"),
-        _ if result.timed_out => format!("time limit, {seconds:.1}s"),
-        Some(code) => format!("exit {code}, {seconds:.1}s"),
-        None => format!("killed, {seconds:.1}s"),
+        _ if result.stopped => format!("stopped · {seconds}"),
+        _ if result.timed_out => format!("timed out · {seconds}"),
+        Some(0) => seconds,
+        Some(code) => format!("exit {code} · {seconds}"),
+        None => format!("killed · {seconds}"),
     };
     Ending { text, is_success: result.exit_code == Some(0) && !result.stopped && !result.timed_out }
 }
@@ -86,6 +96,7 @@ impl OutputPane {
         let app = self.app.read(cx);
         let Some(session) = app.session() else { return };
         let (session, folder) = (session.info.id.clone(), session.info.folder.clone());
+        let after = app.session().map_or(0, |session| session.commands().count());
         let (settings, bridge) = (app.settings.clone(), app.bridge().clone());
         let id = self.runs.next;
         self.runs.next += 1;
@@ -132,6 +143,8 @@ impl OutputPane {
             id,
             session,
             command,
+            after,
+            started: Instant::now(),
             output: String::new(),
             ending: None,
             stop,
@@ -139,30 +152,21 @@ impl OutputPane {
         });
         cx.notify();
     }
+}
 
-    /// `None` if the user ran nothing in this session.
-    pub(super) fn runs(&self, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let session = self.app.read(cx).session().map(|session| session.info.id.clone())?;
-        let runs: Vec<&Run> = self.runs.all.iter().filter(|run| run.session == session).collect();
-        if runs.is_empty() {
-            return None;
+impl OutputPane {
+    /// Draws again in a second while a command of the user runs.
+    pub(super) fn keep_run_clock(&mut self, cx: &Context<Self>) {
+        if self.runs.clock.is_some() || self.runs.all.iter().all(|run| run.ending.is_some()) {
+            return;
         }
-        let heading =
-            div().text_caption().text_color(hex(terminal::QUIET)).pb(px(4.0)).child("Run from the chat");
-        Some(
-            div()
-                .id("runs")
-                .flex_none()
-                .max_h(px(MOST_HEIGHT))
-                .overflow_y_scroll()
-                .px(px(16.0))
-                .pt(px(10.0))
-                .pb(px(8.0))
-                .border_b_1()
-                .border_color(hex(terminal::HAIRLINE))
-                .child(heading)
-                .children(runs.into_iter().rev().map(|run| run_card(run, cx))),
-        )
+        self.runs.clock = Some(cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.runs.clock = None;
+                cx.notify();
+            });
+        }));
     }
 }
 
@@ -185,110 +189,88 @@ async fn run(
     result
 }
 
-fn run_card(run: &Run, cx: &Context<OutputPane>) -> Div {
-    let id = run.id;
-    let (dot, state) = match &run.ending {
-        None => (terminal::PROMPT, "running".to_owned()),
-        Some(ending) if ending.is_success => (terminal::QUIET, ending.text.clone()),
-        Some(ending) => (terminal::ERROR, ending.text.clone()),
-    };
-    let first_line = run.command.lines().next().unwrap_or_default().to_owned();
-    let first_line =
-        if run.command.lines().nth(1).is_some() { format!("{first_line} …") } else { first_line };
-    let button = match run.ending {
-        None => stop_button(id, cx).into_any_element(),
-        Some(_) => close_button(id, cx).into_any_element(),
-    };
-    let line = div()
-        .flex()
-        .items_center()
-        .gap(px(8.0))
-        .h(px(28.0))
-        .text_code()
-        .child(div().flex_none().size(px(7.0)).rounded_full().bg(hex(dot)))
-        .child(
-            div()
-                .id(("run-command", id))
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_color(hex(terminal::COMMAND))
-                .tooltip(ui::tooltip(run.command.clone()))
-                .child(format!("$ {first_line}")),
-        )
-        .child(
-            div()
-                .flex_none()
-                .text_color(hex(terminal::QUIET))
-                .when(run.ending.is_some(), |state| state.debug_selector(|| "run-ended".into()))
-                .child(state),
-        )
-        .child(button);
-    let end = end_of(&run.output);
-    let end = match (end.is_empty(), &run.ending) {
-        (true, None) => "No output yet.".to_owned(),
-        (true, Some(_)) => "No output.".to_owned(),
-        (false, _) => end,
-    };
-    let output = div()
-        .ml(px(15.0))
-        .mb(px(6.0))
-        .px(px(10.0))
-        .py(px(6.0))
-        .rounded(px(6.0))
-        .bg(hex(terminal::CARD))
-        .text_code()
-        .text_color(hex(terminal::QUIET))
-        .child(end);
-    div().child(line).child(output)
+impl OutputPane {
+    /// The commands that the user ran in this session, and where they go: after the commands of the session
+    /// that were there when they started.
+    pub(super) fn placed_runs(&self, session: &str) -> Vec<Placed> {
+        let runs = self.runs.all.iter().filter(|run| run.session == session);
+        let placed = runs.map(|run| Placed {
+            extra: Extra::Run(run.id),
+            after: run.after,
+            is_running: run.ending.is_none(),
+            has_failed: run.ending.as_ref().is_some_and(|ending| !ending.is_success),
+        });
+        placed.collect()
+    }
+
+    /// A command that the user ran: what it is, how it went, and Stop or, while the mouse is on it, Remove.
+    pub(super) fn run_row(&self, id: usize, cx: &Context<Self>) -> Stateful<Div> {
+        let Some(run) = self.runs.all.iter().find(|run| run.id == id) else { return div().id(("run", id)) };
+        let colors = colors(cx);
+        let group: SharedString = format!("run-{id}").into();
+        let (dot, right) = match &run.ending {
+            None => {
+                let time = clock(run.started.elapsed().as_secs_f64());
+                (Dot::Running, stop_button(id, time, cx).into_any_element())
+            }
+            Some(ending) => {
+                let color = if ending.is_success { colors.faint } else { colors.stop_text };
+                let state = div()
+                    .text_color(color)
+                    .debug_selector(|| "run-ended".into())
+                    .group_hover(group.clone(), |state| state.opacity(0.0))
+                    .child(ending.text.clone());
+                let remove = hover_action(("remove-run", id), "Remove", group.clone(), cx).on_click(
+                    cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                        cx.stop_propagation();
+                        pane.runs.all.retain(|run| run.id != id);
+                        cx.notify();
+                    }),
+                );
+                let dot = if ending.is_success { Dot::Good } else { Dot::Bad };
+                (dot, div().relative().flex().justify_end().child(state).child(remove).into_any_element())
+            }
+        };
+        let first = run.command.lines().next().unwrap_or_default();
+        let title =
+            if run.command.lines().nth(1).is_some() { format!("{first} …") } else { first.to_owned() };
+        let line = Line {
+            dot,
+            title: title.into(),
+            command: "run with ▶ from the chat".into(),
+            tag: Some("You"),
+            right,
+        };
+        line_row(("run", id), group, line, cx)
+            .cursor_pointer()
+            .tooltip(ui::tooltip(run.command.clone()))
+            .on_mouse_down(MouseButton::Left, take_press)
+            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.toggle_extra(Extra::Run(id), cx)))
+    }
+
+    /// The end of what a command of the user printed.
+    pub(super) fn run_output(&self, id: usize, cx: &Context<Self>) -> Div {
+        let Some(run) = self.runs.all.iter().find(|run| run.id == id) else { return div() };
+        let end = end_of(&run.output);
+        let end = match (end.is_empty(), &run.ending) {
+            (true, None) => "No output yet.".to_owned(),
+            (true, Some(_)) => "No output.".to_owned(),
+            (false, _) => end,
+        };
+        output_box(end, cx)
+    }
 }
 
-fn stop_button(id: usize, cx: &Context<OutputPane>) -> Stateful<Div> {
-    div()
-        .id(("stop-run", id))
-        .flex_none()
-        .px(px(10.0))
-        .h(px(22.0))
-        .flex()
-        .items_center()
-        .rounded(radius::PILL)
-        .border_1()
-        .border_color(hex(terminal::BUTTON_EDGE))
-        .text_caption()
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(hex(terminal::ERROR))
-        .cursor_pointer()
-        .hover(|button| button.bg(hex(terminal::CONTROL)))
-        .active(|button| button.bg(hex(terminal::RAISED)))
-        .on_mouse_down(MouseButton::Left, take_press)
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+fn stop_button(id: usize, time: String, cx: &Context<OutputPane>) -> Stateful<Div> {
+    pill(("stop-run", id), format!("Stop · {time}"), cx).on_click(cx.listener(
+        move |pane, _: &ClickEvent, _, cx| {
+            cx.stop_propagation();
             if let Some(run) = pane.runs.all.iter().find(|run| run.id == id) {
                 run.stop.cancel();
             }
             cx.notify();
-        }))
-        .child("Stop")
-}
-
-fn close_button(id: usize, cx: &Context<OutputPane>) -> Stateful<Div> {
-    div()
-        .id(("close-run", id))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .size(px(22.0))
-        .rounded(radius::ROW)
-        .cursor_pointer()
-        .hover(|button| button.bg(hex(terminal::CONTROL)))
-        .active(|button| button.bg(hex(terminal::RAISED)))
-        .on_mouse_down(MouseButton::Left, take_press)
-        .tooltip(ui::tooltip("Remove"))
-        .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-            pane.runs.all.retain(|run| run.id != id);
-            cx.notify();
-        }))
-        .child(icon(IconName::Close, 13.0, hex(terminal::QUIET)))
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -324,11 +306,9 @@ mod tests {
             stopped,
             duration: Duration::from_millis(1200),
         };
-        assert_eq!(
-            ending_of(&result(Some(0), false)),
-            Ending { text: "exit 0, 1.2s".into(), is_success: true }
-        );
+        assert_eq!(ending_of(&result(Some(0), false)), Ending { text: "1.2s".into(), is_success: true });
         assert!(!ending_of(&result(Some(2), false)).is_success);
-        assert_eq!(ending_of(&result(None, true)).text, "stopped, 1.2s");
+        assert_eq!(ending_of(&result(None, true)).text, "stopped · 1.2s");
+        assert_eq!(ending_of(&result(Some(2), false)).text, "exit 2 · 1.2s");
     }
 }

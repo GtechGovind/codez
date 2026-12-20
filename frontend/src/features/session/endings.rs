@@ -1,9 +1,8 @@
-//! How a task ended: the quiet Done line, the red card, or the stopped row.
+//! How a task ended: the numbers of the turn, the red card, or the stopped row.
 
 use gpui_kit::{AnyElement, ClickEvent, Context, Div, FontWeight, Window, div, prelude::*, px};
 
 use super::{
-    check::check_at,
     state::{Command, CommandResult, Ending, Entry, Failure, SessionState},
     view::SessionPage,
     words,
@@ -11,7 +10,10 @@ use super::{
 use crate::{
     app::{AppState, Overlay, Route},
     models,
-    theme::{TextStyles, colors, motion, radius, tokens::scaled},
+    theme::{
+        TextStyles, colors, motion, radius,
+        tokens::{scaled, text_size},
+    },
     ui::{Button, ButtonStyle, IconName, icon},
 };
 
@@ -19,7 +21,7 @@ pub fn ending_row(
     page: &SessionPage,
     entry: usize,
     ending: &Ending,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SessionPage>,
 ) -> AnyElement {
     // What an older ending offers makes no sense any more.
@@ -39,32 +41,33 @@ pub fn ending_row(
     }
 }
 
+/// The numbers of the turn. Only the turn under the mouse shows them, and their room stays, so that nothing
+/// moves when they come.
 fn done_line(
     page: &SessionPage,
     entry: usize,
     summary: String,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<SessionPage>,
 ) -> Div {
-    let colors = colors(cx).clone();
-    // It pops in once, when the task ends in front of the user.
-    let popped =
-        page.arrival(entry).map_or(1.0, |at| motion::spring(motion::passed(at, motion::PAYOFF, window, cx)));
-    let check = match popped == 1.0 {
-        true => icon(IconName::Check, 14.0, colors.done).into_any_element(),
-        false => check_at(14.0, colors.done, popped).into_any_element(),
-    };
+    let faint = colors(cx).faint;
+    let is_hovered = page.is_turn_hovered(entry, cx);
+    let shown = motion::glide(
+        (("turn", entry), "numbers"),
+        f32::from(u8::from(is_hovered)),
+        motion::QUICK,
+        window,
+        cx,
+    );
     div()
-        .relative()
-        .opacity(popped.min(1.0))
-        .top(px(6.0 * (1.0 - popped)))
         .flex()
-        .items_center()
+        .justify_end()
         .w_full()
-        .gap(px(8.0))
-        .child(check)
-        .text_size(scaled(13.0))
-        .text_color(colors.secondary)
+        .h(scaled(16.0))
+        .my(px(-3.0))
+        .opacity(shown)
+        .text_size(scaled(text_size::CAPTION))
+        .text_color(faint)
         .child(format!("Done {summary}"))
 }
 

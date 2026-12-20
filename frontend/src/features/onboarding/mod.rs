@@ -6,7 +6,7 @@ pub mod state;
 mod welcome;
 
 use gpui_kit::{
-    AnimationExt, App, Context, Div, Entity, FontWeight, SharedString, Stateful, Window,
+    App, Context, Div, Entity, FontWeight, SharedString, Stateful, Window,
     component::input::{InputEvent, InputState},
     div,
     prelude::*,
@@ -150,10 +150,7 @@ impl Render for Onboarding {
             Step::ConnectModel => (520.0, self.connect_model(cx)),
             Step::PickFolder => (520.0, self.pick_folder(cx)),
         };
-        let content =
-            div()
-                .child(content)
-                .with_animation(("step", step as usize), motion::gentle(), |content, t| content.opacity(t));
+        let content = motion::fade_in(div().child(content), ("step", step as usize), motion::GENTLE);
         let page = div()
             .flex()
             .flex_col()

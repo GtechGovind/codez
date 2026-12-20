@@ -1,6 +1,4 @@
-use gpui_kit::{
-    AnimationExt, AnyView, App, Context, SharedString, Window, component::tooltip::Tooltip, div, prelude::*,
-};
+use gpui_kit::{AnyView, App, Context, SharedString, Window, component::tooltip::Tooltip, div, prelude::*};
 
 use crate::theme::motion;
 
@@ -17,6 +15,6 @@ struct FadeIn(AnyView);
 
 impl Render for FadeIn {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div().child(self.0.clone()).with_animation("fade-in", motion::quick(), |card, t| card.opacity(t))
+        motion::fade_in(div().child(self.0.clone()), "fade-in", motion::QUICK)
     }
 }

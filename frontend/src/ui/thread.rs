@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use gpui_kit::{
-    App, BorderStyle, Bounds, Corners, Div, Edges, Global, Hsla, Pixels, SharedString, Window, canvas, div,
+    App, BorderStyle, Bounds, Div, Global, Hsla, PathBuilder, Pixels, SharedString, Window, canvas, div,
     fill, point, prelude::*, px, quad, size, transparent_black,
 };
 
@@ -14,7 +14,7 @@ const LINE_WIDTH: f32 = 2.0;
 /// Between the line and what is on it.
 const CLEAR: f32 = 3.0;
 /// Of the bend where a subchat's branch leaves the line.
-const BEND: f32 = 6.0;
+const BEND: f32 = 9.0;
 
 /// What the ring has to know about the open row: its id, and the colour of the ring.
 pub type Open = (SharedString, Hsla);
@@ -43,7 +43,7 @@ pub fn thread() -> Div {
     let paint = |_: Bounds<Pixels>, (), window: &mut Window, cx: &mut App| {
         let now = Instant::now();
         let is_still = cx.reduce_motion();
-        let (line, shell) = (colors(cx).thread, colors(cx).shell);
+        let line = colors(cx).thread;
         let thread = cx.default_global::<Thread>();
         // Where the rows are became known before anything is painted.
         let stops = std::mem::take(&mut thread.stops);
@@ -58,29 +58,50 @@ pub fn thread() -> Div {
         }
         let ring = open.and(thread.travel.as_ref()).map(|travel| travel.shown);
 
+        // The lines stop short of the dots and of the ring, so that nothing has to be painted over them:
+        // a box in the colour of the shell would show where the page behind is not that colour.
+        let ring_half = |ring: &Ring| ring.size / 2.0 + CLEAR;
         for strand in stops.chunk_by(|_, next| !next.is_start) {
             let (first, last) = (&strand[0], &strand[strand.len() - 1]);
-            paint_line(first.x, first.y, last.y, line, window);
             // A stop to the right of the line is a subchat: a branch bends to it.
             let is_branch = |stop: &Stop| stop.x > first.x + 1.0;
+            let mut gaps: Vec<Gap> = strand
+                .iter()
+                .filter(|stop| !is_branch(stop))
+                .map(|stop| (stop.y, stop.size / 2.0 + CLEAR))
+                .collect();
+            if let Some(ring) = ring.filter(|ring| (ring.x - first.x).abs() <= 1.0) {
+                gaps.push((ring.y, ring_half(&ring)));
+            }
+            gaps.sort_by(|a, b| a.0.total_cmp(&b.0));
+            // Where a branch ends: short of its dot, or of the ring around it.
+            let end = |stop: &Stop| {
+                let on_ring =
+                    ring.filter(|ring| (ring.x - stop.x).abs() <= 1.0 && (ring.y - stop.y).abs() <= 1.0);
+                stop.x - on_ring.map_or(0.0, |ring| ring_half(&ring)).max(stop.size / 2.0 + CLEAR)
+            };
+            // Into a branch the line turns, so it stops where the bend begins: a straight end there would
+            // stand out of the curve as a corner.
+            let bottom = |stop: &Stop| match is_branch(stop) {
+                true => stop.y - bend(first.x, end(stop)),
+                false => stop.y,
+            };
+            paint_line(first.x, first.y, bottom(last), &gaps, line, window);
             for stop in strand.iter().filter(|stop| is_branch(stop)) {
-                paint_branch(first.x, stop.x, stop.y, line, window);
+                paint_branch(first.x, end(stop), stop.y, line, window);
             }
             // The way to the open row has the colour of the ring.
             if let Some(ring) = ring.filter(|ring| (first.y..=last.y).contains(&ring.y)) {
-                paint_line(first.x, first.y, ring.y, ring.color, window);
-                if let Some(stop) = strand.iter().find(|stop| stop.open.is_some() && is_branch(stop)) {
-                    paint_branch(first.x, stop.x, stop.y, ring.color, window);
+                let branch = strand.iter().find(|stop| stop.open.is_some() && is_branch(stop));
+                let to = branch.map_or(ring.y, |stop| ring.y.min(bottom(stop)));
+                paint_line(first.x, first.y, to, &gaps, ring.color, window);
+                if let Some(stop) = branch {
+                    paint_branch(first.x, end(stop), stop.y, ring.color, window);
                 }
-            }
-            for stop in strand {
-                let side = stop.size + 2.0 * CLEAR;
-                paint_box(stop.x, stop.y, side, side / 2.0, shell, window);
             }
         }
         if let Some(ring) = ring {
             let x = ring.x;
-            paint_box(x, ring.y, ring.size + 2.0 * CLEAR, ring.radius + CLEAR, shell, window);
             let around = square(x, ring.y, ring.size);
             let width = px(ring.width);
             let (inside, radius) = (transparent_black(), px(ring.radius));
@@ -90,23 +111,57 @@ pub fn thread() -> Div {
     div().absolute().child(canvas(|_, _, _| {}, paint))
 }
 
-fn paint_line(x: f32, top: f32, bottom: f32, color: Hsla, window: &mut Window) {
-    let corner = point(px(x - LINE_WIDTH / 2.0), px(top));
-    window.paint_quad(fill(Bounds::new(corner, size(px(LINE_WIDTH), px(bottom - top))), color));
+/// What the line leaves out: the middle of a dot or of the ring, and half its height.
+type Gap = (f32, f32);
+
+/// The line from `top` down to `bottom`, broken where the `gaps`, from the top down, lie on it.
+fn paint_line(x: f32, top: f32, bottom: f32, gaps: &[Gap], color: Hsla, window: &mut Window) {
+    let mut from = top;
+    for &(y, half) in gaps {
+        if y - half > from {
+            paint_segment(x, from, (y - half).min(bottom), color, window);
+        }
+        from = from.max(y + half);
+        if from >= bottom {
+            return;
+        }
+    }
+    paint_segment(x, from, bottom, color, window);
 }
 
-/// From the line at `x` down and around a bend to the right, to the stop at `to`.
+fn paint_segment(x: f32, top: f32, bottom: f32, color: Hsla, window: &mut Window) {
+    if bottom > top {
+        let corner = point(px(x - LINE_WIDTH / 2.0), px(top));
+        window.paint_quad(fill(Bounds::new(corner, size(px(LINE_WIDTH), px(bottom - top))), color));
+    }
+}
+
+/// From the line at `x` down and around a bend to the right, to the stop at `to`. A stroked path with a quarter
+/// circle, so the bend is as smooth as the dots: the corner of a bordered box drew it with steps.
 fn paint_branch(x: f32, to: f32, y: f32, color: Hsla, window: &mut Window) {
-    let bend = BEND.min(to - x);
-    let half = LINE_WIDTH / 2.0;
-    let bounds = Bounds::from_corners(point(px(x - half), px(y - bend - half)), point(px(to), px(y + half)));
-    let corners = Corners { bottom_left: px(bend + half), ..Corners::default() };
-    let width = Edges { left: px(LINE_WIDTH), bottom: px(LINE_WIDTH), ..Edges::default() };
-    window.paint_quad(quad(bounds, corners, transparent_black(), width, color, BorderStyle::Solid));
+    // A dot too close to the line to reach: nothing to draw, and a path back to the left would cross it.
+    if to <= x {
+        return;
+    }
+    let bend = bend(x, to);
+    // How far the handles of a cubic curve reach for a quarter circle.
+    const KAPPA: f32 = 0.552_284_8;
+    let mut path = PathBuilder::stroke(px(LINE_WIDTH));
+    path.move_to(point(px(x), px(y - bend)));
+    path.cubic_bezier_to(
+        point(px(x + bend), px(y)),
+        point(px(x), px(y - bend + KAPPA * bend)),
+        point(px(x + bend - KAPPA * bend), px(y)),
+    );
+    path.line_to(point(px(to), px(y)));
+    if let Ok(path) = path.build() {
+        window.paint_path(path, color);
+    }
 }
 
-fn paint_box(x: f32, y: f32, side: f32, radius: f32, color: Hsla, window: &mut Window) {
-    window.paint_quad(fill(square(x, y, side), color).corner_radii(px(radius)));
+/// How far above its stop a branch starts to bend away from the line at `x`.
+fn bend(x: f32, to: f32) -> f32 {
+    BEND.min(to - x).max(0.0)
 }
 
 fn square(x: f32, y: f32, side: f32) -> Bounds<Pixels> {

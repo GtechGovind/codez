@@ -312,7 +312,6 @@ impl Sidebar {
         group: &FolderGroup,
         order: usize,
         shown: &Shown,
-        clock: Clock,
         cx: &Context<Self>,
     ) -> Vec<AnyElement> {
         let Some(open) = shown.get(&folder_key(group.path)) else { return Vec::new() };
@@ -335,7 +334,7 @@ impl Sidebar {
         let mut rows = vec![slot(folder, FOLDER_GAP + FOLDER_HEIGHT, *open)];
         rows.extend(group.sessions.iter().filter_map(|session| {
             let branch = branches.get(session.id.as_str()).copied().unwrap_or_default();
-            Some(self.session_row(session, ui::folder_color(order), row_of(session)?, branch, clock, cx))
+            Some(self.session_row(session, ui::folder_color(order), row_of(session)?, branch, cx))
         }));
         let key = show_all_key(group.path);
         if let Some(open) = shown.get(&key) {
@@ -370,7 +369,7 @@ impl Sidebar {
     }
 
     /// At the end of the list, and only if there is something in it.
-    fn archive_rows(&self, shown: &Shown, clock: Clock, cx: &Context<Self>) -> Vec<AnyElement> {
+    fn archive_rows(&self, shown: &Shown, cx: &Context<Self>) -> Vec<AnyElement> {
         let sessions = archived(&self.app.read(cx).sessions);
         if sessions.is_empty() {
             return Vec::new();
@@ -390,7 +389,7 @@ impl Sidebar {
             let open = shown.get(&archive_key(session))?;
             let is_subchat = session.parent.as_deref().is_some_and(|parent| ids.contains(parent));
             let branch = Branch { is_subchat, ..Branch::default() };
-            Some(self.session_row(session, color, *open, branch, clock, cx))
+            Some(self.session_row(session, color, *open, branch, cx))
         }));
         rows
     }
@@ -586,7 +585,7 @@ impl Render for Sidebar {
         let more = groups.iter().enumerate().filter(is_more).count();
         let rows = groups.iter().flat_map(|group| {
             let order = colors_of.iter().position(|folder| *folder == group.path).unwrap_or_default();
-            self.folder_rows(group, order, &shown, clock, cx)
+            self.folder_rows(group, order, &shown, cx)
         });
         let list = div()
             .id("sessions")
@@ -601,7 +600,7 @@ impl Render for Sidebar {
             .child(ui::thread())
             .children(rows)
             .children(shown.get(MORE_FOLDERS).map(|open| self.more_folders(more, *open, cx)))
-            .children(self.archive_rows(&shown, clock, cx));
+            .children(self.archive_rows(&shown, cx));
         let is_selecting = self.app.read(cx).selection.is_some();
         div()
             .flex()

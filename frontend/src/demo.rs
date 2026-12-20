@@ -115,7 +115,7 @@ pub fn steps(send: bool) -> Vec<Step> {
         ),
         step("Sidebar off and on", key("B"), &[Press(ToggleSidebar), Press(ToggleSidebar)]),
         step("Fold and unfold subchats", None, &[ToggleSubchats, ToggleSubchats]),
-        step("Session menu", None, &[SessionMenu, Close]),
+        step("Session menu", None, &[Move::SessionMenu, Close]),
         step("Delete dialog, then Cancel", None, &[AskDelete, Close]),
         step("Pick two chats, then stop picking", None, &[PickTwo, Close]),
         step(

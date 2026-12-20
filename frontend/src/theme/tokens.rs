@@ -2,6 +2,8 @@
 
 use gpui_kit::{BoxShadow, FontWeight, Hsla, Pixels, Rems, Styled, hsla, point, px, rems, rgb};
 
+use crate::preferences::GlassTint;
+
 pub const FONT: &str = "Schibsted Grotesk";
 pub const CODE_FONT: &str = "JetBrains Mono";
 /// The text size setting that shows the sizes below as they are.
@@ -12,7 +14,10 @@ pub mod text_size {
     pub const DISPLAY: f32 = 44.0;
     pub const TITLE: f32 = 28.0;
     pub const HEADING: f32 = 17.0;
-    pub const READING: f32 = 15.0;
+    /// The replies in the chat.
+    pub const READING: f32 = 15.5;
+    /// The text field of the composer, which keeps its size.
+    pub const COMPOSER: f32 = 15.0;
     /// The text of a page and of the composer's controls.
     pub const BODY: f32 = 14.0;
     /// The text of menus and of the sidebar.
@@ -38,6 +43,10 @@ pub struct Colors {
     pub shell: Hsla,
     /// The page.
     pub sheet: Hsla,
+    /// The side panel. Glass, as the shell, when the window is.
+    pub panel: Hsla,
+    /// The open chat in the sidebar. Only glass shows it.
+    pub selected_row: Hsla,
     /// What lies on the page: menus, fields, quiet buttons, the composer.
     pub card: Hsla,
     /// Grouped rows and command output.
@@ -85,8 +94,17 @@ pub struct Colors {
     pub past_day: Hsla,
     /// The dot of a chat where nothing runs.
     pub idle: Hsla,
+    /// Quieter than `secondary`: the numbers of a turn and how long a command took.
+    pub faint: Hsla,
     /// The selected part of a segmented control.
     pub raised: Hsla,
+    /// The composer keeps its colours when the page around it changes: its box, its border, its border
+    /// at rest, its quiet words and its text.
+    pub composer: Hsla,
+    pub composer_edge: Hsla,
+    pub composer_hairline: Hsla,
+    pub composer_hint: Hsla,
+    pub composer_text: Hsla,
 }
 
 impl Colors {
@@ -94,6 +112,8 @@ impl Colors {
         Self {
             shell: hex(0xEEECE8),
             sheet: hex(0xFFFFFF),
+            panel: hex(0xFFFFFF),
+            selected_row: hsla(0.0, 0.0, 0.0, 0.0),
             card: hex(0xFFFFFF),
             group: hex(0xF7F6F3),
             fill: hex(0xF2F1EE),
@@ -123,26 +143,35 @@ impl Colors {
             off: hex(0xD9D6D0),
             past_day: hex(0xC9C6C0),
             idle: hex(0xB3B0A9),
+            faint: hex(0x9A9A9E),
             raised: hex(0xFFFFFF),
+            composer: hex(0xFFFFFF),
+            composer_edge: hex(0xE5E3DF),
+            composer_hairline: hex(0xEFEDE9),
+            composer_hint: hex(0x6E6E73),
+            composer_text: hex(0x1D1D1F),
         }
     }
 
+    /// Neutral greys, so that nothing but the accent and the states has a colour.
     pub fn dark() -> Self {
         Self {
-            shell: hex(0x151516),
-            sheet: hex(0x18181A),
-            card: hex(0x1F1F21),
-            group: hex(0x1F1F21),
-            fill: hex(0x2C2C2F),
-            line: hex(0x3A3A3D),
-            hairline: hex(0x29292C),
-            sheet_edge: hex(0x343437),
-            thread: hex(0x343437),
-            ink: hex(0xF2F2F3),
-            on_ink: hex(0x1D1D1F),
-            soft: hex(0xD1D1D6),
-            secondary: hex(0xA1A1A6),
-            quiet: hex(0xA1A1A6),
+            shell: hex(0x141414),
+            sheet: hex(0x1E1E1E),
+            panel: hex(0x1E1E1E),
+            selected_row: hsla(0.0, 0.0, 1.0, 0.0),
+            card: hex(0x262626),
+            group: hex(0x232323),
+            fill: hex(0x2C2C2C),
+            line: hex(0x2F2F2F),
+            hairline: hex(0x282828),
+            sheet_edge: hex(0x2E2E2E),
+            thread: hex(0x333333),
+            ink: hex(0xECECEC),
+            on_ink: hex(0x1E1E1E),
+            soft: hex(0xD4D4D4),
+            secondary: hex(0x8E8E8E),
+            quiet: hex(0x9E9E9E),
             on_shell: hsla(0.0, 0.0, 1.0, 0.08),
             accent: hex(0x5AA2FF),
             on_accent: hex(0x0B1A2E),
@@ -154,15 +183,90 @@ impl Colors {
             done_text: hex(0x5FD08F),
             done_fill: hex(0x16301F),
             stop: hex(0xD13438),
-            stop_text: hex(0xFF8A80),
+            stop_text: hex(0xE5877E),
             stop_fill: hex(0x3A1B1B),
             ember: hex(0xF2542D),
-            off: hex(0x48484C),
-            past_day: hex(0x4A4A4E),
-            idle: hex(0x636368),
-            raised: hex(0x3A3A3D),
+            off: hex(0x484848),
+            past_day: hex(0x4A4A4A),
+            idle: hex(0x666666),
+            faint: hex(0x5E5E5E),
+            raised: hex(0x383838),
+            composer: hex(0x1F1F21),
+            composer_edge: hex(0x3A3A3D),
+            composer_hairline: hex(0x29292C),
+            composer_hint: hex(0xA1A1A6),
+            composer_text: hex(0xF2F2F3),
         }
     }
+}
+
+impl Colors {
+    /// The theme, light or dark, as glass or opaque.
+    pub fn of(is_dark: bool, glass: Option<Glass>) -> Self {
+        let base = if is_dark { Self::dark() } else { Self::light() };
+        let Some(glass) = glass else { return base };
+        let (shell, panel) = if is_dark { (0x0E0E0E, 0x181818) } else { (0xF6F6F4, 0xFAFAF8) };
+        let (shell_alpha, panel_alpha) = glass.alphas(is_dark);
+        let shell = tinted(hex(shell), glass.tint).opacity(shell_alpha);
+        let panel = tinted(hex(panel), glass.tint).opacity(panel_alpha);
+        base.glass(shell, panel, is_dark)
+    }
+
+    /// The shell and the side panel let the desktop through. The page stays nearly solid for reading, and
+    /// the quiet text on the shell gets darker or lighter, as the desktop below may be anything.
+    fn glass(self, shell: Hsla, panel: Hsla, is_dark: bool) -> Self {
+        let (selected_row, quiet) = match is_dark {
+            true => (hsla(0.0, 0.0, 1.0, 0.10), hex(0xB4B4B4)),
+            false => (hsla(0.0, 0.0, 0.0, 0.06), hex(0x48484E)),
+        };
+        Self { shell, panel, selected_row, quiet, sheet: self.sheet.opacity(0.93), ..self }
+    }
+}
+
+/// The look of glass, as the user sets it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Glass {
+    /// From 0 (nearly solid) to 100 percent (as clear as the text allows).
+    pub transparency: f32,
+    pub tint: GlassTint,
+}
+
+impl Default for Glass {
+    fn default() -> Self {
+        Self { transparency: 50.0, tint: GlassTint::Neutral }
+    }
+}
+
+impl Glass {
+    /// How opaque the shell and the side panel are: the more transparent the glass, the more of the
+    /// desktop shows. 50 is the look the glass was made with; from there it goes in a straight line to
+    /// nearly solid at 0, and to the clearest glass whose small text still reads at 100.
+    pub fn alphas(self, is_dark: bool) -> (f32, f32) {
+        let (solid, made, clear) = match is_dark {
+            true => ((0.92, 0.94), (0.5, 0.58), (0.3, 0.4)),
+            false => ((0.94, 0.95), (0.6, 0.62), (0.38, 0.44)),
+        };
+        let percent = self.transparency.clamp(0.0, 100.0);
+        let (from, to, t) =
+            if percent <= 50.0 { (solid, made, percent / 50.0) } else { (made, clear, percent / 50.0 - 1.0) };
+        let between = |from: f32, to: f32| from + (to - from) * t;
+        (between(from.0, to.0), between(from.1, to.1))
+    }
+}
+
+/// A grey of glass with the slight hue of the tint. Neutral leaves it as it is.
+pub fn tinted(color: Hsla, tint: GlassTint) -> Hsla {
+    let hue = match tint {
+        GlassTint::Neutral => return color,
+        GlassTint::Warm => 35.0,
+        GlassTint::Cool => 215.0,
+    };
+    Hsla { h: hue / 360.0, s: 0.3, ..color }
+}
+
+/// A colour of glass made solid, for what lies above the page, such as a drawer.
+pub fn solid(color: Hsla) -> Hsla {
+    Hsla { a: 1.0, ..color }
 }
 
 /// The tiles of folders and of the pages of the settings. The same in light and dark.
@@ -214,7 +318,7 @@ pub trait TextStyles: Styled + Sized {
         self.text_size(scaled(text_size::HEADING)).font_weight(FontWeight::SEMIBOLD)
     }
     fn text_reading(self) -> Self {
-        self.text_size(scaled(text_size::READING)).line_height(rems(text_size::READING * 1.65 / 16.0))
+        self.text_size(scaled(text_size::READING)).line_height(scaled(22.0))
     }
     fn text_body(self) -> Self {
         self.text_size(scaled(text_size::BODY))

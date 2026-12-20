@@ -5,7 +5,9 @@ use std::rc::Rc;
 
 use gpui_kit::{Action, App, KeyBinding, KeyBindingContextPredicate, actions};
 
-use crate::platform::MAIN_KEY;
+use crate::platform::{IS_MAC, MAIN_KEY};
+
+const SHIFT_KEY: &str = if IS_MAC { "⇧" } else { "Shift" };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserAction {
@@ -22,6 +24,7 @@ pub enum UserAction {
     OpenSettings,
     ToggleSidebar,
     FindInSession,
+    SessionMenu,
 }
 
 /// The one GPUI action: [`crate::app::AppState::run`] does what it asks for.
@@ -65,7 +68,12 @@ pub const SHORTCUTS: &[Shortcut] = &[
     shortcut(UserAction::OpenSettings, "Settings", "secondary-,", &[MAIN_KEY, ","]),
     shortcut(UserAction::ToggleSidebar, "Show or hide sidebar", "secondary-b", &[MAIN_KEY, "B"]),
     shortcut(UserAction::FindInSession, "Find in this session", "secondary-f", &[MAIN_KEY, "F"]),
+    shortcut(UserAction::SessionMenu, "Menu of the session", "shift-f10", &[SHIFT_KEY, "F10"]),
 ];
+
+/// More keys for a shortcut, which the settings do not list: the context-menu key of Windows and Linux
+/// keyboards.
+const MORE_KEYS: [(&str, UserAction); 1] = [("menu", UserAction::SessionMenu)];
 
 const fn shortcut(
     action: UserAction,
@@ -98,6 +106,10 @@ pub fn bind_keys(cx: &mut App) {
             // `load`, because only it knows what `secondary` is here.
             let binding = KeyBinding::load(shortcut.binding, action, context.clone(), false, None, cx);
             bindings.push(binding.expect("SHORTCUTS has only valid keys"));
+        }
+        for (key, action) in MORE_KEYS {
+            let binding = KeyBinding::load(key, Box::new(Run(action)), context.clone(), false, None, cx);
+            bindings.push(binding.expect("MORE_KEYS has only valid keys"));
         }
         // Where no chat takes the key, the text field still gets it.
         for (key, action) in SCROLL_KEYS {

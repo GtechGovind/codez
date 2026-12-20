@@ -64,7 +64,10 @@ impl Page {
             }
             Page::Agent => vec![RUN_WITHOUT_ASKING, SHELL, COMMAND_TIMEOUT, OUTPUT_LIMIT],
             Page::Models => vec![DEFAULT_MODEL, ENDPOINT, PRICES],
-            Page::Appearance => vec![THEME, TEXT_SIZE],
+            Page::Appearance if crate::platform::glass::IS_AVAILABLE => {
+                vec![THEME, GLASS, TRANSPARENCY, GLASS_BLUR, GLASS_TINT, TEXT_SIZE, ANIMATIONS]
+            }
+            Page::Appearance => vec![THEME, TEXT_SIZE, ANIMATIONS],
             Page::Shortcuts => SHORTCUTS.iter().map(|shortcut| row(shortcut.label, "key")).collect(),
             Page::Data => vec![SESSIONS_FOLDER],
             Page::About => vec![VERSION],
@@ -100,7 +103,13 @@ pub const ENDPOINT: Row = row("Custom address", "endpoint url gateway server");
 pub const PRICES: Row = row("Price table", "cost dollars tokens money estimate");
 
 pub const THEME: Row = row("Theme", "dark light system colour color");
+pub const GLASS: Row = row("Glass", "transparent transparency blur translucent window");
+pub const TRANSPARENCY: Row =
+    row("Transparency", "glass strength transparent see-through desktop opacity slider");
+pub const GLASS_BLUR: Row = row("Blur", "glass frosted clear transparent");
+pub const GLASS_TINT: Row = row("Tint", "glass hue warm cool neutral colour color");
 pub const TEXT_SIZE: Row = row("Text size", "font zoom");
+pub const ANIMATIONS: Row = row("Animations", "motion reduce reduced fade slide shimmer effects minimal off");
 
 pub const SESSIONS_FOLDER: Row = row("Sessions are saved in", "folder files size explorer finder");
 

@@ -55,6 +55,8 @@ pub struct SettingsView {
     search_focus: f32,
     /// The sheet that adds a key takes the focus on a click, so that Esc closes it and not the settings.
     sheet_focus: FocusHandle,
+    /// The transparency slider, which the arrow keys move.
+    transparency_focus: FocusHandle,
     /// One per [`Field`], in the same order.
     fields: [FieldInput; Field::ALL.len()],
     model: Choices,
@@ -156,6 +158,7 @@ impl SettingsView {
             search_input,
             search_focus: 0.0,
             sheet_focus: cx.focus_handle(),
+            transparency_focus: cx.focus_handle().tab_stop(true),
             model,
             key_forms,
             new_key,

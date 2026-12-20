@@ -134,6 +134,8 @@ this tree.
 `Backend` is a tokio library and GPUI has its own executor, so `bridge.rs` is the only place that
 knows about both. Nothing else touches tokio.
 
+The whole flow, with every branch, is drawn in [../flow.md](../flow.md).
+
 ## State, the domain way
 
 The frontend adds only screen words to the backend's `domain.md`:

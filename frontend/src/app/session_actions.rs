@@ -1,7 +1,12 @@
 //! What the menu of a session does: rename, pin, duplicate, copy, archive and delete.
 
 use codez_backend::domain::SessionInfo;
-use gpui_kit::{ClipboardItem, Context, Pixels, Point};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
+
+use gpui_kit::{Bounds, ClipboardItem, Context, Pixels, Point, point, px};
 
 use super::{AppEvent, AppState, Route, Status, title_of};
 use crate::features::sidebar::selection::Selection;
@@ -17,6 +22,18 @@ pub enum SessionPopup {
     Delete { id: String },
     /// The question before the chats picked in the sidebar are deleted.
     DeleteSelected,
+}
+
+/// A session's id, and where its row was drawn.
+pub type NotedRow = (String, Bounds<Pixels>);
+
+/// Where the menu opens from the keyboard. The views note where they drew what it opens at.
+#[derive(Clone, Default)]
+pub struct MenuPlaces {
+    /// The row of the open session in the sidebar, while it is on screen.
+    pub row: Rc<RefCell<Option<NotedRow>>>,
+    /// The title in the header of the session page.
+    pub title: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
 /// How a click picks chats in the sidebar.
@@ -58,6 +75,22 @@ impl AppState {
         {
             self.open_popup(SessionPopup::Rename { id }, cx);
         }
+    }
+
+    /// Opens the menu of the session on screen, below its row in the sidebar, or else below its title.
+    pub(super) fn open_current_menu(&mut self, cx: &mut Context<Self>) {
+        let Some(id) = self.current.clone().filter(|_| self.route == Route::Session) else { return };
+        if matches!(&self.popup, Some(SessionPopup::Menu { id: open, .. }) if *open == id) {
+            return self.close_popup(cx);
+        }
+        let row =
+            self.menu_places.row.borrow().as_ref().filter(|(row, _)| *row == id).map(|(_, bounds)| *bounds);
+        let place = match (row, self.menu_places.title.get()) {
+            (Some(row), _) => point(row.left() + px(8.0), row.bottom() + px(2.0)),
+            (None, Some(title)) => point(title.left(), title.bottom() + px(4.0)),
+            (None, None) => point(px(16.0), px(48.0)),
+        };
+        self.open_popup(SessionPopup::Menu { id, place }, cx);
     }
 
     pub fn ask_to_delete(&mut self, id: &str, cx: &mut Context<Self>) {

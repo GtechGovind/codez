@@ -5,8 +5,8 @@ pub mod state;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use gpui_kit::{
-    AnimationExt, AnyElement, App, Context, Div, ElementId, Entity, FontWeight, SharedString, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, Context, Div, ElementId, Entity, FontWeight, SharedString, Window, div, prelude::*, px,
+    relative,
 };
 
 use crate::{
@@ -69,7 +69,7 @@ impl UsageView {
             return numbers.into_any_element();
         }
         let id = (id, self.range as usize);
-        numbers.with_animation(id, motion::standard(), |numbers, t| numbers.opacity(t)).into_any_element()
+        motion::fade_in(numbers, id, motion::STANDARD).into_any_element()
     }
 }
 
@@ -144,7 +144,7 @@ fn bar(
     };
     let place = day.days_ago as usize;
     let (growth, size) = (ElementId::from(("bar-growth", place)), ElementId::from(("bar-height", place)));
-    let grown = motion::presence(growth, true, motion::GENTLE, window, cx).unwrap_or(1.0);
+    let grown = motion::presence(growth, true, motion::GENTLE, window, cx).map_or(1.0, motion::moving);
     let height = grown * motion::glide(size, height, motion::GENTLE, window, cx);
     let colors = colors(cx);
     let color = if day.days_ago == 0 { colors.ink } else { colors.off };

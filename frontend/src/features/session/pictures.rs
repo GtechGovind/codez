@@ -3,12 +3,13 @@
 
 use std::{
     fs,
+    hash::{DefaultHasher, Hash, Hasher},
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicUsize, Ordering},
     },
-    time::SystemTime,
+    time::{Duration, Instant, SystemTime},
 };
 
 use data_url::DataUrl;
@@ -27,6 +28,13 @@ use crate::theme::colors;
 const PICTURE: &str = "reply-picture";
 /// The widest picture in a line of text.
 const INLINE_WIDEST: f32 = 480.0;
+/// The widest picture that stands alone: the width of the chat column.
+const BLOCK_WIDEST: f32 = 680.0;
+/// An SVG picture is drawn with this many pixels for each of its points, whatever the screen.
+const SVG_SCALE: f32 = 2.0;
+/// How often a file of a picture is looked at again, to see whether it was drawn again. A missing one is
+/// looked for with each frame, to show it as soon as it is there.
+const RECHECK: Duration = Duration::from_secs(1);
 
 /// Pictures in a line of text, which open in the large view too. Those that stand alone in a paragraph
 /// are blocks of [`super::diagram::Diagrams`].
@@ -68,11 +76,41 @@ enum Picture {
     /// missing one shows as soon as it is there.
     File(PathBuf, Option<SystemTime>),
     Web(SharedString),
-    Data(SharedString),
+    Data(Data),
     /// A web address that is not loaded, see [`is_safe_to_load`], or a file on another computer, see
     /// [`is_remote`]. Its alt text shows instead.
     Refused,
 }
+
+/// A `data:` address, known by a hash of it made once: the asset cache hashes its source with each frame.
+#[derive(Debug, Clone)]
+struct Data {
+    address: Arc<str>,
+    hash: u64,
+}
+
+impl Data {
+    fn new(address: &str) -> Self {
+        let mut hasher = DefaultHasher::new();
+        address.hash(&mut hasher);
+        Self { address: address.into(), hash: hasher.finish() }
+    }
+}
+
+impl Hash for Data {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.hash.hash(state);
+    }
+}
+
+impl PartialEq for Data {
+    fn eq(&self, other: &Self) -> bool {
+        self.hash == other.hash
+            && (Arc::ptr_eq(&self.address, &other.address) || self.address == other.address)
+    }
+}
+
+impl Eq for Data {}
 
 /// Finds the picture that a reply names. `folder` is the one of the session.
 pub fn source(address: &SharedUri, folder: &Path) -> ImageSource {
@@ -84,7 +122,16 @@ pub fn source(address: &SharedUri, folder: &Path) -> ImageSource {
 
 /// A quick check of the Markdown of a reply.
 pub fn are_in(markdown: &str) -> bool {
-    markdown.contains("![") || markdown.contains("<img")
+    markdown.contains("![") || markdown.contains("<img") || markdown.lines().any(starts_a_diagram)
+}
+
+/// Whether a line opens a block of a diagram, which also has its size only once it is drawn.
+fn starts_a_diagram(line: &str) -> bool {
+    let fence = line.trim_start_matches([' ', '>', '\t']);
+    let info = fence.trim_start_matches('`');
+    let info = if info.len() == fence.len() { fence.trim_start_matches('~') } else { info };
+    let language = info.split_whitespace().next().unwrap_or_default();
+    fence.len() - info.len() >= 3 && ["mermaid", "svg"].iter().any(|kind| language.eq_ignore_ascii_case(kind))
 }
 
 /// Goes up with every picture that was loaded, and every diagram that was drawn. Its row has another
@@ -105,11 +152,56 @@ pub struct ReplyPicture {
     address: SharedString,
     alt: SharedString,
     folder: PathBuf,
+    /// Found when the text is parsed, not with each frame.
+    found: Arc<Mutex<Found>>,
+}
+
+/// Where a picture is, when that was looked at, and its size in pixels if its file tells it.
+struct Found {
+    picture: Picture,
+    at: Instant,
+    size: Option<(u32, u32)>,
+}
+
+impl Found {
+    fn new(address: &str, folder: &Path) -> Self {
+        let picture = Picture::at(address, folder);
+        let size = match &picture {
+            Picture::File(path, Some(_)) => codez_backend::attachments::picture_size(path),
+            _ => None,
+        };
+        Self { picture, at: Instant::now(), size }
+    }
 }
 
 impl ReplyPicture {
     pub fn at(address: &str, alt: &str, folder: &Path) -> Self {
-        Self { address: address.to_owned().into(), alt: alt.to_owned().into(), folder: folder.to_owned() }
+        let found = Arc::new(Mutex::new(Found::new(address, folder)));
+        Self {
+            address: address.to_owned().into(),
+            alt: alt.to_owned().into(),
+            folder: folder.to_owned(),
+            found,
+        }
+    }
+
+    /// The picture, and its size in pixels if known before it loads. A file is looked at again now and
+    /// then: one that the agent writes later shows as soon as it is there.
+    fn found(&self) -> (Picture, Option<(u32, u32)>) {
+        let mut found = self.found.lock().unwrap_or_else(|error| error.into_inner());
+        let is_due = match found.picture {
+            Picture::File(_, None) => true,
+            Picture::File(_, Some(_)) => found.at.elapsed() >= RECHECK,
+            _ => false,
+        };
+        if is_due {
+            let again = Picture::at(&self.address, &self.folder);
+            if again != found.picture {
+                *found = Found::new(&self.address, &self.folder);
+            }
+            found.at = Instant::now();
+        }
+        (found.picture.clone(), found.size)
     }
 
     pub fn element(self, id: ElementId) -> ReplyPictureView {
@@ -136,19 +228,28 @@ pub struct ReplyPictureView {
 impl RenderOnce for ReplyPictureView {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let colors = colors(cx).clone();
-        // Found again with each frame, like the pictures of the text: a file that the agent writes later
-        // shows as soon as it is there.
-        let picture = Picture::at(&self.picture.address, &self.picture.folder);
+        let (picture, known) = self.picture.found();
         let image = match window.use_asset::<Loader>(&picture, cx) {
             Some(Ok(image)) => image,
             // Its alt text instead, as the text would show it.
             Some(Err(_)) => {
                 return div().text_color(colors.secondary).child(self.picture.alt).into_any_element();
             }
-            None => return div().h(px(if self.is_inline { 16.0 } else { 24.0 })).into_any_element(),
+            // The place of the picture, if its file tells its size.
+            None => {
+                return match known {
+                    Some((width, height)) => {
+                        let (width, height) = (width as f32, height as f32);
+                        let scale = window.scale_factor();
+                        self.outer(width, scale).child(frame(width, height)).into_any_element()
+                    }
+                    None => div().h(px(if self.is_inline { 16.0 } else { 24.0 })).into_any_element(),
+                };
+            }
         };
         let size = image.size(0);
         let (width, height) = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
+        let scale = if picture.is_svg() { SVG_SCALE } else { window.scale_factor() };
         let state = diagram::state_of(self.id.clone(), window, cx);
         let title = if self.picture.alt.is_empty() { "Picture".into() } else { self.picture.alt.clone() };
         let file = file_of(&picture);
@@ -163,19 +264,18 @@ impl RenderOnce for ReplyPictureView {
             .bg(colors.fill)
             .invisible()
             .group_hover(PICTURE, |button| button.visible());
-        div()
+        let frame = frame(width, height).child(
+            img(ImageSource::from(image))
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(px(8.0))
+                .debug_selector(|| "reply-picture".into()),
+        );
+        self.outer(width, scale)
             .id(self.id)
             .group(PICTURE)
-            .relative()
-            .w(px(if self.is_inline { width.min(INLINE_WIDEST) } else { width }))
-            .when(!self.is_inline, |picture| picture.max_w_full())
-            .child(
-                img(ImageSource::from(image))
-                    .w_full()
-                    .aspect_ratio(width / height)
-                    .rounded(px(8.0))
-                    .debug_selector(|| "reply-picture".into()),
-            )
+            .child(frame)
             .child(button)
             .children(large)
             .cursor_pointer()
@@ -186,7 +286,46 @@ impl RenderOnce for ReplyPictureView {
     }
 }
 
+impl ReplyPictureView {
+    /// The box of a picture of `width` pixels, `scale` of them for each point, as wide as it shows.
+    fn outer(&self, width: f32, scale: f32) -> gpui_kit::Div {
+        div()
+            .relative()
+            .w(px(shown_width(width, scale, self.is_inline)))
+            .when(!self.is_inline, |picture| picture.max_w_full())
+    }
+}
+
+/// A box of the shape of a picture of `width` × `height` pixels, as wide as the one it is in. Its height
+/// comes from its width: an image without a height of its own would be as tall as the file, with the
+/// picture in its middle and empty space around it.
+fn frame(width: f32, height: f32) -> gpui_kit::Div {
+    div().relative().w_full().aspect_ratio(width.max(1.0) / height.max(1.0))
+}
+
+/// How wide a picture of `width` pixels shows at most: as large as on the screen it was made for, and not
+/// wider than the chat or than a line of text allows.
+fn shown_width(width: f32, scale: f32, is_inline: bool) -> f32 {
+    let widest = if is_inline { INLINE_WIDEST } else { BLOCK_WIDEST };
+    (width.max(1.0) / scale.max(1.0)).min(widest)
+}
+
 impl Picture {
+    /// Whether it is drawn from an SVG text, which has its size in points.
+    fn is_svg(&self) -> bool {
+        let ends_svg = |text: &str| text.to_ascii_lowercase().ends_with(".svg");
+        match self {
+            Self::File(path, _) => path.extension().is_some_and(|end| end.eq_ignore_ascii_case("svg")),
+            Self::Web(address) => Url::parse(address).is_ok_and(|url| ends_svg(url.path())),
+            Self::Data(data) => data
+                .address
+                .split([';', ','])
+                .next()
+                .is_some_and(|kind| ends_svg(kind) || kind.to_ascii_lowercase().ends_with("svg+xml")),
+            Self::Refused => false,
+        }
+    }
+
     fn at(address: &str, folder: &Path) -> Self {
         let starts_with =
             |start: &str| address.get(..start.len()).is_some_and(|text| text.eq_ignore_ascii_case(start));
@@ -198,7 +337,7 @@ impl Picture {
             };
         }
         if starts_with("data:") {
-            return Self::Data(address.to_owned().into());
+            return Self::Data(Data::new(address));
         }
         let Some(path) = path_of(address, folder) else { return Self::Refused };
         let modified = fs::metadata(&path).and_then(|file| file.modified()).ok();
@@ -292,7 +431,7 @@ impl Asset for Loader {
         async move {
             let image = match (resource, picture) {
                 (Some(resource), _) => resource.await,
-                (None, Picture::Data(address)) => decode(&address, svg),
+                (None, Picture::Data(data)) => decode(&data.address, svg),
                 (None, Picture::Refused) => {
                     Err(ImageCacheError::Asset("not loaded, to keep data private".into()))
                 }
@@ -320,6 +459,14 @@ fn image_in(address: &str) -> Option<Image> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_diagram_has_its_size_later_too() {
+        assert!(are_in("Here:\n\n```mermaid\ngraph TD\n```\n"));
+        assert!(are_in("> ~~~ SVG\n<svg/>\n~~~"));
+        assert!(!are_in("```rust\nlet svg = 1;\n```"));
+        assert!(!are_in("A mermaid is not a diagram."));
+    }
 
     #[test]
     fn a_picture_is_found_in_the_folder_of_the_session() {
@@ -370,5 +517,103 @@ mod tests {
         assert!(matches!(Picture::at("data:image/png;base64,aGk=", folder), Picture::Data(_)));
         assert_eq!(image_in("data:image/png;base64,aGk=").unwrap().bytes(), b"hi");
         assert!(image_in("data:text/plain,hi").is_none());
+    }
+
+    /// A black PNG of this size, made without a library: one bit for each pixel, not compressed.
+    fn png(width: u32, height: u32) -> Vec<u8> {
+        let row = 1 + width.div_ceil(8) as usize;
+        let raw = vec![0; row * height as usize];
+        let mut zlib = vec![0x78, 0x01];
+        let blocks: Vec<_> = raw.chunks(65_535).collect();
+        for (index, block) in blocks.iter().enumerate() {
+            let length = block.len() as u16;
+            zlib.push(u8::from(index + 1 == blocks.len()));
+            zlib.extend(length.to_le_bytes().into_iter().chain((!length).to_le_bytes()));
+            zlib.extend_from_slice(block);
+        }
+        let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), byte| {
+            let a = (a + u32::from(*byte)) % 65_521;
+            (a, (b + a) % 65_521)
+        });
+        zlib.extend(((b << 16) | a).to_be_bytes());
+        let mut header = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        header.extend([1, 0, 0, 0, 0]);
+        let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+        for (kind, data) in [(b"IHDR", header), (b"IDAT", zlib), (b"IEND", Vec::new())] {
+            let body = [kind.as_slice(), &data].concat();
+            file.extend((data.len() as u32).to_be_bytes());
+            file.extend(&body);
+            file.extend(crc(&body).to_be_bytes());
+        }
+        file
+    }
+
+    fn crc(bytes: &[u8]) -> u32 {
+        let mut crc = !0u32;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = if crc & 1 == 1 { (crc >> 1) ^ 0xEDB8_8320 } else { crc >> 1 };
+            }
+        }
+        !crc
+    }
+
+    struct Column {
+        picture: ReplyPicture,
+        width: f32,
+    }
+
+    impl Render for Column {
+        fn render(&mut self, _: &mut Window, _: &mut gpui_kit::Context<Self>) -> impl IntoElement {
+            div().w(px(self.width)).child(self.picture.clone().element("picture".into()))
+        }
+    }
+
+    /// The size that a picture shows in a column this wide, on a screen of two pixels for each point.
+    fn shown_in(width: f32, cx: &mut gpui_kit::TestAppContext) -> gpui_kit::Size<gpui_kit::Pixels> {
+        let folder = tempfile::tempdir().unwrap();
+        fs::write(folder.path().join("plan.png"), png(3040, 2180)).unwrap();
+        let picture = ReplyPicture::at("plan.png", "Plan", folder.path());
+        assert_eq!(picture.found().1, Some((3040, 2180)), "known before it loads");
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::theme::apply(&crate::preferences::Preferences::default(), cx);
+        });
+        let (_, cx) = cx.add_window_view(move |_, _| Column { picture, width });
+        for _ in 0..50 {
+            cx.run_until_parked();
+            cx.update(|window, _| window.refresh());
+            cx.run_until_parked();
+            if let Some(bounds) = cx.debug_bounds("reply-picture") {
+                return bounds.size;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        panic!("the picture did not load")
+    }
+
+    #[gpui_kit::test]
+    fn a_large_picture_is_as_tall_as_it_shows(cx: &mut gpui_kit::TestAppContext) {
+        let size = shown_in(680.0, cx);
+        assert_eq!(size.width, px(680.0));
+        assert!((f32::from(size.height) - 680.0 * 2180.0 / 3040.0).abs() < 1.0, "{size:?}");
+    }
+
+    #[gpui_kit::test]
+    fn a_picture_in_a_narrow_column_keeps_its_shape(cx: &mut gpui_kit::TestAppContext) {
+        let size = shown_in(400.0, cx);
+        assert_eq!(size.width, px(400.0));
+        assert!((f32::from(size.height) - 400.0 * 2180.0 / 3040.0).abs() < 1.0, "{size:?}");
+    }
+
+    #[test]
+    fn a_data_address_is_known_by_its_hash() {
+        let address = "data:image/png;base64,aGk=";
+        assert_eq!(Picture::at(address, Path::new("")), Picture::at(address, Path::new("")));
+        assert_ne!(
+            Picture::at(address, Path::new("")),
+            Picture::at("data:image/png;base64,aGl=", Path::new(""))
+        );
     }
 }

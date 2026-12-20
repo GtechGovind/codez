@@ -3,7 +3,7 @@
 use std::time::{Duration, Instant};
 
 use codez_app::{
-    app::AppState,
+    app::{AppEvent, AppState},
     bridge::Bridge,
     features::output::{OutputPane, state::Row},
     theme,
@@ -78,12 +78,14 @@ fn click(place: Point<Pixels>, cx: &mut VisualTestContext) {
 fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
     let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
     let (_, pane, cx) = open(&home, &tokio, cx);
-    assert_eq!(rows(&pane, cx).len(), 5, "the folder, the command, the button, the end and the edge");
+    assert_eq!(rows(&pane, cx).len(), 2, "the turn and the command, which went well and is closed");
+    click(place(&pane, 1, cx), cx);
+    assert_eq!(rows(&pane, cx).len(), 6, "the box: its top, the end of the output, the button and its foot");
     let started = Instant::now();
-    let more = place(&pane, 2, cx);
+    let more = place(&pane, 4, cx);
     click(more, cx);
     eprintln!("all lines show after {:?}", started.elapsed());
-    assert_eq!(rows(&pane, cx).len(), LINES / 100 + 3);
+    assert_eq!(rows(&pane, cx).len(), LINES / 100 + 4);
 
     let started = Instant::now();
     const FRAMES: u32 = 50;
@@ -97,22 +99,23 @@ fn a_hundred_thousand_lines_stay_fast(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_click_on_a_command_folds_its_card(cx: &mut TestAppContext) {
+fn a_click_on_a_command_opens_it_and_a_click_on_a_turn_folds_it(cx: &mut TestAppContext) {
     let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
     let (_, pane, cx) = open(&home, &tokio, cx);
-    let whole = rows(&pane, cx);
+    let closed = rows(&pane, cx);
+    assert!(matches!(closed[..], [Row::Turn { is_open: true, .. }, Row::Head { is_open: Some(false), .. }]));
 
-    let output = place(&pane, 3, cx);
-    click(output, cx);
-    assert_eq!(rows(&pane, cx), whole, "a click on the output folds nothing");
+    click(place(&pane, 1, cx), cx);
+    let open = rows(&pane, cx);
+    assert!(matches!(open[1], Row::Head { is_open: Some(true), .. }));
+    click(place(&pane, 3, cx), cx);
+    assert_eq!(rows(&pane, cx), open, "a click on the output closes nothing");
 
-    let head = place(&pane, 1, cx);
-    click(head, cx);
-    assert!(matches!(rows(&pane, cx)[..], [Row::Folder(_), Row::Head { is_open: Some(false), .. }]));
+    click(place(&pane, 1, cx), cx);
+    assert_eq!(rows(&pane, cx), closed);
 
-    let head = place(&pane, 1, cx);
-    click(head, cx);
-    assert_eq!(rows(&pane, cx), whole);
+    click(place(&pane, 0, cx), cx);
+    assert!(matches!(rows(&pane, cx)[..], [Row::Turn { is_open: false, .. }]));
 }
 
 #[gpui_kit::test]
@@ -154,4 +157,53 @@ fn live_output_follows_the_end_unless_the_user_scrolled_up(cx: &mut TestAppConte
     assert!(!is_at_end(cx), "the user scrolled up");
     run("c", cx);
     assert_eq!(top(cx), before, "what the user reads stays where it is");
+}
+
+#[gpui_kit::test]
+fn a_command_clicked_in_the_chat_opens_its_folded_turn(cx: &mut TestAppContext) {
+    let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+    let (app, pane, cx) = open(&home, &tokio, cx);
+    app.update(cx, |app, cx| {
+        let session = app.session_mut().unwrap();
+        session.start(&"go on".into(), Instant::now());
+        let call = ToolCall {
+            id: "b".into(),
+            tool: "bash".into(),
+            input: json!({ "command": "ls" }),
+            signatures: Vec::new(),
+        };
+        session.apply(Event::ToolStarted { call }, Instant::now());
+        session.apply(
+            Event::ToolFinished { call_id: "b".into(), output: "src\n[exit 0, 0.1s]".into() },
+            Instant::now(),
+        );
+        cx.notify();
+    });
+    assert!(matches!(rows(&pane, cx)[0], Row::Turn { is_open: false, .. }), "the turn before is folded");
+
+    app.update(cx, |app, cx| app.show_commands(0..1, cx));
+    let rows = rows(&pane, cx);
+    assert!(matches!(rows[0], Row::Turn { is_open: true, .. }));
+    assert!(matches!(rows[1], Row::Head { card: 0, is_open: Some(true), .. }), "{rows:?}");
+}
+
+#[gpui_kit::test]
+fn in_chat_on_an_open_turn_asks_the_chat_and_keeps_the_turn_open(cx: &mut TestAppContext) {
+    let (home, tokio) = (tempdir().unwrap(), Runtime::new().unwrap());
+    let (app, pane, cx) = open(&home, &tokio, cx);
+    let asked = std::rc::Rc::new(std::cell::Cell::new(None));
+    let seen = asked.clone();
+    cx.update(|_, cx| {
+        cx.subscribe(&app, move |_, event: &AppEvent, _| {
+            if let AppEvent::ShowInChat(entry) = event {
+                seen.set(Some(*entry));
+            }
+        })
+        .detach()
+    });
+    cx.run_until_parked();
+    let bounds = pane.read_with(cx, |pane, _| pane.list.bounds_for_item(0)).expect("the turn is on screen");
+    click(point(bounds.right() - px(55.0), bounds.top() + px(20.0)), cx);
+    assert_eq!(asked.get(), Some(0), "the message of the turn is the first entry");
+    assert!(matches!(rows(&pane, cx)[0], Row::Turn { is_open: true, .. }), "the turn did not fold");
 }

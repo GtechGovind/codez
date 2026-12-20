@@ -3,8 +3,8 @@
 use std::{collections::HashMap, ops::Range};
 
 use gpui_kit::{
-    App, Context, Entity, EntityId, ListOffset, Window, base::text::RangeHighlight,
-    component::text::TextViewState, prelude::*, px,
+    App, Context, Entity, EntityId, Window, base::text::RangeHighlight, component::text::TextViewState,
+    prelude::*,
 };
 
 use super::{
@@ -13,11 +13,7 @@ use super::{
 };
 use crate::{
     app::AppEvent,
-    features::session::{
-        chat::Chat,
-        state::Row,
-        view::{FADE, SessionPage},
-    },
+    features::session::{chat::Chat, state::Row, view::SessionPage},
     theme::colors,
 };
 
@@ -160,19 +156,8 @@ impl SessionPage {
         else {
             return;
         };
-        let Some(chat) = self.chat_mut() else { return };
-        let Some(row) = chat.row_of(entry) else { return };
-        chat.list.pause_following_tail();
-        let is_on_screen = chat.list.bounds_for_item(row).is_some_and(|bounds| {
-            let screen = chat.list.viewport_bounds();
-            // The list leaves its own padding out of the bounds, and the end of the screen is faded.
-            bounds.top() >= screen.top() && bounds.bottom() + px(2.0 * FADE) <= screen.bottom()
-        });
-        if !is_on_screen {
-            chat.list.scroll_to(ListOffset { item_ix: row, offset_in_item: px(0.0) });
-            // Some of what is above it, to know where one is.
-            chat.list.scroll_by(px(-60.0));
-        }
+        let Some(row) = self.reveal_entry(entry) else { return };
+        let Some(chat) = self.chat() else { return };
         // In a long text the match may still be outside the screen.
         if let Some(text) = chat.text(row) {
             let _ = text.update(cx, |text, cx| text.reveal_range(range, cx));

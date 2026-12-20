@@ -141,7 +141,7 @@ pub fn error_sentence(error: &str) -> String {
     format!("{}.", capitalized(&words.join(" ")))
 }
 
-fn capitalized(text: &str) -> String {
+pub fn capitalized(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {
         Some(first) => first.to_uppercase().chain(chars).collect(),

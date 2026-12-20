@@ -1,37 +1,51 @@
-//! The Files tab: the files that Codez wrote in this session, as they are now.
+//! The Files tab: the files that Codez wrote in this session, each with its + and − lines, and below them the
+//! change of the selected one.
+
+#[path = "files_diff.rs"]
+mod diff;
 
 use std::{
+    collections::HashMap,
     fs,
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     time::Duration,
 };
 
+use diff::{Counts, DiffRows, DiffText, line_diff};
 use gpui_kit::{
     ClickEvent, Context, Div, FontWeight, Pixels, SharedString, Stateful, Task, div, prelude::*, px,
 };
 
 use super::{
     OutputPane,
-    state::{WrittenFile, lines_text, written_files},
+    state::{WrittenFile, written_files},
     text::LongText,
 };
 use crate::{
     app::SessionState,
-    theme::{TextStyles, Theme, code, colors, radius},
-    ui::{self, Button, ButtonStyle, IconName, round_button},
+    features::session::{hints::deed, plain_words::ADDED},
+    theme::{Colors, TextStyles, Theme, code, colors, radius, tokens::scaled},
+    ui,
 };
 
 /// A larger file opens only in its own app.
 const LARGEST: u64 = 1_000_000;
-/// The others are in a list below the file, of at most this height.
-const LIST_HEIGHT: f32 = 150.0;
+/// The list of files on top is at most this high, and scrolls.
+const LIST_HEIGHT: f32 = 186.0;
 /// A task can write many files quickly, and each one would be read.
 const PAUSE: Duration = Duration::from_millis(80);
 
 #[derive(Default)]
 pub(super) struct Files {
+    /// A file without a known change, such as one that a link in a reply showed, with the colours of its code.
     text: LongText,
+    /// The change of the shown file, when the text that it replaced is known.
+    diff: Option<DiffText>,
     all: Vec<WrittenFile>,
+    /// The + and − lines of each file, at the command that changed it last. `None`: not known.
+    counts: HashMap<PathBuf, (usize, Option<Counts>)>,
+    counting: Option<Task<()>>,
     /// What `all` was made from, so that it is not made again on every render.
     made_from: Option<Commands>,
     /// Of the session when `made_from` was checked. The same revision has the same commands.
@@ -44,8 +58,9 @@ pub(super) struct Files {
     line: Option<usize>,
     /// The line that the link asked for, shown in the note.
     shown_line: Option<usize>,
-    /// The path and the command of the file in the text area, or on its way there.
-    read: Option<(PathBuf, usize)>,
+    /// The path and the command of the file in the text area, or on its way there, and whether that command
+    /// had ended: a file is read again once the command that writes it ends.
+    read: Option<(PathBuf, usize, bool)>,
     /// Why the text area does not show the file as it is now, for example because it was deleted.
     note: Option<&'static str>,
     /// It cannot be read, and Codez did not write its text.
@@ -57,6 +72,20 @@ pub(super) struct Files {
 /// The session, how many commands it has, how many of them ended, and the length of their text. The files
 /// change only when one of these does.
 type Commands = (String, usize, usize, usize);
+
+/// A file to read, with what the session knows of the text that it had before.
+struct Source {
+    file: WrittenFile,
+    /// What the last command added at its end, with `>>`.
+    appended: Option<String>,
+}
+
+/// The file as it is now, a note why it is not, and the text that it had before, if that is known.
+struct Read {
+    text: String,
+    note: Option<&'static str>,
+    old: Option<String>,
+}
 
 impl Files {
     /// Shows the file at this full path.
@@ -83,6 +112,11 @@ impl Files {
         (self.line, self.shown_line) = (line, line);
     }
 
+    /// How many files Codez wrote in the session: the number in the header of the tab.
+    pub(super) fn count(&self) -> usize {
+        self.all.len()
+    }
+
     fn shown(&self) -> Option<&WrittenFile> {
         let picked = self.all.iter().find(|file| Some(&file.path) == self.picked.as_ref());
         let linked = self.linked.as_ref().filter(|file| Some(&file.path) == self.picked.as_ref());
@@ -92,6 +126,13 @@ impl Files {
     /// Whether the file was not written by Codez, but shown from a link.
     fn is_linked(file: &WrittenFile) -> bool {
         file.command == usize::MAX
+    }
+
+    fn counts_of(&self, file: &WrittenFile) -> Option<Counts> {
+        self.counts
+            .get(&file.path)
+            .filter(|(command, _)| *command == file.command)
+            .and_then(|(_, counts)| *counts)
     }
 }
 
@@ -109,103 +150,357 @@ fn content_of(file: &WrittenFile) -> Option<(String, Option<&'static str>)> {
     file.content.clone().map(|content| (content, Some(note)))
 }
 
+/// The text of a file before the session changed it: none for a file that Codez wrote in full, the last
+/// commit for a changed file in git, or the text without what `>>` added at its end.
+fn old_text(source: &Source, now: &str) -> Option<String> {
+    if Files::is_linked(&source.file) {
+        return None;
+    }
+    if source.file.is_new {
+        return Some(String::new());
+    }
+    committed(&source.file.path).or_else(|| {
+        let appended = source.appended.as_deref()?;
+        now.strip_suffix(appended).map(str::to_owned)
+    })
+}
+
+/// The text of a file in the last commit of its git repository, with the line ends of a checkout.
+fn committed(path: &Path) -> Option<String> {
+    let (folder, name) = (path.parent()?, path.file_name()?.to_str()?);
+    let mut git = Command::new("git");
+    git.arg("-C").arg(folder).args(["cat-file", "--filters", &format!("HEAD:./{name}")]);
+    git.stdin(Stdio::null()).stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window flashes.
+        git.creation_flags(0x0800_0000);
+    }
+    let output = git.output().ok().filter(|output| output.status.success())?;
+    String::from_utf8(output.stdout).ok()
+}
+
+fn read(source: &Source) -> Option<Read> {
+    let (text, note) = content_of(&source.file)?;
+    let old = old_text(source, &text);
+    Some(Read { text, note, old })
+}
+
+/// What the last command of a file added at its end, if it only added.
+fn appended_of(session: &SessionState, file: &WrittenFile) -> Option<String> {
+    let command = session.commands().nth(file.command)?;
+    deed(command).filter(|words| words.verb == ADDED).and(file.content.clone())
+}
+
+/// Whether the command that wrote a file ended, so that the file is as it left it. A file from a link has
+/// no command.
+fn has_ended(session: Option<&SessionState>, file: &WrittenFile) -> bool {
+    let command = session.and_then(|session| session.commands().nth(file.command));
+    command.is_none_or(|command| command.result.is_some())
+}
+
 fn commands_of(session: &SessionState) -> Commands {
     let ended = session.commands().filter(|command| command.result.is_some()).count();
     let bytes = session.commands().map(|command| command.text.len()).sum();
     (session.info.id.clone(), session.commands().count(), ended, bytes)
 }
 
+/// The file name, and its folder with a `/` at the end.
+fn name_and_folder(name: &str) -> (&str, &str) {
+    match name.rfind(['/', '\\']) {
+        Some(end) => (&name[end + 1..], &name[..=end]),
+        None => (name, ""),
+    }
+}
+
 impl OutputPane {
-    /// Reads the shown file again after each command that changed it.
+    /// Keeps the list of files, and reads the shown file again after each command that changed it.
     pub(super) fn update_files(&mut self, rem: Pixels, cx: &mut Context<Self>) {
-        if self.tab != super::Tab::Files {
-            return;
-        }
         let session = self.app.read(cx).session();
         let revision = session.map(SessionState::revision);
         if revision.is_none() || revision != self.files.revision {
             self.files.revision = revision;
             let made_from = session.map(commands_of);
+            let id_of =
+                |made_from: &Option<Commands>| made_from.as_ref().map(|made_from| made_from.0.clone());
+            if id_of(&made_from) != id_of(&self.files.made_from) {
+                // What another session showed and counted is not of this one.
+                let files = &mut self.files;
+                (files.picked, files.linked, files.line, files.shown_line) = (None, None, None, None);
+                (files.counts, files.counting) = (HashMap::new(), None);
+            }
             if made_from != self.files.made_from {
                 self.files.all = session.map(written_files).unwrap_or_default();
                 self.files.made_from = made_from;
             }
         }
+        // The list is kept for the number in the header, but only the tab reads the files.
+        if self.tab != super::Tab::Files {
+            return;
+        }
+        self.count_files(cx);
         let is_dark = cx.global::<Theme>().is_dark;
         // Compared without a copy, because a file that Codez wrote carries its whole text.
         let shown = self.files.shown();
+        let ended = shown.is_some_and(|file| has_ended(self.app.read(cx).session(), file));
         let is_read = match (shown, &self.files.read) {
-            (Some(file), Some((path, command))) => file.path == *path && file.command == *command,
+            (Some(file), Some((path, command, was_ended))) => {
+                file.path == *path && file.command == *command && ended == *was_ended
+            }
             (None, None) => true,
             _ => false,
         };
         if is_read && is_dark == self.files.is_dark {
-            if self.files.reading.is_none()
-                && let Some(line) = self.files.line.take()
-            {
-                self.files.text.scroll_to_line(line, rem);
+            if self.files.reading.is_none() {
+                self.scroll_file(rem);
             }
             return;
         }
         let shown = shown.cloned();
-        let read = shown.as_ref().map(|file| (file.path.clone(), file.command));
-        (self.files.read, self.files.is_dark) = (read, is_dark);
+        let read_now = shown.as_ref().map(|file| (file.path.clone(), file.command, ended));
+        (self.files.read, self.files.is_dark) = (read_now, is_dark);
         let Some(file) = shown else { return };
+        let appended = self.app.read(cx).session().and_then(|session| appended_of(session, &file));
+        let source = Source { file, appended };
         let colors = colors(cx).clone();
         self.files.reading = Some(cx.spawn(async move |pane, cx| {
             cx.background_executor().timer(PAUSE).await;
             let read = cx.background_executor().spawn(async move {
-                let (text, note) = content_of(&file)?;
-                let ending = file.path.extension().and_then(|ending| ending.to_str()).unwrap_or_default();
+                let Read { text, note, old } = read(&source)?;
                 // A tab has no width in a list of lines.
                 let shown = text.replace('\t', "    ");
-                let marks = code::highlights(ending, &shown, &colors, is_dark);
-                Some((text, shown, marks, note))
+                let diff = old.map(|old| DiffRows::of(&line_diff(&old.replace('\t', "    "), &shown)));
+                let marks = match diff {
+                    Some(_) => Vec::new(),
+                    None => {
+                        let path = &source.file.path;
+                        let ending = path.extension().and_then(|ending| ending.to_str()).unwrap_or_default();
+                        code::highlights(ending, &shown, &colors, is_dark)
+                    }
+                };
+                Some((source.file, text, shown, marks, note, diff))
             });
             let read = read.await;
             let _ = pane.update(cx, |pane, cx| {
                 pane.files.is_missing = read.is_none();
-                let (text, shown, marks, note) = read.unwrap_or_default();
+                let (text, shown, marks, note, diff) = match read {
+                    Some((file, text, shown, marks, note, diff)) => {
+                        if let Some(diff) = &diff {
+                            pane.files.counts.insert(file.path, (file.command, Some(diff.counts)));
+                        }
+                        (text, shown, marks, note, diff)
+                    }
+                    None => Default::default(),
+                };
                 pane.files.note = note;
                 pane.files.text.show(text, &shown, &marks);
+                pane.files.diff = diff.map(DiffText::new);
                 pane.files.reading = None;
-                if let Some(line) = pane.files.line.take() {
-                    pane.files.text.scroll_to_line(line, rem);
+                // A change opens at its first changed line, unless a link asked for a line.
+                if pane.files.line.is_none()
+                    && let Some(diff) = &mut pane.files.diff
+                {
+                    diff.scroll_to(None, rem);
                 }
+                pane.scroll_file(rem);
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Scrolls to the line that a link asked for, once.
+    fn scroll_file(&mut self, rem: Pixels) {
+        let Some(line) = self.files.line.take() else { return };
+        match &mut self.files.diff {
+            Some(diff) => diff.scroll_to(Some(line), rem),
+            None => self.files.text.scroll_to_line(line, rem),
+        }
+    }
+
+    /// Counts the + and − lines of the files whose last change is not counted yet.
+    fn count_files(&mut self, cx: &mut Context<Self>) {
+        if self.files.counting.is_some() {
+            return;
+        }
+        let session = self.app.read(cx).session();
+        // A file is counted once the command that writes it ended, and not again.
+        let uncounted = self.files.all.iter().filter(|file| {
+            has_ended(session, file)
+                && self.files.counts.get(&file.path).is_none_or(|(command, _)| *command != file.command)
+        });
+        let sources: Vec<_> = uncounted
+            .map(|file| Source {
+                appended: session.and_then(|session| appended_of(session, file)),
+                file: file.clone(),
+            })
+            .collect();
+        if sources.is_empty() {
+            return;
+        }
+        self.files.counting = Some(cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(PAUSE).await;
+            let counted = cx.background_executor().spawn(async move {
+                let count = |source: Source| {
+                    let counts = read(&source).and_then(|Read { text, old, .. }| {
+                        old.map(|old| diff::counts(&line_diff(&old, &text)))
+                    });
+                    (source.file.path, (source.file.command, counts))
+                };
+                sources.into_iter().map(count).collect::<Vec<_>>()
+            });
+            let counted = counted.await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.files.counts.extend(counted);
+                pane.files.counting = None;
                 cx.notify();
             });
         }));
     }
 
     pub(super) fn files(&self, cx: &Context<Self>) -> Div {
-        let page = div().flex().flex_col().flex_1().min_h_0().pt(px(8.0));
-        let secondary = colors(cx).secondary;
+        let page = div().flex().flex_col().flex_1().min_h_0();
+        let colors = colors(cx);
         let Some(file) = self.files.shown() else {
-            let note = div().px(px(16.0)).py(px(8.0)).text_caption().text_color(secondary);
-            return page.child(note.child("The files that Codez writes in this session show here."));
+            let note = div().px(px(16.0)).py(px(8.0)).text_caption().text_color(colors.secondary);
+            return page
+                .pt(px(8.0))
+                .child(note.child("The files that Codez writes in this session show here."));
         };
         let code = div()
             .flex_1()
             .min_h_0()
-            .mt(px(3.0))
+            .mt(px(10.0))
             .mx(px(14.0))
             .mb(px(14.0))
-            .py(px(2.0))
-            .pl(px(4.0))
-            .pr(px(4.0))
-            .rounded(px(10.0))
-            .bg(colors(cx).group)
-            .map(|code| match self.files.is_missing {
-                true => code.p(px(14.0)).text_ui().text_color(secondary).child("This file cannot be shown."),
-                false => code.child(self.files.text.element()),
+            .py(px(4.0))
+            .rounded(px(8.0))
+            .overflow_hidden()
+            .bg(colors.group)
+            .map(|code| match (self.files.is_missing, &self.files.diff) {
+                (true, _) => code
+                    .p(px(14.0))
+                    .text_ui()
+                    .text_color(colors.secondary)
+                    .child("This file cannot be shown."),
+                (false, Some(diff)) => code.child(diff.element(colors)),
+                (false, None) => code.px(px(4.0)).child(self.files.text.element()),
             });
-        page.child(self.file_name(file, cx))
-            .child(self.file_tools(file, cx))
+        page.children(self.file_list(file, cx))
+            .child(self.file_name(file, cx))
+            .children(self.file_note(file, colors))
             .child(code)
-            .children(self.other_files(file, cx))
     }
 
+    /// The files that Codez wrote, the last one first. A click shows one.
+    fn file_list(&self, shown: &WrittenFile, cx: &Context<Self>) -> Option<Stateful<Div>> {
+        let colors = colors(cx);
+        let rows: Vec<_> = self
+            .files
+            .all
+            .iter()
+            .rev()
+            .enumerate()
+            .map(|(index, file)| self.file_row(index, file, file.path == shown.path, colors, cx))
+            .collect();
+        let list = div()
+            .id("files")
+            .flex()
+            .flex_col()
+            .flex_none()
+            .gap(px(4.0))
+            .max_h(px(LIST_HEIGHT))
+            .overflow_y_scroll()
+            .px(px(6.0))
+            .pt(px(6.0))
+            .pb(px(10.0))
+            .border_b_1()
+            .border_color(colors.hairline);
+        (self.files.count() > 0).then(|| list.children(rows))
+    }
+
+    fn file_row(
+        &self,
+        index: usize,
+        file: &WrittenFile,
+        is_shown: bool,
+        colors: &Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let (name, folder) = name_and_folder(&file.name);
+        let counts = self.files.counts_of(file).map(|Counts { added, removed }| {
+            div()
+                .flex()
+                .flex_none()
+                .gap(px(4.0))
+                .text_size(scaled(11.5))
+                .when(added > 0 || removed == 0, |line| {
+                    line.child(div().text_color(colors.done_text).child(format!("+{added}")))
+                })
+                .when(removed > 0, |line| {
+                    line.child(div().text_color(colors.stop_text).child(format!("−{removed}")))
+                })
+        });
+        let tag = div()
+            .flex_none()
+            .px(px(8.0))
+            .rounded(radius::PILL)
+            .bg(colors.line)
+            .text_size(scaled(11.0))
+            .text_color(colors.secondary)
+            .child(if file.is_new { "New" } else { "Changed" });
+        let path = file.path.clone();
+        let (hovered, pressed) = (colors.fill, colors.line);
+        let text = div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_w_0()
+            .child(
+                div()
+                    .truncate()
+                    .text_size(scaled(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name.to_owned()),
+            )
+            .when(!folder.is_empty(), |text| {
+                text.child(
+                    div()
+                        .truncate()
+                        .text_ellipsis_start()
+                        .font_family(crate::theme::tokens::CODE_FONT)
+                        .text_size(scaled(11.5))
+                        .text_color(colors.secondary)
+                        .child(folder.to_owned()),
+                )
+            });
+        div()
+            .id(("file", index))
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(40.0))
+            .px(px(8.0))
+            .py(px(3.0))
+            .rounded(radius::ROW)
+            .cursor_pointer()
+            .when(is_shown, |row| row.bg(hovered))
+            .hover(move |row| row.bg(hovered))
+            .active(move |row| row.bg(pressed))
+            .tooltip(ui::tooltip(SharedString::from(file.path.display().to_string())))
+            .child(text)
+            .children(counts)
+            .child(tag)
+            .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
+                pane.files.pick(path.clone());
+                cx.notify();
+            }))
+    }
+
+    /// The shown file's name, with Open and Copy path.
     fn file_name(&self, file: &WrittenFile, cx: &Context<Self>) -> Div {
+        let colors = colors(cx);
         let full_path = SharedString::from(file.path.display().to_string());
         let (copied, opened) = (full_path.to_string(), file.path.clone());
         let name = div()
@@ -213,122 +508,64 @@ impl OutputPane {
             .flex_1()
             .min_w_0()
             .truncate()
-            .text_ellipsis_start()
-            .text_code()
+            .text_size(scaled(13.0))
             .font_weight(FontWeight::MEDIUM)
-            .child(file.name.clone())
+            .child(name_and_folder(&file.name).0.to_owned())
             .tooltip(ui::tooltip(full_path));
-        let copy = small_button("copy-path", IconName::Copy, "Copy the path", cx)
+        let action = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .cursor_pointer()
+                .text_color(colors.secondary)
+                .hover(|action| action.text_color(colors.ink))
+                .child(label)
+        };
+        // Opening a script or a program would run what the AI wrote: show it in its folder instead.
+        let open = action("open-file", "Open").on_click(move |_, _, cx| {
+            if opens_as_program(&opened) { cx.reveal_path(&opened) } else { cx.open_with_system(&opened) }
+        });
+        let copy = action("copy-path", "Copy path")
             .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| pane.copy(copied.clone(), cx)));
-        let open =
-            Button::new("open-file", "Open", ButtonStyle::Secondary).small().on_click(move |_, _, cx| {
-                // Opening a script or a program would run what the AI wrote: show it in its folder instead.
-                if opens_as_program(&opened) { cx.reveal_path(&opened) } else { cx.open_with_system(&opened) }
-            });
-        div().flex().flex_none().items_center().gap(px(8.0)).px(px(14.0)).child(name).child(copy).child(open)
-    }
-
-    fn file_tools(&self, file: &WrittenFile, cx: &Context<Self>) -> Div {
-        let kind = match (Files::is_linked(file), self.files.shown_line) {
-            (true, Some(line)) => format!("Line {line}"),
-            (true, None) => "From the chat".to_owned(),
-            (false, Some(line)) if self.files.picked.as_ref() == Some(&file.path) => format!("Line {line}"),
-            (false, _) if file.is_new => "Written in full".to_owned(),
-            (false, _) => "Changed file".to_owned(),
-        };
-        let text = &self.files.text;
-        let note = match (self.files.is_missing, self.files.note) {
-            (true, _) => kind.clone(),
-            (false, None) => format!("{kind} · {}", lines_text(text.line_count)),
-            (false, Some(note)) => format!("{kind} · {note}"),
-        };
-        let wrap_label = if text.wraps { "Do not wrap long lines" } else { "Wrap long lines" };
-        let wrap = small_button("wrap-file", IconName::Wrap, wrap_label, cx).on_click(cx.listener(
-            |pane, _: &ClickEvent, _, cx| {
-                pane.files.text.toggle_wrap();
-                cx.notify();
-            },
-        ));
-        let copy = small_button("copy-file", IconName::Copy, "Copy the file", cx)
-            .on_click(cx.listener(|pane, _: &ClickEvent, _, cx| pane.copy(pane.files.text.text.clone(), cx)));
+        let actions = div()
+            .flex()
+            .flex_none()
+            .gap(px(4.0))
+            .text_size(scaled(11.5))
+            .child(open)
+            .child(div().text_color(colors.secondary).child("·"))
+            .child(copy);
         div()
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(4.0))
-            .pt(px(3.0))
+            .gap(px(8.0))
+            .pt(px(12.0))
             .px(px(14.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .text_caption()
-                    .text_color(colors(cx).secondary)
-                    .when(self.files.shown_line.is_some(), |note| note.debug_selector(|| "file-line".into()))
-                    .child(note),
-            )
-            .child(wrap)
-            .child(copy)
+            .child(name)
+            .child(actions)
     }
 
-    /// A click shows the file.
-    fn other_files(&self, shown: &WrittenFile, cx: &Context<Self>) -> Option<Stateful<Div>> {
-        let colors = colors(cx);
-        let (hovered, pressed) = (colors.fill, colors.line);
-        let others = self.files.all.iter().rev().filter(|file| file.path != shown.path);
-        let rows: Vec<_> = others
-            .enumerate()
-            .map(|(index, file)| {
-                let (name, path) = (file.name.clone(), file.path.clone());
-                div()
-                    .id(("file", index))
-                    .flex()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(12.0))
-                    .h(px(28.0))
-                    .px(px(8.0))
-                    .rounded(radius::ROW)
-                    .cursor_pointer()
-                    .hover(move |row| row.bg(hovered))
-                    .active(move |row| row.bg(pressed))
-                    .child(div().flex_1().min_w_0().truncate().text_ellipsis_start().text_code().child(name))
-                    .child(
-                        div().flex_none().text_caption().text_color(colors.secondary).child(if file.is_new {
-                            "New"
-                        } else {
-                            "Changed"
-                        }),
-                    )
-                    .on_click(cx.listener(move |pane, _: &ClickEvent, _, cx| {
-                        pane.files.pick(path.clone());
-                        cx.notify();
-                    }))
-            })
-            .collect();
-        let list = div()
-            .id("other-files")
-            .flex()
-            .flex_col()
-            .flex_none()
-            .max_h(px(LIST_HEIGHT))
-            .overflow_y_scroll()
-            .px(px(8.0))
-            .py(px(6.0))
-            .border_t_1()
-            .border_color(colors.hairline);
-        (!rows.is_empty()).then(|| list.children(rows))
+    /// The line that a link asked for, a file from the chat, or why the file is not shown as it is now.
+    fn file_note(&self, file: &WrittenFile, colors: &Colors) -> Option<Div> {
+        let at_line = self.files.picked.as_ref() == Some(&file.path) || Files::is_linked(file);
+        let kind = match (Files::is_linked(file), self.files.shown_line.filter(|_| at_line)) {
+            (_, Some(line)) => Some(format!("Line {line}")),
+            (true, None) => Some("From the chat".to_owned()),
+            (false, None) => None,
+        };
+        let note = self.files.note.filter(|_| !self.files.is_missing);
+        let text = match (kind, note) {
+            (Some(kind), Some(note)) => format!("{kind} · {note}"),
+            (Some(text), None) => text,
+            (None, Some(note)) => note.to_owned(),
+            (None, None) => return None,
+        };
+        let line = div().pt(px(2.0)).px(px(14.0)).truncate().text_caption().text_color(colors.secondary);
+        Some(
+            line.when(self.files.shown_line.is_some(), |line| line.debug_selector(|| "file-line".into()))
+                .child(text),
+        )
     }
-}
-
-fn small_button(
-    id: &'static str,
-    name: IconName,
-    label: &'static str,
-    cx: &Context<OutputPane>,
-) -> Stateful<Div> {
-    round_button(id, name, cx).size(px(28.0)).tooltip(ui::tooltip(label))
 }
 
 /// Whether "Open" should show the file in its folder instead of opening it. Only documents, pictures and

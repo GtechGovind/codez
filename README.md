@@ -217,6 +217,8 @@ sequenceDiagram
     Agent-->>App: Done, with the answer and its cost
 ```
 
+Every step and branch of a task, with the function that does it, is drawn in [the task flow](.context/flow.md).
+
 Next to `bash`, the model has `search` for the project index, `remember` for notes that help the next sessions,
 `process` for servers in the background, and `agent` for subchats. The prompt lists skills, files with the
 know-how for one kind of work, and the model reads one only when a task needs it.

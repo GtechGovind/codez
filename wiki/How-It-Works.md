@@ -52,6 +52,8 @@ sequenceDiagram
 If you stop a task, the running commands are stopped and keep what they printed, its servers in the background
 are stopped too, and a message that was still waiting goes back into the box.
 
+Every step and branch, with the function that does it, is drawn in [Task flow](Task-Flow).
+
 ## Under the hood
 
 | Part | Where | What it does |

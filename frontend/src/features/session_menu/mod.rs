@@ -102,8 +102,8 @@ impl SessionMenu {
 
     fn on_shortcut(&mut self, id: &str, action: UserAction, cx: &mut Context<Self>) {
         match action {
-            // Esc only closes the menu. It must not stop the agent too.
-            UserAction::Stop => self.close(cx),
+            // Esc only closes the menu: it must not stop the agent too. The menu's own key closes it too.
+            UserAction::Stop | UserAction::SessionMenu => self.close(cx),
             UserAction::RenameSession => self.app.update(cx, |app, cx| rename(app, id, cx)),
             _ => {
                 self.close(cx);
