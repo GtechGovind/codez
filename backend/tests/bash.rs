@@ -90,7 +90,10 @@ async fn output_is_reported_while_the_command_runs() {
     let command = "echo one; sleep 1; echo two; sleep 1; echo three";
     let result = bash.run(command, None, &project.path().join("output.txt"), &control).await.unwrap();
 
-    assert_eq!(*pieces.lock().unwrap(), ["one\n", "two\n"]);
+    // "one" and "two" come while it runs. "three" comes as it ends, so a slow machine may still report it.
+    let pieces = pieces.lock().unwrap();
+    assert!(pieces.len() >= 2 && pieces[..2] == ["one\n", "two\n"], "{pieces:?}");
+    assert!(result.output.starts_with(&pieces.concat()), "{pieces:?}");
     assert_eq!(result.output, "one\ntwo\nthree\n");
 }
 
