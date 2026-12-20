@@ -160,6 +160,8 @@ impl SessionPage {
         if !is_same {
             self.close_find(cx);
             self.session = current;
+            // The row under the mouse was one of the other chat.
+            self.hovered_entry = None;
             self.forget_deleted(cx);
         }
         let Some(id) = &self.session else { return };
@@ -182,6 +184,7 @@ impl SessionPage {
         let is_kept =
             |id: &String| current == Some(id) || app.sessions.iter().any(|session| &session.id == id);
         self.chats.retain(|id, _| is_kept(id));
+        self.open_groups.retain(|(id, _)| is_kept(id));
     }
 
     /// A text was parsed, so its height and the matches in it may be others.
@@ -304,8 +307,18 @@ impl SessionPage {
             .when(!is_menu_open, |button| button.tooltip(ui::tooltip("Rename, pin, archive and more")))
         });
         let inset = title_bar::header_inset(app.preferences.sidebar_open, window);
-        let title =
-            div().flex_1().min_w_0().truncate().text_body().font_weight(FontWeight::SEMIBOLD).children(title);
+        // The menu opens below the title from the keyboard, when the sidebar does not show the session's row.
+        let places = app.menu_places.title.clone();
+        let note = canvas(move |bounds, _, _| places.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0();
+        let title = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_body()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(note)
+            .children(title);
         div()
             .flex()
             .flex_none()

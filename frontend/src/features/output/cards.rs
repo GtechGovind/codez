@@ -204,7 +204,7 @@ impl OutputPane {
         let group: SharedString = format!("row-{card}").into();
         let (dot, right) = match about.result {
             None if about.is_quick() => (Dot::Running, div().into_any_element()),
-            None => (Dot::Running, stop_pill(about, session, cx).into_any_element()),
+            None => (Dot::Running, stop_pill(card, about, session, cx).into_any_element()),
             Some(_) => {
                 let dot = if has_failed(about) { Dot::Bad } else { Dot::Good };
                 (dot, self.time_and_copy(card, about, group.clone(), cx).into_any_element())
@@ -412,13 +412,19 @@ fn action(id: impl Into<ElementId>, label: &'static str, cx: &App) -> Stateful<D
 }
 
 /// `Stop · 0:14` on the row of the running command. It stops the task, and the command with it.
-fn stop_pill(command: &Command, session: Option<&SessionState>, cx: &Context<OutputPane>) -> Stateful<Div> {
+/// The place of the command is in the id, because tools can run side by side.
+fn stop_pill(
+    card: usize,
+    command: &Command,
+    session: Option<&SessionState>,
+    cx: &Context<OutputPane>,
+) -> Stateful<Div> {
     let is_stopping = session.is_some_and(SessionState::is_stopping);
     let label = match is_stopping {
         true => "Stopping…".to_owned(),
         false => format!("Stop · {}", result_text(command)),
     };
-    pill("stop-command", label, cx).when(is_stopping, |pill| pill.opacity(0.5)).on_click(cx.listener(
+    pill(("stop-command", card), label, cx).when(is_stopping, |pill| pill.opacity(0.5)).on_click(cx.listener(
         |pane, _: &ClickEvent, _, cx| {
             cx.stop_propagation();
             pane.app.update(cx, AppState::stop);

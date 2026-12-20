@@ -58,8 +58,9 @@ pub(super) struct Files {
     line: Option<usize>,
     /// The line that the link asked for, shown in the note.
     shown_line: Option<usize>,
-    /// The path and the command of the file in the text area, or on its way there.
-    read: Option<(PathBuf, usize)>,
+    /// The path and the command of the file in the text area, or on its way there, and whether that command
+    /// had ended: a file is read again once the command that writes it ends.
+    read: Option<(PathBuf, usize, bool)>,
     /// Why the text area does not show the file as it is now, for example because it was deleted.
     note: Option<&'static str>,
     /// It cannot be read, and Codez did not write its text.
@@ -192,6 +193,13 @@ fn appended_of(session: &SessionState, file: &WrittenFile) -> Option<String> {
     deed(command).filter(|words| words.verb == ADDED).and(file.content.clone())
 }
 
+/// Whether the command that wrote a file ended, so that the file is as it left it. A file from a link has
+/// no command.
+fn has_ended(session: Option<&SessionState>, file: &WrittenFile) -> bool {
+    let command = session.and_then(|session| session.commands().nth(file.command));
+    command.is_none_or(|command| command.result.is_some())
+}
+
 fn commands_of(session: &SessionState) -> Commands {
     let ended = session.commands().filter(|command| command.result.is_some()).count();
     let bytes = session.commands().map(|command| command.text.len()).sum();
@@ -214,6 +222,14 @@ impl OutputPane {
         if revision.is_none() || revision != self.files.revision {
             self.files.revision = revision;
             let made_from = session.map(commands_of);
+            let id_of =
+                |made_from: &Option<Commands>| made_from.as_ref().map(|made_from| made_from.0.clone());
+            if id_of(&made_from) != id_of(&self.files.made_from) {
+                // What another session showed and counted is not of this one.
+                let files = &mut self.files;
+                (files.picked, files.linked, files.line, files.shown_line) = (None, None, None, None);
+                (files.counts, files.counting) = (HashMap::new(), None);
+            }
             if made_from != self.files.made_from {
                 self.files.all = session.map(written_files).unwrap_or_default();
                 self.files.made_from = made_from;
@@ -227,8 +243,11 @@ impl OutputPane {
         let is_dark = cx.global::<Theme>().is_dark;
         // Compared without a copy, because a file that Codez wrote carries its whole text.
         let shown = self.files.shown();
+        let ended = shown.is_some_and(|file| has_ended(self.app.read(cx).session(), file));
         let is_read = match (shown, &self.files.read) {
-            (Some(file), Some((path, command))) => file.path == *path && file.command == *command,
+            (Some(file), Some((path, command, was_ended))) => {
+                file.path == *path && file.command == *command && ended == *was_ended
+            }
             (None, None) => true,
             _ => false,
         };
@@ -239,7 +258,7 @@ impl OutputPane {
             return;
         }
         let shown = shown.cloned();
-        let read_now = shown.as_ref().map(|file| (file.path.clone(), file.command));
+        let read_now = shown.as_ref().map(|file| (file.path.clone(), file.command, ended));
         (self.files.read, self.files.is_dark) = (read_now, is_dark);
         let Some(file) = shown else { return };
         let appended = self.app.read(cx).session().and_then(|session| appended_of(session, &file));
@@ -304,10 +323,12 @@ impl OutputPane {
         if self.files.counting.is_some() {
             return;
         }
-        let uncounted = self.files.all.iter().filter(|file| {
-            self.files.counts.get(&file.path).is_none_or(|(command, _)| *command != file.command)
-        });
         let session = self.app.read(cx).session();
+        // A file is counted once the command that writes it ended, and not again.
+        let uncounted = self.files.all.iter().filter(|file| {
+            has_ended(session, file)
+                && self.files.counts.get(&file.path).is_none_or(|(command, _)| *command != file.command)
+        });
         let sources: Vec<_> = uncounted
             .map(|file| Source {
                 appended: session.and_then(|session| appended_of(session, file)),

@@ -19,7 +19,7 @@ use crate::{
         states::StateView, transcript::TranscriptView, usage::UsageView,
     },
     preferences::{Preferences, WindowPlace},
-    theme::{self, TextStyles, colors, motion, radius, tokens},
+    theme::{self, TextStyles, colors, motion, tokens},
     title_bar::{self, HEADER_HEIGHT, MENU_SIZE, WindowTop},
     ui::{self, IconName},
 };
@@ -37,6 +37,8 @@ pub const SHEET_CORNER: f32 = 14.0;
 /// The least width of a session and of the output pane beside it.
 const SESSION_WIDTH: f32 = 420.0;
 const OUTPUT_WIDTH: f32 = 320.0;
+/// The page that stays seen beside the sidebar's drawer.
+const DRAWER_ROOM: f32 = 48.0;
 /// The output pane takes at most this much of the window.
 const OUTPUT_SHARE: f32 = 0.6;
 /// Inside the output pane, its edge can still be dragged.
@@ -78,6 +80,13 @@ fn output_room(window_width: f32, sidebar: SidebarPlace, sidebar_width: f32) -> 
 /// the session, as the output pane at its least width, or 0.
 pub fn sidebar_dragged_width(width: f32, window_width: f32, beside: f32) -> f32 {
     let widest = (window_width - beside - SESSION_WIDTH - 3.0 * GAP).min(SIDEBAR_MAX);
+    width.clamp(SIDEBAR_MIN, widest.max(SIDEBAR_MIN))
+}
+
+/// Keeps a dragged width of the sidebar within its limits while it lies over the page, as a drawer: a strip
+/// of the page stays beside it, to close it with a click.
+pub fn drawer_dragged_width(width: f32, window_width: f32) -> f32 {
+    let widest = (window_width - 2.0 * GAP - DRAWER_ROOM).min(SIDEBAR_MAX);
     width.clamp(SIDEBAR_MIN, widest.max(SIDEBAR_MIN))
 }
 
@@ -231,6 +240,14 @@ impl Workspace {
                 workspace.is_peeking = false;
             }
             cx.notify();
+        })
+        .detach();
+        // The user may have changed the system's transparency while Codez was behind another app.
+        cx.observe_window_activation(window, |workspace: &mut Self, window, cx| {
+            if window.is_window_active() {
+                let preferences = workspace.app.read(cx).preferences.clone();
+                cx.defer(move |cx| theme::follow_transparency(&preferences, cx));
+            }
         })
         .detach();
         let model_picker = cx.new(|cx| ModelPicker::new(app.clone(), window, cx));
@@ -391,13 +408,17 @@ impl Workspace {
     ) {
         let Some(grip) = self.sidebar_grip else { return };
         let window_width = f32::from(window.viewport_size().width);
-        // The output pane beside the session keeps at least its least width.
-        let is_pane_beside = self.sidebar_place(window, cx) == SidebarPlace::Beside
-            && self.is_pane_wanted(cx)
-            && !self.pane_over;
-        let beside = if is_pane_beside { OUTPUT_WIDTH + GAP } else { 0.0 };
         let width = f32::from(drag.event.position.x) - grip - GAP;
-        let width = sidebar_dragged_width(width, window_width, beside);
+        let width = match self.sidebar_place(window, cx) {
+            // Over the page, the session needs no room beside it.
+            SidebarPlace::Above => drawer_dragged_width(width, window_width),
+            _ => {
+                // The output pane beside the session keeps at least its least width.
+                let is_pane_beside = self.is_pane_wanted(cx) && !self.pane_over;
+                let beside = if is_pane_beside { OUTPUT_WIDTH + GAP } else { 0.0 };
+                sidebar_dragged_width(width, window_width, beside)
+            }
+        };
         self.app.update(cx, |app, cx| {
             if app.preferences.sidebar_width != width {
                 app.preferences.sidebar_width = width;
@@ -557,8 +578,8 @@ impl Workspace {
             .pt(top.sheet_gap() + top.sidebar_gap())
             .pb(px(GAP))
             .bg(tokens::solid(colors(cx).shell))
-            .rounded_tr(radius::GROUP)
-            .rounded_br(radius::GROUP)
+            .rounded_tr(px(SHEET_CORNER))
+            .rounded_br(px(SHEET_CORNER))
             .shadow(tokens::high_shadow())
             .occlude()
             .opacity(shown)
@@ -721,6 +742,8 @@ impl Render for Workspace {
         let glass = cx.try_global::<theme::Theme>().is_some_and(|theme| theme.glass);
         let top = WindowTop::of(window);
         let place = self.sidebar_place(window, cx);
+        // The sidebar notes the open session's row again if it draws it.
+        self.app.read(cx).menu_places.row.replace(None);
         let slide = self.slide(place, window, cx);
         // Toasts are centred on the page, not on the window with the sidebar and the side panel in it.
         let app = self.app.read(cx);

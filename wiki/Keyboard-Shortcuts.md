@@ -14,6 +14,7 @@ On a Mac use <kbd>⌘</kbd>. On Windows and Linux use <kbd>Ctrl</kbd>.
 | <kbd>⌘</kbd> <kbd>↑</kbd> | Previous session (from Home: the last session) |
 | <kbd>⌘</kbd> <kbd>↓</kbd> | Next session |
 | <kbd>F2</kbd> | Rename the session |
+| <kbd>Shift</kbd> <kbd>F10</kbd> or the context-menu key | Open the menu of the session (rename, pin, archive and more), as a right click on its row does |
 | <kbd>⌘</kbd> <kbd>,</kbd> | Settings |
 | <kbd>⌘</kbd> <kbd>B</kbd> | Show or hide the sidebar |
 | <kbd>⌘</kbd> <kbd>F</kbd> | Find in this session |

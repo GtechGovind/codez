@@ -58,7 +58,8 @@ impl SettingsView {
                 let on = *on;
                 app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.glass = on, cx));
             });
-        let why = unavailable.or(reduced.filter(|_| wanted)).map(|why| detail(why, cx));
+        // Whenever the switch is greyed, say why: also when glass is off and could not be turned on.
+        let why = unavailable.or(reduced).map(|why| detail(why, cx));
         self.row(GLASS, why, switch)
     }
 

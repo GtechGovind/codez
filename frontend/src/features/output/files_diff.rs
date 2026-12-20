@@ -220,6 +220,19 @@ mod tests {
     }
 
     #[test]
+    fn line_ends_and_empty_texts_change_nothing() {
+        assert_eq!(counts(&line_diff("a\r\nb\r\n", "a\nb")), Counts::default());
+        assert!(line_diff("", "").is_empty());
+        assert_eq!(DiffRows::of(&[]).place_of(0), (0, 0));
+    }
+
+    #[test]
+    fn a_huge_change_is_all_removed_and_added() {
+        let (old, new) = ("a\n".repeat(2_000), "b\n".repeat(2_000));
+        assert_eq!(counts(&line_diff(&old, &new)), Counts { added: 2_000, removed: 2_000 });
+    }
+
+    #[test]
     fn rows_know_their_chunk_and_the_lines_of_the_new_text() {
         let rows = DiffRows::of(&line_diff("a\nb\nc", "a\nB\nc"));
         let texts: Vec<_> = rows.chunks.iter().map(|chunk| chunk.text.to_string()).collect();

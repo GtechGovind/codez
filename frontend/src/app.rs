@@ -27,7 +27,7 @@ use crate::features::session::{attachments::Draft, words};
 pub use crate::features::sidebar::folders::{FolderGroup, folder_name, group_by_folder, title_of};
 pub use crate::features::sidebar::selection::Selection;
 use crate::features::sidebar::subchats::{Folded, next_shown_session};
-pub use session_actions::{Pick, SessionPopup, chats};
+pub use session_actions::{MenuPlaces, Pick, SessionPopup, chats};
 
 use background::BackgroundList;
 
@@ -109,6 +109,8 @@ pub struct AppState {
     pub overlay: Option<Overlay>,
     /// The menu of a session, or what it opened.
     pub popup: Option<SessionPopup>,
+    /// Where the menu of a session opens from the keyboard.
+    pub menu_places: MenuPlaces,
     /// The chats picked in the sidebar, while the user picks some.
     pub selection: Option<Selection>,
     pub preferences: Preferences,
@@ -167,6 +169,7 @@ impl AppState {
             bridge,
             overlay: None,
             popup: None,
+            menu_places: MenuPlaces::default(),
             selection: None,
             preferences,
             settings,
@@ -253,6 +256,7 @@ impl AppState {
             UserAction::NextSession => self.step_session(1, cx),
             UserAction::PreviousSession => self.step_session(-1, cx),
             UserAction::RenameSession => self.rename_current(cx),
+            UserAction::SessionMenu => self.open_current_menu(cx),
             UserAction::OpenSettings => self.show(Route::Settings, cx),
             UserAction::FindInSession if self.route == Route::Session && self.session().is_some() => {
                 self.overlay = None;

@@ -418,3 +418,31 @@ fn a_working_chat_cannot_be_picked(cx: &mut TestAppContext) {
         app.stop(cx);
     });
 }
+
+#[gpui_kit::test]
+fn shift_f10_and_the_menu_key_open_the_menu_of_the_open_session(cx: &mut TestAppContext) {
+    let (setup, cx) = open(cx);
+    let menu = |setup: &Setup, cx: &VisualTestContext| match setup.popup(cx) {
+        Some(SessionPopup::Menu { id, place }) if id == setup.ids[1] => Some(place),
+        _ => None,
+    };
+
+    // Below the session's row in the sidebar, which is the first one: it is the newer.
+    cx.simulate_keystrokes("shift-f10");
+    let at_row = menu(&setup, cx).expect("Shift-F10 opens the menu");
+    assert!(at_row.x < px(200.0) && at_row.y > px(60.0), "at the row: {at_row:?}");
+    cx.simulate_keystrokes("shift-f10");
+    assert_eq!(setup.popup(cx), None, "the same key closes it");
+
+    cx.simulate_keystrokes("menu");
+    assert_eq!(menu(&setup, cx), Some(at_row), "the context-menu key opens it too");
+    cx.simulate_keystrokes("escape");
+
+    // Without the sidebar, below the title in the header.
+    setup.app.update(cx, |app, cx| app.save_preferences(|preferences| preferences.sidebar_open = false, cx));
+    // Once the sidebar has slid away.
+    wait(1000, cx);
+    cx.simulate_keystrokes("shift-f10");
+    let at_title = menu(&setup, cx).expect("it opens without the sidebar");
+    assert!(at_title.y < px(80.0) && at_title != at_row, "below the title: {at_title:?}");
+}

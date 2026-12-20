@@ -32,6 +32,9 @@ const KEPT_BYTES: usize = 200_000;
 pub(super) struct Runs {
     all: Vec<Run>,
     next: usize,
+    /// Draws again in a second, for the clock of a command that runs and prints nothing. The app redraws
+    /// only while a task of the agent runs.
+    clock: Option<Task<()>>,
 }
 
 struct Run {
@@ -148,6 +151,22 @@ impl OutputPane {
             _task: task,
         });
         cx.notify();
+    }
+}
+
+impl OutputPane {
+    /// Draws again in a second while a command of the user runs.
+    pub(super) fn keep_run_clock(&mut self, cx: &Context<Self>) {
+        if self.runs.clock.is_some() || self.runs.all.iter().all(|run| run.ending.is_some()) {
+            return;
+        }
+        self.runs.clock = Some(cx.spawn(async move |pane, cx| {
+            cx.background_executor().timer(Duration::from_secs(1)).await;
+            let _ = pane.update(cx, |pane, cx| {
+                pane.runs.clock = None;
+                cx.notify();
+            });
+        }));
     }
 }
 

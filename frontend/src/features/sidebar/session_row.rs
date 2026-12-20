@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use codez_backend::domain::SessionInfo;
 use gpui_kit::{
-    AnyElement, App, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, Pixels, Point,
-    Stateful, Window, div, prelude::*, px,
+    AnyElement, App, Bounds, ClickEvent, Context, Div, FontWeight, Hsla, IntoElement, MouseButton, Pixels,
+    Point, Stateful, Window, canvas, div, prelude::*, px,
 };
 
 use super::{
@@ -78,6 +78,9 @@ impl Sidebar {
         };
         let fill = mark.and_then(|mark| picked_fill(mark, cx));
         let is_selecting = app.selection.is_some();
+        // The row whose menu is open stays marked while the menu shows, as in Finder: a right click would
+        // otherwise leave no sign of which chat the menu acts on.
+        let has_menu = matches!(&app.popup, Some(SessionPopup::Menu { id, .. }) if *id == session.id);
         if let Some(rename) = self.rename.as_ref().filter(|rename| rename.id == session.id) {
             return slot(self.name_field(rename, dot, is_subchat, cx), CHAT_HEIGHT, shown);
         }
@@ -100,6 +103,16 @@ impl Sidebar {
             let popup = SessionPopup::Menu { id: menu_id.clone(), place };
             menu_app.update(cx, |app, cx| app.open_popup(popup, cx));
         };
+        // The menu opens below the open session's row from the keyboard, while the row is in sight.
+        let noted = is_selected.then(|| {
+            let (places, id) = (app.menu_places.row.clone(), id.clone());
+            let note = move |bounds: Bounds<Pixels>, window: &mut Window, _: &mut App| {
+                if window.content_mask().bounds.contains(&bounds.center()) {
+                    places.replace(Some((id.clone(), bounds)));
+                }
+            };
+            canvas(note, |_, _, _, _| {}).absolute().inset_0()
+        });
         let pin = session.is_pinned.then(|| ui::icon(IconName::Pin, 12.0, colors.secondary));
         let fold = (!is_subchat && branch.count > 0).then(|| self.fold_button(session, branch, cx));
         let row = div()
@@ -120,6 +133,7 @@ impl Sidebar {
                     .font_weight(FontWeight::SEMIBOLD)
                     .when(fill.is_none(), |row| row.rounded(radius::ROW).bg(colors.selected_row)),
                 false if fill.is_some() => row,
+                false if has_menu => row.text_color(colors.ink).rounded(radius::ROW).bg(faint),
                 false => row
                     .text_color(colors.quiet)
                     .rounded(radius::ROW)
@@ -142,6 +156,7 @@ impl Sidebar {
                 }
             }))
             .on_mouse_down(MouseButton::Right, move |event, _, cx| open_menu(event.position, cx))
+            .children(noted)
             .child(dot)
             .child(div().flex_1().min_w_0().truncate().child(title.to_owned()))
             .children(pin)
@@ -153,7 +168,15 @@ impl Sidebar {
             let tint = colors.accent.opacity(0.3 * (1.0 - shown));
             div().absolute().inset_0().rounded(radius::ROW).bg(tint)
         });
-        slot(div().relative().flex_none().child(row).children(tint), CHAT_HEIGHT, shown)
+        let menu_ring = has_menu.then(|| {
+            div()
+                .absolute()
+                .inset_0()
+                .rounded(radius::ROW)
+                .border_1()
+                .border_color(colors.accent.opacity(0.8))
+        });
+        slot(div().relative().flex_none().child(row).children(tint).children(menu_ring), CHAT_HEIGHT, shown)
     }
 }
 
@@ -249,7 +272,6 @@ impl RenderOnce for StatusDot {
     }
 }
 
-/// The end of a row: a text, and a button in its place while the mouse is on the row.
 /// The place of a row that comes or goes: the list opens a gap of `height`, and the row fades in it. The
 /// row stays in the middle of the gap, so that the line through the dots gets shorter with it.
 pub(super) fn slot(row: impl IntoElement, height: f32, shown: f32) -> AnyElement {

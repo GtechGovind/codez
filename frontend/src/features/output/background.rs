@@ -87,10 +87,16 @@ impl OutputPane {
     }
 }
 
+/// The last lines of a process. Only the end of its output is read, because it can be long.
 fn end_of(process: &BackgroundProcess) -> String {
-    let lines: Vec<&str> = process.output.lines().collect();
-    let end = lines[lines.len().saturating_sub(SHOWN_LINES)..].join("\n");
-    if end.is_empty() { "No output yet.".to_owned() } else { end }
+    let output = process.output.trim_end();
+    let start = output.rmatch_indices('\n').nth(SHOWN_LINES - 1).map_or(0, |(newline, _)| newline + 1);
+    let end = output[start..].lines().collect::<Vec<_>>().join("\n");
+    match (end.is_empty(), &process.state) {
+        (true, ProcessState::Running) => "No output yet.".to_owned(),
+        (true, _) => "No output.".to_owned(),
+        (false, _) => end,
+    }
 }
 
 fn stop_button(id: usize, cx: &Context<OutputPane>) -> Stateful<Div> {

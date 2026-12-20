@@ -139,6 +139,10 @@ fn paint_segment(x: f32, top: f32, bottom: f32, color: Hsla, window: &mut Window
 /// From the line at `x` down and around a bend to the right, to the stop at `to`. A stroked path with a quarter
 /// circle, so the bend is as smooth as the dots: the corner of a bordered box drew it with steps.
 fn paint_branch(x: f32, to: f32, y: f32, color: Hsla, window: &mut Window) {
+    // A dot too close to the line to reach: nothing to draw, and a path back to the left would cross it.
+    if to <= x {
+        return;
+    }
     let bend = bend(x, to);
     // How far the handles of a cubic curve reach for a quarter circle.
     const KAPPA: f32 = 0.552_284_8;

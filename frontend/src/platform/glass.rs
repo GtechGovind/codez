@@ -132,6 +132,9 @@ mod native {
         fn objc_getClass(name: *const c_char) -> Object;
         fn sel_registerName(name: *const c_char) -> Object;
         fn objc_msgSend();
+        /// On Intel a struct as large as `NSRect` comes back through memory, which `objc_msgSend` cannot do.
+        #[cfg(target_arch = "x86_64")]
+        fn objc_msgSend_stret();
     }
 
     /// The name the glass view goes by among the views of the window, to find it again.
@@ -201,12 +204,27 @@ mod native {
         )
     }
 
+    /// `[view bounds]`. The compiler passes the place for the `NSRect` as the ABI wants; only the
+    /// function differs on Intel.
+    fn bounds(view: Object) -> Rect {
+        #[cfg(target_arch = "x86_64")]
+        let function = objc_msgSend_stret;
+        #[cfg(not(target_arch = "x86_64"))]
+        let function = objc_msgSend;
+        // SAFETY: `bounds` takes no arguments and returns an `NSRect`, which `Rect` lays out the same.
+        unsafe {
+            std::mem::transmute::<unsafe extern "C" fn(), unsafe extern "C" fn(Object, Object) -> Rect>(
+                function,
+            )(view, sel(c"bounds"))
+        }
+    }
+
     fn add(content: Object) {
         let class = unsafe { objc_getClass(c"NSGlassEffectView".as_ptr()) };
         if class.is_null() {
             return;
         }
-        let bounds = unsafe { send!(=> Rect)(content, sel(c"bounds")) };
+        let bounds = bounds(content);
         let glass = unsafe { send!(=> Object)(class, sel(c"alloc")) };
         let glass = unsafe { send!(Rect => Object)(glass, sel(c"initWithFrame:"), bounds) };
         if glass.is_null() {

@@ -414,6 +414,7 @@ impl Render for OutputPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.update_terminal(cx);
         self.update_files(window.rem_size(), cx);
+        self.keep_run_clock(cx);
         let moments = [&self.shown, &self.opened, &self.unfolded, &self.added];
         if moments.into_iter().any(|moment| moment.is_running(cx)) {
             window.request_animation_frame();

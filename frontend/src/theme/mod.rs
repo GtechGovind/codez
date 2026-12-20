@@ -80,6 +80,15 @@ pub fn apply(preferences: &Preferences, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// Applies the theme again if the system's transparency setting changed since: "Reduce transparency" on
+/// macOS and "Transparency effects" on Windows are only read here, as the system tells no change of them.
+pub fn follow_transparency(preferences: &Preferences, cx: &mut App) {
+    let glass = platform::glass::is_shown(preferences.glass);
+    if cx.try_global::<Theme>().is_some_and(|theme| theme.glass != glass) {
+        apply(preferences, cx);
+    }
+}
+
 /// Glass or opaque, as the theme is.
 pub fn window_background(cx: &App) -> WindowBackgroundAppearance {
     platform::glass::background(cx.try_global::<Theme>().is_some_and(|theme| theme.glass), has_blur(cx))

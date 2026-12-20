@@ -1,16 +1,15 @@
 //! The lines about commands. A line of several commands opens in place; the commands themselves and what
 //! they printed are in the side panel, where a click on a command shows them.
 
-use std::{ops::Range, path::Path, time::Duration};
+use std::{ops::Range, path::Path};
 
 use gpui_kit::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, HighlightStyle, Hsla, Stateful, StyledText,
-    Window, div, prelude::*, px,
+    Animation, AnimationExt, App, Context, Div, HighlightStyle, Hsla, Stateful, StyledText, Window, div,
+    prelude::*, px,
 };
 
 use super::{
-    check::check_at,
-    hints::{self, Line, deed},
+    hints::{self, deed},
     state::{Command, CommandResult, Entry, NOTICE_TIME, SessionState},
     view::SessionPage,
     words,
@@ -21,14 +20,11 @@ use crate::{
         TextStyles, colors, mix, motion,
         tokens::{CODE_FONT, scaled, text_size},
     },
-    ui::{Chevron, IconName, icon},
+    ui::Chevron,
 };
 
 /// The last lines of what a failed command printed, below it in an opened group.
 const ERROR_LINES: usize = 2;
-
-/// How long a finished command shows its check.
-const CHECK_TIME: Duration = Duration::from_secs(1);
 
 /// The line of the command at this entry. It reads the command in the session, so that no frame copies it.
 pub fn command_row(
@@ -50,7 +46,7 @@ pub fn command_row(
     let (parts, look, file) = {
         let session = page.app.read(cx).session()?;
         let Entry::Command(command) = session.entries.get(entry)? else { return None };
-        command_parts(page, entry, command, &session.info.folder, window, cx)
+        command_parts(page, entry, command, &session.info.folder, cx)
     };
     let open = cx.listener(move |page, _, _, cx| page.show_commands(entry..entry + 1, file.clone(), cx));
     Some(row(command_line(("command", entry), parts, look, window, cx).on_click(open)))
@@ -67,7 +63,8 @@ fn running_parts(command: &Command, window: &Window, cx: &App) -> (String, Strin
     (text, words::clock(time.as_secs_f64()), glow(command, window, cx))
 }
 
-/// A quiet grey line, with a lighter band that goes across its words, and the time at the right.
+/// A quiet grey line, with a band nearer the colour of ink that goes across its words, and the time at the
+/// right.
 fn running_line(id: (&'static str, usize), text: String, time: String, glow: f32, cx: &App) -> Stateful<Div> {
     let colors = colors(cx);
     let (secondary, band) = (colors.secondary, mix(colors.secondary, colors.ink, 0.7));
@@ -103,7 +100,7 @@ fn running_line(id: (&'static str, usize), text: String, time: String, glow: f32
         )
 }
 
-/// A lighter band goes across the letters. At the start of the loop it is still outside.
+/// A band of another colour goes across the letters. At the start of the loop it is still outside.
 fn shimmering(text: &str, t: f32, color: Hsla, band: Hsla) -> StyledText {
     const WIDTH: f32 = 0.3;
     let middle = t * (1.0 + 2.0 * WIDTH) - WIDTH;
@@ -123,7 +120,6 @@ fn command_parts(
     entry: usize,
     command: &Command,
     folder: &Path,
-    window: &Window,
     cx: &App,
 ) -> (Parts, Look, Option<String>) {
     let line = hints::line(command);
@@ -134,11 +130,10 @@ fn command_parts(
         .and_then(|words| paths_of(folder, &words).pop().map(|path| path.display().to_string()));
     let result = command.result.as_ref();
     let end = line.lines.map(lines_text).or_else(|| result.and_then(words::time_note));
-    let (lead, failed, end) =
-        (lead(command, &line, window, cx), result.and_then(words::exit_note), end.map(small));
+    let (failed, end) = (result.and_then(words::exit_note), end.map(small));
     let is_timed_out = matches!(command.result, Some(CommandResult::TimedOut { .. }));
     let look = Look { is_shown: page.is_shown(entry, cx), is_timed_out };
-    (Parts { lead, title: line.title, hint: line.hint, failed, end }, look, file)
+    (Parts { title: line.title, hint: line.hint, failed, end }, look, file)
 }
 
 /// Several finished commands in a row: one quiet line, which opens in place into a card with a row for each.
@@ -300,7 +295,6 @@ fn row(line: impl IntoElement) -> Div {
 
 /// What stands in a line, from the left to the right.
 struct Parts {
-    lead: AnyElement,
     title: String,
     hint: String,
     failed: Option<String>,
@@ -346,14 +340,6 @@ fn command_line(
         true => (mix(colors.fill, colors.line, 0.5), colors.line),
         false => (background, colors.group),
     };
-    let lead = div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        // As large as its icon, which grows with the text.
-        .size(scaled(14.0))
-        .child(parts.lead);
     div()
         .id(id)
         .flex()
@@ -371,7 +357,6 @@ fn command_line(
         .cursor_pointer()
         .hover(move |line| line.text_color(colors.ink).bg(hovered))
         .active(move |line| line.bg(pressed))
-        .child(lead)
         .child(div().flex_none().child(parts.title))
         .child(hint(parts.hint))
         .children(parts.failed.map(|failed| small(failed).text_color(colors.stop_text)))
@@ -392,27 +377,4 @@ fn hint(text: String) -> Div {
             .child(div().flex_none().child("·"))
             .child(div().flex_1().min_w_0().truncate().child(text))
     })
-}
-
-/// The icon of a finished command. First it is a check that draws itself, if the command went well and
-/// ran long enough to be seen: after a quick one the check would only flash.
-fn lead(command: &Command, line: &Line, window: &Window, cx: &App) -> AnyElement {
-    let colors = colors(cx);
-    let went_well = matches!(command.result, Some(CommandResult::Exit { code: 0, .. }));
-    let icon = match line.hint == "tests" && went_well {
-        true => icon(IconName::Check, 12.0, colors.done),
-        false => icon(line.icon, 14.0, colors.secondary),
-    };
-    let was_seen =
-        command.started.zip(command.ended).filter(|(started, ended)| *ended - *started > NOTICE_TIME);
-    let Some((_, ended)) = was_seen.filter(|_| went_well) else { return icon.into_any_element() };
-    let shown = motion::ease(motion::passed(ended + CHECK_TIME, motion::STANDARD, window, cx));
-    if shown == 1.0 {
-        return icon.into_any_element();
-    }
-    let drawn = motion::spring(motion::passed(ended, motion::STANDARD, window, cx));
-    let check = div().absolute().inset_0().flex().items_center().justify_center();
-    let check = check.opacity(1.0 - shown).child(check_at(12.0, colors.done, drawn));
-    let place = div().relative().flex().items_center().justify_center().size(px(14.0));
-    place.child(div().opacity(shown).child(icon)).child(check).into_any_element()
 }

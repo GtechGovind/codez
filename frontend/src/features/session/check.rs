@@ -1,4 +1,4 @@
-//! The check that draws itself, after a command and in the Done line.
+//! The check that draws itself, in the Done line and after a copy.
 
 use gpui_kit::{
     Animation, AnimationExt, App, Bounds, Div, ElementId, Hsla, PathBuilder, Pixels, Window, canvas, div,
@@ -22,7 +22,7 @@ pub fn drawn_check(
 }
 
 /// The check while it is drawn, from 0 to 1.
-pub fn check_at(size: f32, color: Hsla, drawn: f32) -> Div {
+fn check_at(size: f32, color: Hsla, drawn: f32) -> Div {
     let paint = move |bounds, (), window: &mut Window, _: &mut App| paint_check(bounds, drawn, color, window);
     div().flex_none().size(px(size)).child(canvas(|_, _, _| {}, paint).size_full())
 }
