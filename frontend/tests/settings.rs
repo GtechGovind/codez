@@ -3,7 +3,7 @@
 mod support;
 
 use codez_app::{
-    features::settings::state::{Field, KeyStatus, Page, SHELL, Search, Storage, key_status},
+    features::settings::state::{Field, KeyStatus, PLAN_FIRST, Page, SHELL, Search, Storage, key_status},
     models::{ANTHROPIC, OPENAI},
     preferences::Preferences,
 };
@@ -140,4 +140,22 @@ fn storage_counts_all_files() {
     assert_eq!(storage, Storage { files: 2, bytes: 3000 });
     assert_eq!(storage.size(), "3 KB");
     assert_eq!(Storage { files: 1, bytes: 38 * 1024 * 1024 }.size(), "38 MB");
+}
+
+#[test]
+fn plan_first_is_a_switch_on_the_agent_page_and_is_saved() {
+    let search = Search::new("plan");
+    assert_eq!(search.pages(), [Page::Agent]);
+    let found: Vec<_> = Page::Agent.rows().into_iter().filter(|row| search.finds(row)).collect();
+    assert_eq!(found, [PLAN_FIRST]);
+    assert_eq!(Search::new("approve").pages(), [Page::Agent], "other words find it too");
+
+    let setup = Setup::new("plan-first-switch");
+    assert!(setup.backend.settings().unwrap().plan_first, "on by default");
+    let off = Settings { plan_first: false, ..setup.backend.settings().unwrap() };
+    setup.backend.save_settings(&off).unwrap();
+    assert!(!setup.backend.settings().unwrap().plan_first, "off is kept");
+    let on = Settings { plan_first: true, ..off };
+    setup.backend.save_settings(&on).unwrap();
+    assert!(setup.backend.settings().unwrap().plan_first, "and on again");
 }

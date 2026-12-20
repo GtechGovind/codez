@@ -11,14 +11,17 @@ use codez_app::{
     bridge::Bridge,
     features::session::{
         SessionView, hints,
-        pipeline::{PlanLook, plan_chip, plan_look},
+        pipeline::{
+            ANSWER_PLACEHOLDER, PlanLook, TaskChange, change_summary, number_label, plan_chip, plan_look,
+            question_number, removed_tasks, task_change,
+        },
         state::{Entry, Row, SessionState},
     },
     theme,
 };
 use codez_backend::{
     Backend,
-    domain::{AssistantMessage, Event, Message, SessionDetails, SessionInfo, ToolCall, Usage},
+    domain::{AssistantMessage, Event, Message, PlanTask, SessionDetails, SessionInfo, ToolCall, Usage},
     session::SessionStore,
 };
 use gpui_kit::{
@@ -315,4 +318,113 @@ fn esc_answers_with_the_suggested_option(cx: &mut TestAppContext) {
         chat.wait_for(|session| session.entries.iter().any(|entry| *entry == Entry::User(message.into())));
     assert!(is_sent, "Esc skips: the suggested answer is used, not the picked one");
     assert!(chat.cx.debug_bounds("question-card").is_none(), "the card folded");
+}
+
+/// The index of the question card of this call.
+fn question_at(session: &SessionState, call_id: &str) -> usize {
+    session
+        .entries
+        .iter()
+        .position(|entry| matches!(entry, Entry::Question(card) if card.call_id == call_id))
+        .unwrap()
+}
+
+#[test]
+fn questions_are_numbered_within_their_turn() {
+    let session = opened(vec![
+        Message::user("Load OpenRouter models"),
+        reply(vec![call("a1", "ask", question("Which providers?", 0))]),
+        output("a1", "Answer: All of them\n[exit 0, 0.0s]"),
+        reply(vec![call("a2", "ask", question("Cache the lists?", 0))]),
+        output("a2", "Answer: All of them\n[exit 0, 0.0s]"),
+        reply(vec![call("a3", "ask", question("Show a provider without a key?", 1))]),
+    ]);
+    let numbers: Vec<_> = ["a1", "a2", "a3"]
+        .iter()
+        .map(|id| question_number(&session.entries, question_at(&session, id)))
+        .collect();
+    assert_eq!(numbers, [Some((1, 3)), Some((2, 3)), Some((3, 3))]);
+    assert_eq!(number_label((3, 3)), Some("Question 3".into()), "the newest: how many follow is not known");
+    assert_eq!(number_label((1, 3)), Some("Question 1 of 3".into()));
+    assert_eq!(number_label((1, 1)), None, "the only question is just a Question");
+
+    let next_turn = opened(vec![
+        Message::user("Load OpenRouter models"),
+        reply(vec![call("a1", "ask", question("Which providers?", 0))]),
+        output("a1", "Answer: All of them\n[exit 0, 0.0s]"),
+        Message::user("Now the picker"),
+        reply(vec![call("a2", "ask", question("Cache the lists?", 0))]),
+    ]);
+    let at = question_at(&next_turn, "a2");
+    assert_eq!(question_number(&next_turn.entries, at), Some((1, 1)), "a message of the user starts again");
+
+    let mut relayed = question("Which file?", 0);
+    relayed["from"] = json!("SDE · T2 picker");
+    let askers = opened(vec![
+        Message::user("Load OpenRouter models"),
+        reply(vec![call("a1", "ask", question("Which providers?", 0))]),
+        output("a1", "Answer: All of them\n[exit 0, 0.0s]"),
+        reply(vec![call("a2", "ask", relayed)]),
+    ]);
+    let at = question_at(&askers, "a2");
+    assert_eq!(question_number(&askers.entries, at), Some((1, 1)), "counted per asker");
+}
+
+#[test]
+fn a_waiting_question_changes_the_composer_placeholder() {
+    let session = opened(transcript());
+    assert!(session.waits_for_answer());
+    assert_eq!(ANSWER_PLACEHOLDER, "Reply, or pick an answer above…");
+    let mut answered = transcript();
+    answered.push(output("a2", "Answer: Only OpenRouter\n[exit 0, 0.0s]"));
+    assert!(!opened(answered).waits_for_answer(), "answered: the usual placeholder");
+}
+
+fn task(id: &str, title: &str, files: &[&str]) -> PlanTask {
+    serde_json::from_value(json!({"id": id, "title": title, "files": files, "check": "new_test"})).unwrap()
+}
+
+#[test]
+fn a_plan_fix_marks_what_it_adds_changes_keeps_and_removes() {
+    let approved = [
+        task("T1", "Load model lists", &["llm/*"]),
+        task("T2", "Picker", &["picker/*"]),
+        task("T3", "Docs", &["README.md"]),
+    ];
+    let fix = [
+        task("T1", "Load model lists", &["llm/*"]),
+        task("T2", "Picker", &["picker/*", "theme.rs"]),
+        task("T4", "Cache", &["cache.rs"]),
+    ];
+    let changes: Vec<_> = fix.iter().map(|task| task_change(&approved, task)).collect();
+    assert_eq!(changes, [TaskChange::Same, TaskChange::Changed, TaskChange::Added]);
+    let removed: Vec<&str> = removed_tasks(&approved, &fix).iter().map(|task| task.id.as_str()).collect();
+    assert_eq!(removed, ["T3"]);
+    let marks: Vec<_> = [TaskChange::Added, TaskChange::Changed, TaskChange::Same, TaskChange::Removed]
+        .map(TaskChange::mark)
+        .to_vec();
+    assert_eq!(marks, ["+", "~", "=", "−"]);
+    assert_eq!(change_summary(&approved, &fix), "1 new · 1 changed · 1 removed · 1 the same");
+}
+
+#[gpui_kit::test]
+fn a_plan_fix_shows_its_changes_against_the_approved_plan(cx: &mut TestAppContext) {
+    let mut fix = submit();
+    fix["tasks"][1]["files"] = json!(["model_picker/*", "theme.rs"]);
+    let messages = vec![
+        Message::user("Load OpenRouter models"),
+        reply(vec![call("p1", "plan", submit())]),
+        output("p1", "The user approved plan v1.\n[exit 0, 0.0s]"),
+        Message::user("Also change the theme"),
+        reply(vec![call("p2", "plan", fix.clone())]),
+    ];
+    let mut plan = fix;
+    plan["version"] = json!(2);
+    plan["approved"] = json!(1);
+    plan.as_object_mut().unwrap().remove("action");
+    let mut chat = open(messages, Some(plan), cx);
+    let loaded = chat.wait_for(|session| session.plan.as_ref().is_some_and(|plan| plan.version == 2));
+    assert!(loaded, "the plan is read when the session opens");
+    assert!(chat.cx.debug_bounds("plan-card").is_some(), "v2 waits on its card");
+    assert!(chat.cx.debug_bounds("plan-fix-summary").is_some(), "with what it changes");
 }
