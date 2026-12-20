@@ -5,6 +5,8 @@ and versions follow [Semantic Versioning](https://semver.org).
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-20
+
 ### Added
 
 - Right panel: commands are grouped under the message that ran them, with a dot, the same plain title as in the
@@ -176,7 +178,8 @@ The first release.
 - A command palette on <kbd>⌘</kbd> <kbd>K</kbd> or <kbd>Ctrl</kbd> <kbd>K</kbd>, and light and dark themes.
 - Installers for macOS, Windows, and Linux (`.deb` and `.tar.gz`), and one line that installs on macOS and Linux.
 
-[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/GtechGovind/codez/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/GtechGovind/codez/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/GtechGovind/codez/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/GtechGovind/codez/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/GtechGovind/codez/compare/v0.0.1...v0.1.0
