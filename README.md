@@ -100,6 +100,12 @@ with a fake AI, so it needs no key.
 | DeepSeek V4.1 Flash | **$0.02** | $0.20 |
 | Free models on OpenRouter, or Ollama | **free** | free |
 
+This task is made up: it starts at 10,000 tokens, and each turn reads 2,000 new ones and writes 300. Real tasks cost
+more. A model that thinks writes 600 to 3,000 tokens a turn and reads them again on every later turn, a research
+subchat takes 30 to 110 turns, and each subchat pays for its own. On providers other than Anthropic, older outputs
+are sent shortened, which sent 38% less on 609 real requests. To measure your own sessions:
+`cargo run --release -p codez-backend --example replay`.
+
 How Codez differs from Claude Code, Codex, Cursor, Aider and opencode: [the comparison](https://gtechgovind.github.io/codez/compare.html).
 
 ## How it works

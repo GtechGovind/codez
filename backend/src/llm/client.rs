@@ -3,6 +3,7 @@
 //! It translates between the types of the genai library and ours.
 
 use std::{
+    borrow::Cow,
     future::Future,
     path::PathBuf,
     pin::pin,
@@ -28,7 +29,7 @@ use serde_json::{Value, json};
 use tokio::time::{sleep, timeout};
 
 use super::{
-    AiError, ErrorKind,
+    AiError, ErrorKind, history,
     model::{api_of, custom, ends_in_effort, has_effort},
     without_effort,
 };
@@ -63,6 +64,9 @@ pub struct AiClient {
     /// 0 means that limit.
     room: AtomicU32,
     is_anthropic: bool,
+    /// The provider binds its thinking to the whole history before it, so nothing old may change. See
+    /// [`history`].
+    keeps_history_whole: bool,
     /// When the app hears of a silence, and when the request is sent again.
     silence: (Duration, Duration),
     /// Where the pictures and PDFs of the user's messages are.
@@ -115,13 +119,18 @@ impl AiClient {
                 Ok(target)
             })
             .build()?;
+        let api = api_of(&settings.model)?;
         let is_free = without_effort(&settings.model).ends_with(":free");
         let limit = if is_free { FREE_SILENCE_LIMIT } else { SILENCE_LIMIT };
         Ok(Self {
             client,
             model: settings.model.clone(),
             room: AtomicU32::new(0),
-            is_anthropic: api_of(&settings.model)? == AdapterKind::Anthropic,
+            is_anthropic: api == AdapterKind::Anthropic,
+            keeps_history_whole: matches!(
+                api,
+                AdapterKind::Anthropic | AdapterKind::BedrockApi | AdapterKind::Vertex
+            ),
             silence: (SILENCE_NOTICE, limit),
             attachments: PathBuf::new(),
         })
@@ -274,6 +283,10 @@ impl AiClient {
     // ---- Ours to genai ----
 
     fn request(&self, prompt: &str, messages: &[Message], tools_specs: &[ToolSpec]) -> ChatRequest {
+        let messages = match self.keeps_history_whole {
+            true => Cow::Borrowed(messages),
+            false => history::shortened(messages),
+        };
         let mut messages: Vec<ChatMessage> =
             messages.iter().map(|message| self.chat_message(message)).collect();
         let tools: Vec<Tool> = tools_specs
