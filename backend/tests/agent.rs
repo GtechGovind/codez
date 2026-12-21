@@ -258,3 +258,27 @@ async fn a_stop_ends_reads_that_run_together() {
     assert!(outputs[2].contains("before this command ran"));
     assert!(setup.project.path().join("a.txt").exists(), "the write after the stop did not run");
 }
+
+/// Story 15: a long task sends its older outputs shortened, except to Anthropic, whose thinking needs them as
+/// they were. The transcript keeps them whole.
+#[tokio::test]
+async fn older_outputs_are_sent_shortened_except_to_anthropic() {
+    const STEPS: usize = 12;
+    let command = r#"{"command":"head -c 15000 /dev/zero | tr '\\0' 'x'"}"#;
+    let mut replies: Vec<_> = (0..STEPS).map(|_| openai("Next.", "bash", command)).collect();
+    replies.push(error(401, "end of test"));
+    let mut setup = Setup::new(replies).await;
+    setup.run("openai::my-model", "Go").await.unwrap_err();
+    let last = setup.ai.requests().last().unwrap().to_string();
+    assert!(last.contains("bytes of this older text are left out"), "older outputs are shortened");
+    let Message::Output { text, .. } = &setup.session.transcript.messages()[2] else { panic!("an output") };
+    assert!(text.len() > 15_000, "the transcript keeps the output whole");
+
+    let command = "head -c 15000 /dev/zero | tr '\\0' 'x'";
+    let mut replies: Vec<_> = (0..STEPS).map(|_| anthropic("Next.", &[command])).collect();
+    replies.push(error(401, "end of test"));
+    let mut setup = Setup::new(replies).await;
+    setup.run(ANTHROPIC, "Go").await.unwrap_err();
+    let last = setup.ai.requests().last().unwrap().to_string();
+    assert!(!last.contains("left out"), "Anthropic gets the history whole");
+}

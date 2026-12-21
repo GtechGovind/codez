@@ -41,3 +41,12 @@ cargo run --release -p codez-backend --example numbers
 
 It prints the context size, the time per turn, how long output is cut, and the cost per model. It uses a fake AI,
 so it needs no key.
+
+The cost there is of a made-up task of 30 turns. To measure the sessions on your computer instead, subchats included:
+
+```bash
+cargo run --release -p codez-backend --example replay
+```
+
+It builds each request of each session again, and prints what was sent, what would be sent with older outputs
+shortened, and the tokens that the provider counted. It reads `~/.codez/sessions` and sends nothing.
