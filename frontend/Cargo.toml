@@ -61,7 +61,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # The time zone; and for glass, the build of Windows and its "Transparency effects" setting.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_System_SystemServices",
     "Win32_System_Time",
     "Wdk_System_SystemServices",
