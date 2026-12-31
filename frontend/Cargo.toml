@@ -34,7 +34,7 @@ gpui-kit = { version = "1.0.0", features = [
     "tree-sitter-toml",
     "tree-sitter-markdown",
 ] }
-latex-rust = { version = "3.0.3", default-features = false, features = ["std"] } # TeX formulas as SVG, pure Rust
+latex-rust = { version = "4.0.2", default-features = false, features = ["std"] } # TeX formulas as SVG, pure Rust
 # Draws Mermaid diagrams. Without the ELK layout, whose licence (EPL) is not ours.
 merman = { version = "0.12.5", default-features = false, features = [
     "complete-svg",
@@ -61,7 +61,7 @@ libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
 # The time zone; and for glass, the build of Windows and its "Transparency effects" setting.
-windows-sys = { version = "0.61", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_System_SystemServices",
     "Win32_System_Time",
     "Wdk_System_SystemServices",
